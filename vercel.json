@@ -2,10 +2,34 @@
   "version": 2,
   "functions": {
     "api/og-html.ts": {
-      "includeFiles": "{dist/_app.html,firebase-applet-config.json}"
+      "includeFiles": "{dist/_app.html,*-storage.json,firebase-applet-config.json}"
     },
     "api/og-image.ts": {
-      "includeFiles": "{public/images/**,public/assets/thumbnail/**,firebase-applet-config.json}"
+      "includeFiles": "{public/images/**,public/assets/thumbnail/**,*-storage.json,firebase-applet-config.json}"
+    },
+    "api/portfolio.ts": {
+      "includeFiles": "{projects-storage.json,firebase-applet-config.json}"
+    },
+    "api/site-settings.ts": {
+      "includeFiles": "{settings-storage.json,firebase-applet-config.json}"
+    },
+    "api/experience.ts": {
+      "includeFiles": "{experiences-storage.json,firebase-applet-config.json}"
+    },
+    "api/blogs.ts": {
+      "includeFiles": "{blogs-storage.json,firebase-applet-config.json}"
+    },
+    "api/quick-filter.ts": {
+      "includeFiles": "{quick-filter-storage.json,firebase-applet-config.json}"
+    },
+    "api/messages.ts": {
+      "includeFiles": "{messages-storage.json,firebase-applet-config.json}"
+    },
+    "api/orders.ts": {
+      "includeFiles": "{firebase-applet-config.json}"
+    },
+    "api/stats.ts": {
+      "includeFiles": "{firebase-applet-config.json}"
     }
   },
   "rewrites": [

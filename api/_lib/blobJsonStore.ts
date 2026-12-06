@@ -71,9 +71,34 @@ function stripSurroundingQuotes(val?: string | null): string {
   return trimmed;
 }
 
+export interface BlobSdkAuthOptions {
+  token?: string;
+  oidcToken?: string;
+  storeId?: string;
+}
+
 export function getBlobStoreId(): string {
   const raw = stripSurroundingQuotes(process.env.BLOB_STORE_ID);
-  return raw || DEFAULT_BLOB_STORE_ID;
+  if (raw) return raw;
+
+  const rwToken = stripSurroundingQuotes(process.env.BLOB_READ_WRITE_TOKEN);
+  if (isValidVercelBlobToken(rwToken)) {
+    const parts = rwToken.split('_');
+    if (parts[3]) {
+      return `store_${parts[3]}`;
+    }
+  }
+
+  return DEFAULT_BLOB_STORE_ID;
+}
+
+export function getBlobPublicBaseUrl(): string {
+  const explicit = stripSurroundingQuotes(process.env.BLOB_PUBLIC_BASE_URL).replace(/\/+$/, '');
+  if (explicit && /^https:\/\//i.test(explicit)) {
+    return explicit;
+  }
+  const bareId = getBlobStoreId().replace(/^store_/i, '').toLowerCase();
+  return `https://${bareId}.public.blob.vercel-storage.com`;
 }
 
 export function isValidVercelBlobToken(raw?: string | null): boolean {
@@ -113,6 +138,23 @@ export function getOptionalBlobToken(): string | null {
     return null;
   }
   return token;
+}
+
+export function getOptionalVercelOidcToken(): string | null {
+  const oidcToken = stripSurroundingQuotes(process.env.VERCEL_OIDC_TOKEN);
+  return oidcToken && oidcToken.length > 10 ? oidcToken : null;
+}
+
+export function getBlobSdkAuthOptions(): BlobSdkAuthOptions | null {
+  const token = getOptionalBlobToken();
+  if (token) {
+    return { token };
+  }
+  const oidcToken = getOptionalVercelOidcToken();
+  if (oidcToken) {
+    return { oidcToken, storeId: getBlobStoreId() };
+  }
+  return null;
 }
 
 let loggedInvalidTokenNotice = false;
@@ -462,17 +504,74 @@ async function mutateJsonInLocal<T>(
   });
 }
 
+type PublicBlobFetchResult<T> =
+  | { kind: 'ok'; data: T; etag: string }
+  | { kind: 'not_found' }
+  | { kind: 'error'; status?: number; message: string };
+
+async function fetchPublicBlobJsonDirect<T>(pathname: string): Promise<PublicBlobFetchResult<T>> {
+  const safePath = pathname.replace(/^\/+/, '');
+  const baseUrl = getBlobPublicBaseUrl();
+  const bust = `_cb=${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const targetUrl = `${baseUrl}/${safePath}?${bust}`;
+
+  try {
+    const res = await fetch(targetUrl, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {
+        accept: 'application/json, text/plain, */*',
+        'cache-control': 'no-cache, no-store, max-age=0',
+        pragma: 'no-cache',
+      },
+      signal: AbortSignal.timeout(5500),
+    });
+
+    if (res.status === 404) {
+      return { kind: 'not_found' };
+    }
+    if (!res.ok) {
+      return {
+        kind: 'error',
+        status: res.status,
+        message: `HTTP ${res.status} saat membaca ${safePath} dari CDN Vercel Blob`,
+      };
+    }
+
+    const rawText = await res.text();
+    if (!rawText || !rawText.trim()) {
+      return {
+        kind: 'error',
+        status: 500,
+        message: `Konten JSON ${safePath} dari CDN Vercel Blob kosong`,
+      };
+    }
+
+    const parsed = JSON.parse(rawText) as T;
+    const etag = normalizeStrongEtag(res.headers.get('etag')) || computeLocalEtag(rawText);
+    return { kind: 'ok', data: parsed, etag };
+  } catch (err: any) {
+    return {
+      kind: 'error',
+      message: err?.message || `Gagal membaca ${safePath} dari CDN publik Vercel Blob`,
+    };
+  }
+}
+
 async function fetchBlobJsonDirect<T>(
   pathname: string,
-  token: string
+  authOpts: BlobSdkAuthOptions,
+  options?: { requireExactEtag?: boolean }
 ): Promise<{ data: T; etag: string } | null> {
+  const requireExactEtag = Boolean(options?.requireExactEtag);
   const maxReadSyncAttempts = 4;
   let lastStaleInfo: Record<string, any> | null = null;
+  let bestParsedFallback: { data: T; etag: string } | null = null;
 
   for (let readAttempt = 0; readAttempt < maxReadSyncAttempts; readAttempt++) {
     let headMeta: Awaited<ReturnType<typeof head>>;
     try {
-      headMeta = await head(pathname, { token });
+      headMeta = await head(pathname, authOpts);
     } catch (headErr: any) {
       if (
         headErr instanceof BlobNotFoundError ||
@@ -498,20 +597,49 @@ async function fetchBlobJsonDirect<T>(
         'cache-control': 'no-cache, no-store, max-age=0',
         pragma: 'no-cache',
       },
-      token,
+      ...authOpts,
     });
 
     if (!result || result.statusCode !== 200 || !result.stream) {
+      const publicDirect = await fetchPublicBlobJsonDirect<T>(pathname);
+      if (publicDirect.kind === 'ok') {
+        if (!requireExactEtag || !expectedStrongEtag || publicDirect.etag === expectedStrongEtag) {
+          return { data: publicDirect.data, etag: expectedStrongEtag || publicDirect.etag };
+        }
+        bestParsedFallback = { data: publicDirect.data, etag: publicDirect.etag };
+      }
       if (readAttempt < maxReadSyncAttempts - 1) {
         await new Promise((r) => setTimeout(r, 80 * (readAttempt + 1)));
         continue;
       }
-      return null;
+      if (!requireExactEtag && bestParsedFallback) {
+        return bestParsedFallback;
+      }
+      throw new BlobStoreError(
+        `Gagal membaca stream "${pathname}" dari Vercel Blob (status ${result?.statusCode ?? 'unknown'}).`,
+        503,
+        'BLOB_STALE_READ'
+      );
     }
 
     const fetchedEtag = normalizeStrongEtag(result.blob?.etag);
     const rawText = await new Response(result.stream).text();
     const byteLen = Buffer.byteLength(rawText, 'utf-8');
+
+    let parsedGetJson: T | null = null;
+    if (rawText && rawText.trim()) {
+      try {
+        parsedGetJson = JSON.parse(rawText) as T;
+        if (!bestParsedFallback) {
+          bestParsedFallback = {
+            data: parsedGetJson,
+            etag: fetchedEtag || expectedStrongEtag,
+          };
+        }
+      } catch {
+        parsedGetJson = null;
+      }
+    }
 
     const etagMismatch =
       Boolean(expectedStrongEtag) &&
@@ -522,7 +650,7 @@ async function fetchBlobJsonDirect<T>(
 
     if (etagMismatch || sizeMismatchWithoutEtag) {
       // Fallback 1: Bypass CDN edge cache with unique query-busted fetch against downloadUrl
-      const directBase = headMeta.downloadUrl || headMeta.url;
+      const directBase = headMeta.downloadUrl || headMeta.url || `${getBlobPublicBaseUrl()}/${pathname.replace(/^\/+/, '')}`;
       if (directBase && /^https?:\/\//i.test(directBase)) {
         try {
           const sep = directBase.includes('?') ? '&' : '?';
@@ -546,12 +674,22 @@ async function fetchBlobJsonDirect<T>(
             const directSizeMatches =
               typeof headMeta.size === 'number' && headMeta.size > 0 && directByteLen === headMeta.size;
 
-            if (directText.trim() && (directEtagMatches || directSizeMatches)) {
-              const directParsed = JSON.parse(directText) as T;
-              return {
-                data: directParsed,
-                etag: expectedStrongEtag || directEtag,
-              };
+            if (directText.trim()) {
+              try {
+                const directParsed = JSON.parse(directText) as T;
+                bestParsedFallback = {
+                  data: directParsed,
+                  etag: directEtag || expectedStrongEtag,
+                };
+                if (directEtagMatches || directSizeMatches) {
+                  return {
+                    data: directParsed,
+                    etag: expectedStrongEtag || directEtag,
+                  };
+                }
+              } catch {
+                // Ignore parse failure on direct fallback retry
+              }
             }
           }
         } catch {
@@ -582,6 +720,12 @@ async function fetchBlobJsonDirect<T>(
         await new Promise((r) => setTimeout(r, 100 * (readAttempt + 1)));
         continue;
       }
+
+      if (!requireExactEtag && bestParsedFallback) {
+        console.info('[BlobJsonStore:STALE_READ_BEST_EFFORT]', lastStaleInfo);
+        return bestParsedFallback;
+      }
+
       console.info('[BlobJsonStore:STALE_READ]', lastStaleInfo);
       throw new BlobStoreError(
         `Data "${pathname}" yang diterima dari CDN belum sinkron dengan versi terbaru di Vercel Blob. Silakan coba lagi.`,
@@ -594,21 +738,22 @@ async function fetchBlobJsonDirect<T>(
       throw new BlobStoreError(`File JSON "${pathname}" di Vercel Blob kosong atau tidak valid.`, 500, 'INVALID_BLOB_JSON');
     }
 
-    let parsed: T;
-    try {
-      parsed = JSON.parse(rawText) as T;
-    } catch (parseErr: any) {
+    if (parsedGetJson === null) {
       throw new BlobStoreError(
-        `Gagal mengurai JSON dari Vercel Blob (${pathname}): ${parseErr?.message || 'Format JSON rusak'}`,
+        `Gagal mengurai JSON dari Vercel Blob (${pathname}): Format JSON rusak`,
         500,
         'INVALID_BLOB_JSON'
       );
     }
 
     return {
-      data: parsed,
+      data: parsedGetJson,
       etag: expectedStrongEtag || fetchedEtag,
     };
+  }
+
+  if (!requireExactEtag && bestParsedFallback) {
+    return bestParsedFallback;
   }
 
   throw new BlobStoreError(
@@ -619,16 +764,28 @@ async function fetchBlobJsonDirect<T>(
 }
 
 /**
- * Membaca file JSON terbaru dari Vercel Blob (atau JSON lokal jika BLOB_READ_WRITE_TOKEN belum diset).
- * Jika file belum pernah dibuat, inisialisasi satu kali dengan seed yang bersih.
+ * Membaca file JSON terbaru dari Vercel Blob (termasuk fallback langsung via URL publik CDN Vercel Blob).
+ * Jika file belum pernah dibuat di store, inisialisasi satu kali dengan seed yang bersih.
  */
 export async function readJsonFromBlob<T>(
   pathname: string,
   seedFactory: () => T
 ): Promise<{ data: T; etag: string }> {
-  const token = getOptionalBlobToken();
-  if (!token) {
+  const authOpts = getBlobSdkAuthOptions();
+  if (!authOpts) {
     if (!isVercelProduction()) {
+      const existingLocal = readLocalJsonDirect<T>(pathname);
+      if (existingLocal) {
+        void syncJsonToServerCache(pathname, existingLocal.data, existingLocal.etag);
+        return existingLocal;
+      }
+
+      const publicRes = await fetchPublicBlobJsonDirect<T>(pathname);
+      if (publicRes.kind === 'ok') {
+        void syncJsonToServerCache(pathname, publicRes.data, publicRes.etag);
+        return { data: publicRes.data, etag: publicRes.etag };
+      }
+
       try {
         const localRes = await readJsonFromLocal<T>(pathname, seedFactory);
         void syncJsonToServerCache(pathname, localRes.data, localRes.etag);
@@ -636,6 +793,13 @@ export async function readJsonFromBlob<T>(
       } catch {
         // Continue to server cache fallback
       }
+    }
+
+    // Di Vercel (production/preview), selalu baca langsung dari CDN publik Vercel Blob terlebih dahulu
+    const publicRes = await fetchPublicBlobJsonDirect<T>(pathname);
+    if (publicRes.kind === 'ok') {
+      void syncJsonToServerCache(pathname, publicRes.data, publicRes.etag);
+      return { data: publicRes.data, etag: publicRes.etag };
     }
 
     const serverCached = await readJsonFromServerCache<T>(pathname);
@@ -651,18 +815,31 @@ export async function readJsonFromBlob<T>(
   }
 
   try {
-    const existing = await fetchBlobJsonDirect<T>(pathname, token);
+    const existing = await fetchBlobJsonDirect<T>(pathname, authOpts, { requireExactEtag: false });
     if (existing) {
       void syncJsonToServerCache(pathname, existing.data, existing.etag);
       return existing;
     }
 
-    // Inisialisasi file JSON pertama kali jika belum ada di Vercel Blob
+    // Double-check CDN publik sebelum menganggap file JSON belum ada di store
+    const publicVerify = await fetchPublicBlobJsonDirect<T>(pathname);
+    if (publicVerify.kind === 'ok') {
+      void syncJsonToServerCache(pathname, publicVerify.data, publicVerify.etag);
+      return { data: publicVerify.data, etag: publicVerify.etag };
+    }
+
+    // Inisialisasi file JSON pertama kali hanya jika benar-benar belum ada (404) di Vercel Blob
     return await withPathLock(pathname, async () => {
-      const doubleCheck = await fetchBlobJsonDirect<T>(pathname, token);
+      const doubleCheck = await fetchBlobJsonDirect<T>(pathname, authOpts, { requireExactEtag: false });
       if (doubleCheck) {
         void syncJsonToServerCache(pathname, doubleCheck.data, doubleCheck.etag);
         return doubleCheck;
+      }
+
+      const publicLockVerify = await fetchPublicBlobJsonDirect<T>(pathname);
+      if (publicLockVerify.kind === 'ok') {
+        void syncJsonToServerCache(pathname, publicLockVerify.data, publicLockVerify.etag);
+        return { data: publicLockVerify.data, etag: publicLockVerify.etag };
       }
 
       const initialData = stripTransientFields(seedFactory());
@@ -675,14 +852,14 @@ export async function readJsonFromBlob<T>(
           addRandomSuffix: false,
           allowOverwrite: false,
           cacheControlMaxAge: 60,
-          token,
+          ...authOpts,
         });
         await syncJsonToServerCache(pathname, initialData, created.etag, { awaitFirestore: true });
         return { data: initialData, etag: created.etag };
       } catch (putErr) {
         // Jika request paralel lain lebih dulu membuat blob ini, baca hasilnya
         if (isRetryableBlobError(putErr)) {
-          const raceRead = await fetchBlobJsonDirect<T>(pathname, token);
+          const raceRead = await fetchBlobJsonDirect<T>(pathname, authOpts, { requireExactEtag: false });
           if (raceRead) {
             void syncJsonToServerCache(pathname, raceRead.data, raceRead.etag);
             return raceRead;
@@ -692,6 +869,14 @@ export async function readJsonFromBlob<T>(
       }
     });
   } catch (err) {
+    // Fallback utama sebelum serverCache/seed: baca langsung dari URL publik Vercel Blob
+    const publicFallback = await fetchPublicBlobJsonDirect<T>(pathname);
+    if (publicFallback.kind === 'ok') {
+      console.info(`[BlobJsonStore:PUBLIC_CDN_FALLBACK] Menyajikan ${pathname} via URL publik Vercel Blob setelah error SDK.`);
+      void syncJsonToServerCache(pathname, publicFallback.data, publicFallback.etag);
+      return { data: publicFallback.data, etag: publicFallback.etag };
+    }
+
     if (isQuotaOrOriginFailure(err) || (err instanceof BlobStoreError && err.statusCode >= 500)) {
       const serverCached = await readJsonFromServerCache<T>(pathname);
       if (serverCached) {
@@ -732,8 +917,11 @@ export async function mutateJsonInBlob<T>(
   seedFactory: () => T,
   maxRetries = 3
 ): Promise<{ data: T; etag: string }> {
-  const token = isVercelProduction() ? getOptionalBlobToken() : getOptionalBlobToken();
-  if (!token) {
+  const authOpts =
+    getBlobSdkAuthOptions() ||
+    (isVercelProduction() ? { storeId: getBlobStoreId() } : null);
+
+  if (!authOpts) {
     if (!isVercelProduction()) {
       try {
         const localRes = await mutateJsonInLocal<T>(pathname, (curr) => mutator(curr, { attempt: 0, conflictRetry: false }), seedFactory);
@@ -744,7 +932,12 @@ export async function mutateJsonInBlob<T>(
       }
     }
     const baseCached = await readJsonFromServerCache<T>(pathname);
-    const currentData = baseCached ? baseCached.data : stripTransientFields(seedFactory());
+    const publicSeed = !baseCached ? await fetchPublicBlobJsonDirect<T>(pathname) : null;
+    const currentData = baseCached
+      ? baseCached.data
+      : publicSeed?.kind === 'ok'
+      ? publicSeed.data
+      : stripTransientFields(seedFactory());
     const mutatedRaw = await mutator(structuredClone(currentData), { attempt: 0, conflictRetry: false });
     const nextData = stripTransientFields(mutatedRaw);
     assertNoBase64InJson(nextData, pathname);
@@ -761,7 +954,7 @@ export async function mutateJsonInBlob<T>(
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       let currentEtag: string | undefined;
       try {
-        const latest = await fetchBlobJsonDirect<T>(pathname, token);
+        const latest = await fetchBlobJsonDirect<T>(pathname, authOpts, { requireExactEtag: true });
         const currentData: T = latest ? latest.data : stripTransientFields(seedFactory());
         currentEtag = latest?.etag ? normalizeStrongEtag(latest.etag) : undefined;
         lastAttemptedEtag = currentEtag;
@@ -781,7 +974,7 @@ export async function mutateJsonInBlob<T>(
           allowOverwrite: Boolean(currentEtag),
           ...(currentEtag ? { ifMatch: currentEtag } : {}),
           cacheControlMaxAge: 60,
-          token,
+          ...authOpts,
         });
 
         if (attempt > 0) {
@@ -838,7 +1031,12 @@ export async function mutateJsonInBlob<T>(
 
     if (isQuotaOrOriginFailure(lastError)) {
       const baseCached = await readJsonFromServerCache<T>(pathname);
-      const currentData = baseCached ? baseCached.data : stripTransientFields(seedFactory());
+      const publicSeed = !baseCached ? await fetchPublicBlobJsonDirect<T>(pathname) : null;
+      const currentData = baseCached
+        ? baseCached.data
+        : publicSeed?.kind === 'ok'
+        ? publicSeed.data
+        : stripTransientFields(seedFactory());
       const mutatedRaw = await mutator(structuredClone(currentData), { attempt: 0, conflictRetry: false });
       const nextData = stripTransientFields(mutatedRaw);
       assertNoBase64InJson(nextData, pathname);

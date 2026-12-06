@@ -1,7 +1,13 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import path from 'path';
 import { put } from '@vercel/blob';
-import { BlobStoreError, getOptionalBlobToken, stripDownloadQueryParam } from './_lib/blobJsonStore.js';
+import {
+  BlobStoreError,
+  getBlobSdkAuthOptions,
+  getBlobStoreId,
+  isVercelProduction,
+  stripDownloadQueryParam,
+} from './_lib/blobJsonStore.js';
 import { logSafeApiError } from './_lib/httpHelpers.js';
 import {
   computeUrlSha1,
@@ -174,7 +180,9 @@ export default async function handler(
     return;
   }
 
-  const token = getOptionalBlobToken();
+  const authOpts =
+    getBlobSdkAuthOptions() ||
+    (isVercelProduction() ? { storeId: getBlobStoreId() } : null);
 
   try {
     const chunks: Buffer[] = [];
@@ -221,14 +229,14 @@ export default async function handler(
 
     const blobPathname = `${requestedFolder}/${Date.now()}-${rawBase}${typeInfo.ext}`;
 
-    if (token) {
+    if (authOpts) {
       try {
         const blob = await put(blobPathname, fileBuffer, {
           access: 'public',
           contentType: typeInfo.mime,
           addRandomSuffix: false,
           cacheControlMaxAge: 31536000,
-          token,
+          ...authOpts,
         });
 
         const cleanUrl = stripDownloadQueryParam(blob.url);
