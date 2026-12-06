@@ -261,66 +261,94 @@ html[data-theme="dark"] .logo-text-alfreelnc {
    ========================================================================= */
 @keyframes headerOrbitSpin {
   0% {
-    transform: translate(-50%, -50%) rotate(0deg);
+    transform: rotate(0deg);
   }
   100% {
-    transform: translate(-50%, -50%) rotate(360deg);
+    transform: rotate(360deg);
   }
 }
 
 .header-orbit-rim {
   position: absolute;
   inset: 0;
-  padding: 1.35px;
+  padding: 1.75px;
   border-radius: inherit;
   pointer-events: none;
   overflow: hidden;
-  z-index: 10;
+  z-index: 2;
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   mask-composite: exclude;
+}
+
+.header-orbit-glow-wrap {
+  position: absolute;
+  inset: -2.5px;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+  filter: blur(7px);
+  opacity: 0.68;
+}
+
+.dark .header-orbit-glow-wrap {
+  opacity: 0.9;
 }
 
 .header-orbit-glow {
   position: absolute;
-  inset: -1.5px;
-  padding: 2.5px;
+  inset: 0;
+  padding: 3.5px;
   border-radius: inherit;
   pointer-events: none;
   overflow: hidden;
-  z-index: 9;
-  filter: blur(4px);
-  opacity: 0.72;
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   mask-composite: exclude;
 }
 
-.header-orbit-beam {
+.header-orbit-ellipse {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: max(160%, 2400px);
+  width: max(165%, 420px);
   aspect-ratio: 1 / 1;
+  transform: translate(-50%, -50%) scaleY(0.25);
+  pointer-events: none;
+}
+
+.header-orbit-beam {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
   background: conic-gradient(
     from 0deg,
-    rgba(30, 58, 138, 0.38) 0deg,
-    rgba(29, 78, 216, 0.95) 26deg,
-    rgba(79, 70, 229, 1) 52deg,
-    rgba(124, 58, 237, 1) 76deg,
-    rgba(147, 51, 234, 0.95) 98deg,
-    rgba(67, 56, 202, 0.42) 132deg,
-    rgba(30, 58, 138, 0.35) 180deg,
-    rgba(37, 99, 235, 0.95) 206deg,
-    rgba(99, 102, 241, 1) 232deg,
-    rgba(124, 58, 237, 1) 256deg,
-    rgba(168, 85, 247, 0.92) 280deg,
-    rgba(49, 46, 129, 0.4) 316deg,
-    rgba(30, 58, 138, 0.38) 360deg
+    #1e40af 0deg,
+    #2563eb 24deg,
+    #3b82f6 44deg,
+    #6366f1 64deg,
+    #7c3aed 84deg,
+    #a855f7 102deg,
+    #4338ca 114deg,
+    #1e40af 120deg,
+    #2563eb 144deg,
+    #3b82f6 164deg,
+    #6366f1 184deg,
+    #7c3aed 204deg,
+    #a855f7 222deg,
+    #4338ca 234deg,
+    #1e40af 240deg,
+    #2563eb 264deg,
+    #3b82f6 284deg,
+    #6366f1 304deg,
+    #7c3aed 324deg,
+    #a855f7 342deg,
+    #4338ca 354deg,
+    #1e40af 360deg
   );
-  animation: headerOrbitSpin 7.5s linear infinite;
+  animation: headerOrbitSpin 10s linear infinite;
   will-change: transform;
 }
 

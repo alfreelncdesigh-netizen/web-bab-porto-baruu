@@ -293,14 +293,20 @@ export default function Header({ setView, currentView }: HeaderProps) {
         : 'bg-white/80 dark:bg-[#0A0A0A]/80 backdrop-blur-md shadow-sm'
       }`}
      >
-      <span className="header-orbit-glow" aria-hidden="true">
-        <span className="header-orbit-beam" />
+      <span className="header-orbit-glow-wrap" aria-hidden="true">
+       <span className="header-orbit-glow">
+        <span className="header-orbit-ellipse">
+         <span className="header-orbit-beam" />
+        </span>
+       </span>
       </span>
       <span className="header-orbit-rim" aria-hidden="true">
+       <span className="header-orbit-ellipse">
         <span className="header-orbit-beam" />
+       </span>
       </span>
       <div
-       className="flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-black dark:text-white shadow-2xs select-none"
+       className="relative z-10 flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-black dark:text-white shadow-2xs select-none"
        title="Mode Admin Aktif — Klik Keluar dari Admin untuk kembali ke website"
        aria-label="Mode Admin Aktif"
       >
@@ -344,19 +350,25 @@ export default function Header({ setView, currentView }: HeaderProps) {
      transition={{ type: 'spring', stiffness: 220, damping: 24 }}
      className={`pointer-events-auto relative flex items-center justify-between w-full rounded-2xl sm:rounded-full px-4 py-2 sm:px-6 sm:py-2.5 md:px-7 md:py-3 transition-all duration-300 ${
       isScrolled 
-       ? 'bg-white/95 dark:bg-[#111113]/95 backdrop-blur-xl shadow-[0_6px_28px_-10px_rgba(67,56,202,0.28)]' 
-       : 'bg-white/85 dark:bg-[#0A0A0C]/85 backdrop-blur-md shadow-[0_4px_24px_-10px_rgba(67,56,202,0.22)]'
+       ? 'bg-white/95 dark:bg-[#111113]/95 backdrop-blur-xl shadow-[0_6px_28px_-4px_rgba(79,70,229,0.34)] dark:shadow-[0_6px_32px_-4px_rgba(124,58,237,0.4)]' 
+       : 'bg-white/88 dark:bg-[#0A0A0C]/88 backdrop-blur-md shadow-[0_4px_24px_-4px_rgba(79,70,229,0.28)] dark:shadow-[0_4px_28px_-4px_rgba(124,58,237,0.34)]'
      }`}
     >
      {/* Thin dark-blue-to-purple smoothly moving perimeter light (masked so dropdowns never clip) */}
-     <span className="header-orbit-glow" aria-hidden="true">
-       <span className="header-orbit-beam" />
+     <span className="header-orbit-glow-wrap" aria-hidden="true">
+       <span className="header-orbit-glow">
+         <span className="header-orbit-ellipse">
+           <span className="header-orbit-beam" />
+         </span>
+       </span>
      </span>
      <span className="header-orbit-rim" aria-hidden="true">
-       <span className="header-orbit-beam" />
+       <span className="header-orbit-ellipse">
+         <span className="header-orbit-beam" />
+       </span>
      </span>
      {/* Logo ALFREELNC & Logo Kolaborasi (jika aktif) */}
-     <div className="flex items-center gap-2 sm:gap-2.5 md:gap-3 shrink-0">
+     <div className="relative z-10 flex items-center gap-2 sm:gap-2.5 md:gap-3 shrink-0">
       <button 
        type="button"
        onClick={() => { setView('home'); }} 
@@ -399,7 +411,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
 
 
      {/* Desktop Nav */}
-     <nav className="hidden md:flex gap-3.5 lg:gap-5 text-[13.5px] lg:text-[14.5px] items-center">
+     <nav className="relative z-20 hidden md:flex gap-3.5 lg:gap-5 text-[13.5px] lg:text-[14.5px] items-center">
       {/* Tombol Cari Insight */}
       <button
         ref={desktopSearchTriggerRef}
@@ -535,7 +547,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
      </nav>
 
      {/* Mobile Toggle Icons */}
-     <div className="md:hidden flex items-center gap-1">
+     <div className="relative z-20 md:hidden flex items-center gap-1">
       <button 
         ref={mobileSearchTriggerRef}
         type="button"
