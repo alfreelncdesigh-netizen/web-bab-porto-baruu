@@ -743,7 +743,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
       whileInView="visible"
       viewport={{ once: true, amount: 0 }}
       variants={sectionStaggerContainer}
-      className="py-6 md:py-8 scroll-mt-24 md:scroll-mt-32 relative overflow-hidden bg-white dark:bg-[#0A0A0A]"
+      className="py-6 md:py-8 scroll-mt-24 md:scroll-mt-32 relative overflow-hidden bg-transparent"
     >
       <div className="w-full px-6 sm:px-8 md:px-10 lg:px-12 xl:px-16 2xl:px-20 max-w-[1800px] 2xl:max-w-[1920px] mx-auto relative z-10">
         <div className="mb-6 md:mb-8">

@@ -8,6 +8,7 @@ import Portfolio from './components/Portfolio';
 import Store from './components/Store';
 import Contact from './components/Contact';
 import Footer from './components/Footer';
+import RightEdgeScrollGlow from './components/RightEdgeScrollGlow';
 import Blog from './components/Blog';
 import SectionInsight from './components/SectionInsight';
 import Stats from './components/Stats';
@@ -661,19 +662,20 @@ export default function App() {
 
       {/* Application Container (Always crisp, zero scale/blur transforms) */}
       <div 
-        className={`min-h-screen bg-[var(--bg-main)] dark:bg-[#0A0A0A] text-black dark:text-white font-sans selection:bg-black selection:text-white dark:selection:bg-white dark:selection:text-[#0A0A0A] transition-opacity duration-200 ease-out ${
+        className={`relative min-h-screen bg-[var(--bg-main)] dark:bg-[#0A0A0A] text-black dark:text-white font-sans selection:bg-black selection:text-white dark:selection:bg-white dark:selection:text-[#0A0A0A] transition-opacity duration-200 ease-out ${
           !showIntro && isAppLoading
             ? 'opacity-0 pointer-events-none'
             : 'opacity-100 pointer-events-auto'
         }`}
       >
+        <RightEdgeScrollGlow />
         <Header currentView={view} setView={handleSetView} />
         <BackToTop />
         {!isLockedInAdmin && (
           <PromoPosterWidget currentView={view} onNavigateToStore={() => handleSetView('store')} />
         )}
         
-        <main className={view !== 'home' ? 'pt-20 sm:pt-24 md:pt-28' : ''}>
+        <main className={`relative z-10 ${view !== 'home' ? 'pt-20 sm:pt-24 md:pt-28' : ''}`}>
           {view !== 'home' && view !== 'admin' && (
             <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-8 md:px-10 lg:px-14 xl:px-18 pt-1 sm:pt-2 pb-2">
               <button

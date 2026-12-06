@@ -87,16 +87,16 @@ export default function Hero() {
     : t('hero.title2');
 
   return (
-    <section id="home" className="relative w-full overflow-hidden bg-[var(--bg-main,#ffffff)] dark:bg-[#0a0a0a]">
+    <section id="home" className="relative w-full overflow-hidden bg-transparent">
       {/* ========================================================
           1. TAMPILAN MOBILE (< 768px): VERTICAL STACKING LAYOUT
           ======================================================== */}
-      <div className="block md:hidden w-full bg-white dark:bg-[#0a0a0a] pt-22 sm:pt-24 pb-2 transition-colors">
+      <div className="block md:hidden w-full bg-transparent pt-22 sm:pt-24 pb-2 transition-colors">
         <motion.div 
           initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-          className="w-full px-6 sm:px-8 flex flex-col items-start text-left bg-white dark:bg-[#0a0a0a]"
+          className="w-full px-6 sm:px-8 flex flex-col items-start text-left bg-transparent"
         >
           {/* Subtitle Mobile */}
           <div className="flex items-center mt-2 mb-2.5 select-none">

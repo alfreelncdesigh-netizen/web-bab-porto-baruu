@@ -19,7 +19,7 @@ export default function Footer() {
   };
 
   return (
-    <footer className="bg-zinc-50 dark:bg-[#0c0c0d] py-8 md:py-12 border-t border-zinc-200/80 dark:border-zinc-800/80 relative overflow-hidden transition-colors">
+    <footer className="bg-zinc-50 dark:bg-[#0c0c0d] py-8 md:py-12 border-t border-zinc-200/80 dark:border-zinc-800/80 relative z-10 overflow-hidden transition-colors">
       {/* Thin blue-purple-green gradient light at bottom edge, fading smoothly upward to top footer border */}
       <span className="footer-bottom-fade-glow" aria-hidden="true" />
       <span className="footer-bottom-horizon-glow" aria-hidden="true" />

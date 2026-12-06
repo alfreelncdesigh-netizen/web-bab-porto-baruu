@@ -342,6 +342,129 @@ html[data-theme="dark"] .logo-text-alfreelnc {
   opacity: 0.62;
 }
 
+/* =========================================================================
+   RIGHT-EDGE SCROLL BACKGROUND VERY THIN BLUE-PURPLE-GREEN GRADIENT LIGHT
+   ========================================================================= */
+.right-scroll-glow-root {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: clamp(76px, 11vw, 156px);
+  pointer-events: none;
+  z-index: 1;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity;
+}
+
+.right-scroll-glow-root[data-scrolling="true"] {
+  opacity: 1;
+  transition: opacity 110ms ease-out;
+}
+
+.right-scroll-fade-mask {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(
+    to left,
+    rgba(0, 0, 0, 1) 0%,
+    rgba(0, 0, 0, 0.54) 24%,
+    rgba(0, 0, 0, 0.22) 52%,
+    rgba(0, 0, 0, 0.06) 78%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  mask-image: linear-gradient(
+    to left,
+    rgba(0, 0, 0, 1) 0%,
+    rgba(0, 0, 0, 0.54) 24%,
+    rgba(0, 0, 0, 0.22) 52%,
+    rgba(0, 0, 0, 0.06) 78%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+.right-scroll-fade-band {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 200%;
+  pointer-events: none;
+  background-image: linear-gradient(
+    180deg,
+    rgba(0, 80, 164, 0.9) 0%,
+    rgba(37, 99, 235, 0.85) 20%,
+    rgba(110, 37, 148, 0.9) 48%,
+    rgba(16, 185, 129, 0.88) 76%,
+    rgba(34, 197, 94, 0.85) 90%,
+    rgba(0, 80, 164, 0.9) 100%
+  );
+  background-size: 100% 50%;
+  background-repeat: repeat-y;
+  opacity: 0.085;
+  will-change: transform;
+}
+
+.dark .right-scroll-fade-band {
+  opacity: 0.145;
+}
+
+.right-scroll-horizon-band {
+  position: absolute;
+  top: 0;
+  right: -6px;
+  width: 20px;
+  height: 200%;
+  pointer-events: none;
+  background-image: linear-gradient(
+    180deg,
+    rgba(0, 80, 164, 0.45) 0%,
+    rgba(37, 99, 235, 0.85) 20%,
+    rgba(110, 37, 148, 0.9) 48%,
+    rgba(16, 185, 129, 0.88) 76%,
+    rgba(34, 197, 94, 0.65) 90%,
+    rgba(0, 80, 164, 0.45) 100%
+  );
+  background-size: 100% 50%;
+  background-repeat: repeat-y;
+  filter: blur(14px);
+  opacity: 0.16;
+  will-change: transform;
+}
+
+.dark .right-scroll-horizon-band {
+  opacity: 0.28;
+}
+
+.right-scroll-edge-line {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 1.5px;
+  height: 200%;
+  pointer-events: none;
+  background-image: linear-gradient(
+    180deg,
+    rgba(0, 80, 164, 0.45) 0%,
+    rgba(37, 99, 235, 0.78) 20%,
+    rgba(110, 37, 148, 0.88) 48%,
+    rgba(16, 185, 129, 0.82) 76%,
+    rgba(34, 197, 94, 0.5) 90%,
+    rgba(0, 80, 164, 0.45) 100%
+  );
+  background-size: 100% 50%;
+  background-repeat: repeat-y;
+  opacity: 0.34;
+  will-change: transform;
+}
+
+.dark .right-scroll-edge-line {
+  opacity: 0.54;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pl-orbit-beam-1,
   .pl-orbit-beam-2,
@@ -350,6 +473,9 @@ html[data-theme="dark"] .logo-text-alfreelnc {
   .contact-inner-ig,
   .contact-inner-mail {
     animation: none;
+  }
+  .right-scroll-glow-root {
+    transition: none;
   }
 }
 

@@ -264,7 +264,7 @@ export default function Contact() {
    whileInView="visible"
    viewport={{ once: true, amount: 0 }}
    variants={sectionStaggerContainer}
-   className="pt-2 sm:pt-3 pb-16 md:pb-20 mb-6 md:mb-10 bg-white dark:bg-[#0A0A0A] scroll-mt-24 md:scroll-mt-32"
+   className="pt-2 sm:pt-3 pb-16 md:pb-20 mb-6 md:mb-10 bg-transparent scroll-mt-24 md:scroll-mt-32"
   >
    <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-8 md:px-10 lg:px-14 xl:px-18">
     
