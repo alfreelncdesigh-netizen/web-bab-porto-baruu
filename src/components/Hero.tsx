@@ -99,8 +99,7 @@ export default function Hero() {
           className="w-full px-6 sm:px-8 flex flex-col items-start text-left bg-white dark:bg-[#0a0a0a]"
         >
           {/* Subtitle Mobile */}
-          <div className="flex items-center gap-2.5 mt-2 mb-2.5 select-none">
-            <span className="w-5 h-[1.5px] bg-zinc-400 dark:bg-zinc-600" aria-hidden="true" />
+          <div className="flex items-center mt-2 mb-2.5 select-none">
             <p className="text-[11px] sm:text-xs font-semibold tracking-[0.2em] uppercase text-zinc-500 dark:text-zinc-400 leading-normal">
               {badgeText}
             </p>
@@ -168,8 +167,7 @@ export default function Hero() {
             transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
           >
             {/* Sub-Judul Desktop */}
-            <div className="flex items-center gap-3 mb-5 select-none">
-              <span className="w-7 h-[1.5px] bg-zinc-400 dark:bg-zinc-600" aria-hidden="true" />
+            <div className="flex items-center mb-5 select-none">
               <p className="text-xs sm:text-[13px] font-semibold tracking-[0.22em] uppercase text-zinc-500 dark:text-zinc-400 leading-normal">
                 {badgeText}
               </p>

@@ -167,9 +167,6 @@ export default function PortfolioAdmin() {
         role: (editingProject.role || '').trim(),
         aspectRatio: editingProject.aspectRatio || '',
         draft: Boolean(editingProject.draft),
-        totalHoursSpent: (editingProject.totalHoursSpent || '').toString().trim(),
-        toolsUsed: (editingProject.toolsUsed || '').toString().trim(),
-        completionDate: (editingProject.completionDate || '').toString().trim(),
         isCollaboration: Boolean(editingProject.isCollaboration),
         collaborationPartner: (editingProject.collaborationPartner || '').trim(),
         collaborationLogo: persistedCollabLogo,
@@ -329,9 +326,6 @@ export default function PortfolioAdmin() {
       role: '',
       aspectRatio: '',
       draft: false,
-      totalHoursSpent: '',
-      toolsUsed: '',
-      completionDate: '',
       isCollaboration: false,
       collaborationPartner: collabPartner || siteSettings.collaboration?.partnerName || '',
       collaborationLogo: collabLogo || siteSettings.collaboration?.partnerLogo || '',
@@ -552,48 +546,6 @@ export default function PortfolioAdmin() {
                 />
               </div>
 
-              {/* Project Metrics Fields */}
-              <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800/80 space-y-4">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                  Project Metrics (Data Dinamis Proyek)
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="text-[10px] font-bold text-black dark:text-zinc-400 mb-1.5 block">Total Jam Pengerjaan</label>
-                    <input
-                      type="text"
-                      value={editingProject.totalHoursSpent || ''}
-                      onChange={e => setEditingProject({ ...editingProject, totalHoursSpent: e.target.value })}
-                      className="w-full bg-transparent border-b border-zinc-300 dark:border-zinc-800/50 py-2.5 text-sm focus:border-black dark:focus:border-sky-400 outline-none transition-colors text-black dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600"
-                      placeholder="Contoh: 36 Jam"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[10px] font-bold text-black dark:text-zinc-400 mb-1.5 block">Tanggal Selesai</label>
-                    <input
-                      type="text"
-                      value={editingProject.completionDate || ''}
-                      onChange={e => setEditingProject({ ...editingProject, completionDate: e.target.value })}
-                      className="w-full bg-transparent border-b border-zinc-300 dark:border-zinc-800/50 py-2.5 text-sm focus:border-black dark:focus:border-sky-400 outline-none transition-colors text-black dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600"
-                      placeholder="Contoh: 24 Oktober 2024"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="text-[10px] font-bold text-black dark:text-zinc-400 mb-1.5 block">Alat & Software (Tools Used)</label>
-                  <input
-                    type="text"
-                    value={typeof editingProject.toolsUsed === 'string' ? editingProject.toolsUsed : (Array.isArray(editingProject.toolsUsed) ? editingProject.toolsUsed.join(', ') : '')}
-                    onChange={e => setEditingProject({ ...editingProject, toolsUsed: e.target.value })}
-                    className="w-full bg-transparent border-b border-zinc-300 dark:border-zinc-800/50 py-2.5 text-sm focus:border-black dark:focus:border-sky-400 outline-none transition-colors text-black dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600"
-                    placeholder="Contoh: Figma, Affinity Designer, Photoshop"
-                  />
-                  <p className="text-[9px] text-zinc-400 mt-1">Pisahkan dengan tanda koma (opsional, ada fallback cerdas jika kosong).</p>
-                </div>
-              </div>
             </div>
 
             <div className="h-full flex flex-col">

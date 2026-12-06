@@ -189,72 +189,145 @@ html[data-theme="dark"] .logo-text-alfreelnc {
 }
 
 /* =========================================================================
-   ABSTRACT LIGHT-BLUE ORBIT RIM LIGHT (TOMBOL UNDUH PL)
+   ABSTRACT DARK-BLUE TO PURPLE ORBIT RIM LIGHT (TOMBOL UNDUH PL)
    ========================================================================= */
 @keyframes plOrbitPrimary {
   0% {
-    transform: translate(-50%, -50%) rotate(0deg) scale(1.02, 0.9);
+    transform: translate(-50%, -50%) rotate(0deg) scale(1.02, 0.92);
   }
   33% {
-    transform: translate(-50%, -50%) rotate(125deg) scale(1.14, 0.94);
+    transform: translate(-50%, -50%) rotate(125deg) scale(1.12, 0.94);
   }
   66% {
     transform: translate(-50%, -50%) rotate(245deg) scale(0.94, 1.1);
   }
   100% {
-    transform: translate(-50%, -50%) rotate(360deg) scale(1.02, 0.9);
+    transform: translate(-50%, -50%) rotate(360deg) scale(1.02, 0.92);
   }
 }
 
 @keyframes plOrbitSecondary {
   0% {
-    transform: translate(-50%, -50%) rotate(360deg) scale(0.92, 1.1);
+    transform: translate(-50%, -50%) rotate(360deg) scale(0.94, 1.08);
   }
   45% {
-    transform: translate(-50%, -50%) rotate(190deg) scale(1.14, 0.88);
+    transform: translate(-50%, -50%) rotate(190deg) scale(1.12, 0.9);
   }
   100% {
-    transform: translate(-50%, -50%) rotate(0deg) scale(0.92, 1.1);
+    transform: translate(-50%, -50%) rotate(0deg) scale(0.94, 1.08);
   }
 }
 
 .pl-orbit-beam-1 {
   background: conic-gradient(
     from 0deg,
-    transparent 0deg,
-    rgba(224, 242, 254, 0.96) 14deg,
-    rgba(125, 211, 252, 0.98) 32deg,
-    rgba(56, 189, 248, 0.78) 48deg,
-    transparent 74deg,
-    transparent 178deg,
-    rgba(186, 230, 253, 0.88) 198deg,
-    rgba(125, 211, 252, 0.55) 218deg,
-    transparent 246deg,
-    transparent 360deg
+    rgba(30, 58, 138, 0.35) 0deg,
+    rgba(29, 78, 216, 0.98) 22deg,
+    rgba(59, 130, 246, 1) 46deg,
+    rgba(109, 40, 217, 1) 78deg,
+    rgba(147, 51, 234, 0.96) 108deg,
+    rgba(88, 28, 135, 0.3) 142deg,
+    rgba(30, 58, 138, 0.45) 178deg,
+    rgba(37, 99, 235, 0.96) 208deg,
+    rgba(124, 58, 237, 1) 244deg,
+    rgba(168, 85, 247, 0.94) 276deg,
+    rgba(49, 46, 129, 0.35) 316deg,
+    rgba(30, 58, 138, 0.35) 360deg
   );
-  animation: plOrbitPrimary 4.6s linear infinite;
+  animation: plOrbitPrimary 4.2s linear infinite;
   will-change: transform;
 }
 
 .pl-orbit-beam-2 {
   background: conic-gradient(
-    from 135deg,
+    from 110deg,
     transparent 0deg,
-    rgba(186, 230, 253, 0.82) 20deg,
-    rgba(125, 211, 252, 0.95) 42deg,
-    transparent 78deg,
-    transparent 238deg,
-    rgba(56, 189, 248, 0.68) 262deg,
-    transparent 292deg,
+    rgba(30, 64, 175, 0.92) 28deg,
+    rgba(99, 102, 241, 0.95) 58deg,
+    rgba(147, 51, 234, 0.98) 92deg,
+    transparent 134deg,
+    transparent 210deg,
+    rgba(37, 99, 235, 0.9) 242deg,
+    rgba(124, 58, 237, 0.94) 278deg,
+    transparent 320deg,
     transparent 360deg
   );
-  animation: plOrbitSecondary 6.4s linear infinite;
+  animation: plOrbitSecondary 5.8s linear infinite;
+  will-change: transform;
+}
+
+/* =========================================================================
+   HEADER SHAPE THIN DARK-BLUE TO PURPLE ORBITING EDGE LIGHT (NO CLIP)
+   ========================================================================= */
+@keyframes headerOrbitSpin {
+  0% {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+.header-orbit-rim {
+  position: absolute;
+  inset: 0;
+  padding: 1.35px;
+  border-radius: inherit;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 10;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+}
+
+.header-orbit-glow {
+  position: absolute;
+  inset: -1.5px;
+  padding: 2.5px;
+  border-radius: inherit;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 9;
+  filter: blur(4px);
+  opacity: 0.72;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+}
+
+.header-orbit-beam {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(160%, 2400px);
+  aspect-ratio: 1 / 1;
+  background: conic-gradient(
+    from 0deg,
+    rgba(30, 58, 138, 0.38) 0deg,
+    rgba(29, 78, 216, 0.95) 26deg,
+    rgba(79, 70, 229, 1) 52deg,
+    rgba(124, 58, 237, 1) 76deg,
+    rgba(147, 51, 234, 0.95) 98deg,
+    rgba(67, 56, 202, 0.42) 132deg,
+    rgba(30, 58, 138, 0.35) 180deg,
+    rgba(37, 99, 235, 0.95) 206deg,
+    rgba(99, 102, 241, 1) 232deg,
+    rgba(124, 58, 237, 1) 256deg,
+    rgba(168, 85, 247, 0.92) 280deg,
+    rgba(49, 46, 129, 0.4) 316deg,
+    rgba(30, 58, 138, 0.38) 360deg
+  );
+  animation: headerOrbitSpin 7.5s linear infinite;
   will-change: transform;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .pl-orbit-beam-1,
   .pl-orbit-beam-2,
+  .header-orbit-beam,
   .contact-orbit-spinner {
     animation: none;
   }

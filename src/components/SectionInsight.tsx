@@ -573,9 +573,6 @@ export default function SectionInsight({ isSecondHalfLoaded = true, isDedicatedP
                       {translateDynamic(selectedItem.question)}
                     </h3>
 
-                    {/* Aksen Pembatas Halus */}
-                    <div className="w-12 h-[2px] bg-zinc-300 dark:bg-zinc-700 rounded-full mb-5" />
-
                     {/* Jawaban Lengkap */}
                     <div className="text-sm sm:text-[15.5px] text-zinc-700 dark:text-zinc-300 leading-[1.85] space-y-4">
                       {translateDynamic(selectedItem.answer).split('\n\n').map((paragraph, pIdx) => (

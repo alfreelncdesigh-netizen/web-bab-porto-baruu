@@ -731,7 +731,6 @@ export default function App() {
                       - Hero
                       - About
                       - Portfolio (dengan batasan awal 50% item karya)
-                      - Store / Pesanan
                       ======================================================== */}
                   <Hero />
                   <SectionDivider />
@@ -741,8 +740,6 @@ export default function App() {
                     isSecondHalfLoaded={isSecondHalfLoaded} 
                     onExpandRemaining={() => setIsSecondHalfLoaded(true)} 
                   />
-                  <SectionDivider />
-                  <Store isOrderView={false} />
 
                   {/* Pembatas & Indikator Sentinel 50% Konten (Sebelum scroll / beralih menu) */}
                   {!isSecondHalfLoaded && (

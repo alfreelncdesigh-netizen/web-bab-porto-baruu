@@ -287,12 +287,18 @@ export default function Header({ setView, currentView }: HeaderProps) {
       initial={{ y: -100, opacity: 0 }}
       animate={{ y: 0, opacity: 1 }}
       transition={{ type: 'spring', stiffness: 200, damping: 20 }}
-      className={`pointer-events-auto flex items-center justify-start w-full rounded-full px-5 py-2.5 sm:px-6 sm:py-3 md:px-7 md:py-3.5 transition-all duration-300 ${
+      className={`pointer-events-auto relative flex items-center justify-start w-full rounded-full px-5 py-2.5 sm:px-6 sm:py-3 md:px-7 md:py-3.5 transition-all duration-300 ${
        isScrolled
-        ? 'bg-white/92 dark:bg-[#111111]/92 backdrop-blur-xl border border-zinc-200/60 dark:border-zinc-800/60 shadow-md'
-        : 'bg-white/80 dark:bg-[#0A0A0A]/80 backdrop-blur-md border border-zinc-200/30 dark:border-zinc-800/30 shadow-sm'
+        ? 'bg-white/92 dark:bg-[#111111]/92 backdrop-blur-xl shadow-md'
+        : 'bg-white/80 dark:bg-[#0A0A0A]/80 backdrop-blur-md shadow-sm'
       }`}
      >
+      <span className="header-orbit-glow" aria-hidden="true">
+        <span className="header-orbit-beam" />
+      </span>
+      <span className="header-orbit-rim" aria-hidden="true">
+        <span className="header-orbit-beam" />
+      </span>
       <div
        className="flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-black dark:text-white shadow-2xs select-none"
        title="Mode Admin Aktif — Klik Keluar dari Admin untuk kembali ke website"
@@ -336,12 +342,19 @@ export default function Header({ setView, currentView }: HeaderProps) {
      initial={{ y: -100, opacity: 0 }}
      animate={{ y: 0, opacity: 1 }}
      transition={{ type: 'spring', stiffness: 220, damping: 24 }}
-     className={`pointer-events-auto flex items-center justify-between w-full rounded-2xl sm:rounded-full px-4 py-2 sm:px-6 sm:py-2.5 md:px-7 md:py-3 transition-all duration-300 ${
+     className={`pointer-events-auto relative flex items-center justify-between w-full rounded-2xl sm:rounded-full px-4 py-2 sm:px-6 sm:py-2.5 md:px-7 md:py-3 transition-all duration-300 ${
       isScrolled 
-       ? 'bg-white/95 dark:bg-[#111113]/95 backdrop-blur-xl border border-zinc-200/75 dark:border-zinc-800/75 shadow-sm' 
-       : 'bg-white/85 dark:bg-[#0A0A0C]/85 backdrop-blur-md border border-zinc-200/45 dark:border-zinc-800/45'
+       ? 'bg-white/95 dark:bg-[#111113]/95 backdrop-blur-xl shadow-[0_6px_28px_-10px_rgba(67,56,202,0.28)]' 
+       : 'bg-white/85 dark:bg-[#0A0A0C]/85 backdrop-blur-md shadow-[0_4px_24px_-10px_rgba(67,56,202,0.22)]'
      }`}
     >
+     {/* Thin dark-blue-to-purple smoothly moving perimeter light (masked so dropdowns never clip) */}
+     <span className="header-orbit-glow" aria-hidden="true">
+       <span className="header-orbit-beam" />
+     </span>
+     <span className="header-orbit-rim" aria-hidden="true">
+       <span className="header-orbit-beam" />
+     </span>
      {/* Logo ALFREELNC & Logo Kolaborasi (jika aktif) */}
      <div className="flex items-center gap-2 sm:gap-2.5 md:gap-3 shrink-0">
       <button 
@@ -418,13 +431,6 @@ export default function Header({ setView, currentView }: HeaderProps) {
          className={`transition-colors relative py-1.5 cursor-pointer whitespace-nowrap shrink-0 ${isActive ? 'text-zinc-950 dark:text-white font-semibold' : 'text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white font-medium'}`}
         >
          <span>{link.name}</span>
-         {isActive && (
-          <motion.span
-           layoutId="header-nav-indicator"
-           transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-           className="absolute left-0 right-0 -bottom-0.5 h-[2px] rounded-full bg-zinc-950 dark:bg-white"
-          />
-         )}
         </button>
        )
       })}
@@ -460,7 +466,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
               transition={{ duration: 0.15 }}
               className="absolute right-0 mt-2 w-56 bg-white/98 dark:bg-[#111111]/98 backdrop-blur-2xl border border-zinc-200/80 dark:border-zinc-800/80 rounded-2xl p-2 shadow-2xl z-50 pointer-events-auto"
             >
-              <div className="px-2.5 py-1.5 border-b border-zinc-100 dark:border-zinc-800/80 mb-1 flex items-center justify-between">
+              <div className="px-2.5 py-1.5 mb-1.5 flex items-center justify-between">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
                   {t('nav.lang_toggle')} (10)
                 </span>
@@ -580,7 +586,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
               transition={{ duration: 0.15 }}
               className="absolute right-0 mt-2 w-52 bg-white/98 dark:bg-[#111111]/98 backdrop-blur-2xl border border-zinc-200/80 dark:border-zinc-800/80 rounded-2xl p-2 shadow-2xl z-50 pointer-events-auto"
             >
-              <div className="px-2.5 py-1.5 border-b border-zinc-100 dark:border-zinc-800/80 mb-1 flex items-center justify-between">
+              <div className="px-2.5 py-1.5 mb-1.5 flex items-center justify-between">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
                   {t('nav.lang_toggle')} (10)
                 </span>
@@ -681,7 +687,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
         )
        })}
 
-       <div className="pt-2.5 mt-1.5 border-t border-zinc-100 dark:border-zinc-800/80 space-y-2">
+       <div className="pt-2.5 mt-1.5 space-y-2">
          <button 
           type="button"
           onClick={() => {
@@ -710,7 +716,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
        className="pointer-events-auto absolute top-[62px] sm:top-[70px] md:top-[76px] left-3 sm:left-5 md:left-auto md:right-4 lg:right-8 right-3 sm:right-5 md:w-[680px] lg:w-[740px] bg-white/98 dark:bg-[#121215]/98 backdrop-blur-2xl border border-zinc-200/90 dark:border-zinc-800/90 rounded-3xl p-5 sm:p-6 shadow-2xl z-50 select-none overflow-hidden"
       >
        {/* Panel Header */}
-       <div className="flex items-center justify-between pb-3.5 border-b border-zinc-100 dark:border-zinc-800/80 mb-4">
+       <div className="flex items-center justify-between pb-2 mb-3">
         <div className="flex items-center gap-2.5">
          <GoogleGIcon className="w-5 h-5 shrink-0" />
          <div>
@@ -779,7 +785,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
        </div>
 
        {/* Footer link to Section Insight */}
-       <div className="mt-3.5 pt-3 border-t border-zinc-100 dark:border-zinc-800/80 flex items-center justify-between text-[11px] text-zinc-500">
+       <div className="mt-3.5 pt-2 flex items-center justify-between text-[11px] text-zinc-500">
         <span>{translateDynamic('Akses Menu Insight Khusus')}</span>
         <button
          onClick={() => handleSelectPresetQuestion('Semua')}

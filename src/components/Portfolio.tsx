@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence, type Variants } from 'framer-motion';
-import { ExternalLink, X, Check, Calendar, User, Share2, Copy, Layers, ArrowRight, Search, MessageCircle, ChevronLeft, ChevronRight, Eye, Clock, Wrench, CalendarCheck, Activity, ChevronDown, Maximize2, Minimize2, Handshake, AlertTriangle, RefreshCw } from 'lucide-react';
+import { ExternalLink, X, Check, Calendar, User, Share2, Copy, Layers, ArrowRight, Search, MessageCircle, ChevronLeft, ChevronRight, Eye, Maximize2, Minimize2, Handshake, AlertTriangle, RefreshCw } from 'lucide-react';
 import { Project } from '../types/project';
 import { getStoredProjects, cleanProjects, sortProjectsByRecency, subscribeProjectsRealtime, subscribeContentBlobErrors, fetchProjectsFromBlob } from '../lib/contentStorage';
 import { resolveImageUrl, handleImageError, FALLBACK_IMAGE } from '../lib/imageResolver';
@@ -48,67 +48,6 @@ const cardItemVariants: Variants = {
     } 
   },
 };
-
-// Helper to extract or resolve dynamic project metrics from database with intelligent fallback
-function getProjectMetrics(project: Project) {
-  let hours = project.totalHoursSpent || project.metrics?.totalHoursSpent;
-  if (!hours || String(hours).trim() === '') {
-    const cat = (project.category || '').toLowerCase();
-    if (cat.includes('ui') || cat.includes('ux') || cat.includes('web')) {
-      hours = '38 Jam';
-    } else if (cat.includes('brand') || cat.includes('identitas')) {
-      hours = '28 Jam';
-    } else if (cat.includes('powerpoint') || cat.includes('presentasi')) {
-      hours = '16 Jam';
-    } else if (cat.includes('poster')) {
-      hours = '12 Jam';
-    } else if (cat.includes('instagram') || cat.includes('social')) {
-      hours = '8 Jam';
-    } else {
-      hours = '20 Jam';
-    }
-  } else if (typeof hours === 'number' || (!String(hours).toLowerCase().includes('jam') && !String(hours).toLowerCase().includes('hour') && !isNaN(Number(hours)))) {
-    hours = `${hours} Jam`;
-  }
-
-  let tools: string[] = [];
-  const rawTools = project.toolsUsed || project.metrics?.toolsUsed;
-  if (Array.isArray(rawTools)) {
-    tools = rawTools.filter(Boolean);
-  } else if (typeof rawTools === 'string' && rawTools.trim().length > 0) {
-    tools = rawTools.split(/[,|•]/).map(s => s.trim()).filter(Boolean);
-  }
-  
-  if (tools.length === 0) {
-    const cat = (project.category || '').toLowerCase();
-    if (cat.includes('ui') || cat.includes('ux')) {
-      tools = ['Figma', 'FigJam', 'Tailwind'];
-    } else if (cat.includes('web')) {
-      tools = ['Figma', 'React', 'Tailwind'];
-    } else if (cat.includes('brand')) {
-      tools = ['Affinity Designer', 'Illustrator', 'Typography'];
-    } else if (cat.includes('poster')) {
-      tools = ['Photoshop', 'Affinity Photo', 'Layout'];
-    } else if (cat.includes('instagram') || cat.includes('social')) {
-      tools = ['Photoshop', 'Canva Pro', 'Color Grading'];
-    } else if (cat.includes('powerpoint')) {
-      tools = ['PowerPoint 365', 'Keynote', 'Vector'];
-    } else {
-      tools = ['Affinity Suite', 'Adobe CC', 'Figma'];
-    }
-  }
-
-  let completionDate = project.completionDate || project.metrics?.completionDate || project.date;
-  if (!completionDate || String(completionDate).trim() === '') {
-    completionDate = 'Selesai & Terverifikasi';
-  }
-
-  return {
-    hours: String(hours),
-    tools,
-    completionDate: String(completionDate)
-  };
-}
 
 interface ProjectManifestItem {
   id: string;
@@ -354,7 +293,6 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
   const { t, translateDynamic } = useLanguage();
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
-  const [showProjectMetrics, setShowProjectMetrics] = useState(false);
   const [imageFitMode, setImageFitMode] = useState<'cover' | 'contain'>('contain');
   const [imageAspectRatio, setImageAspectRatio] = useState<number | null>(null);
   const [isModalImageLoaded, setIsModalImageLoaded] = useState(false);
@@ -706,7 +644,6 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
     setIsModalImageLoaded(isImageAlreadyLoaded(projectToOpen.image));
     setSelectedProject(projectToOpen);
     setActiveImageIndex(0);
-    setShowProjectMetrics(false);
     setImageFitMode('cover');
     setShowSharePopup(false);
 
@@ -1393,7 +1330,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                   </h3>
                   
                   {/* Metadata Bar */}
-                  <div className="flex flex-wrap gap-2 text-[10px] md:text-xs font-medium mb-3 pb-3 border-b text-black dark:text-zinc-400 border-zinc-100 dark:border-zinc-800/50 w-full">
+                  <div className="flex flex-wrap gap-2 text-[10px] md:text-xs font-medium mb-4 text-black dark:text-zinc-400 w-full">
                     {selectedProject.date && (
                       <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full shadow-sm border bg-zinc-50 dark:bg-[#111111] border-zinc-100 dark:border-zinc-800/50">
                         <Calendar className="w-3.5 h-3.5 text-black dark:text-white" />
@@ -1450,94 +1387,6 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                       </div>
                     </div>
                   )}
-
-                  {/* PROJECT METRICS SECTION: Hanya akan muncul ketika tombol metrik proyek di klik */}
-                  {(() => {
-                    const metrics = getProjectMetrics(selectedProject);
-                    return (
-                      <div className="mb-5 w-full">
-                        <button
-                          type="button"
-                          onClick={() => setShowProjectMetrics(prev => !prev)}
-                          className={`w-full py-2.5 px-3.5 sm:px-4 rounded-xl text-xs font-semibold flex items-center justify-between border transition-all duration-150 active:scale-[0.99] cursor-pointer ${
-                            showProjectMetrics 
-                              ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-900 dark:text-blue-300 border-blue-200 dark:border-blue-800/80 shadow-xs' 
-                              : 'bg-zinc-50 dark:bg-[#121214] text-zinc-800 dark:text-zinc-200 border-zinc-200/80 dark:border-zinc-800/80 hover:bg-zinc-100 dark:hover:bg-[#18181b]'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2">
-                            <Activity size={15} className="text-blue-500 shrink-0" />
-                            <span>{translateDynamic('Metrik Proyek')}</span>
-                          </div>
-                          <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                            <span>{showProjectMetrics ? translateDynamic('Tutup') : translateDynamic('Lihat')}</span>
-                            <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${showProjectMetrics ? 'rotate-180' : ''}`} />
-                          </div>
-                        </button>
-
-                        <AnimatePresence>
-                          {showProjectMetrics && (
-                            <motion.div
-                              initial={{ opacity: 0, height: 0, marginTop: 0 }}
-                              animate={{ opacity: 1, height: 'auto', marginTop: 10 }}
-                              exit={{ opacity: 0, height: 0, marginTop: 0 }}
-                              transition={{ duration: 0.18, ease: "easeOut" }}
-                              className="overflow-hidden"
-                            >
-                              <div className="p-3.5 sm:p-4 rounded-2xl bg-zinc-50/90 dark:bg-[#121214] border border-zinc-200/80 dark:border-zinc-800/80 shadow-xs">
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-2.5">
-                                  {/* Card 1: Total Hours */}
-                                  <div className="p-2.5 rounded-xl bg-white dark:bg-[#18181b] border border-zinc-200/60 dark:border-zinc-800/60 flex flex-col justify-between shadow-2xs">
-                                    <div className="flex items-center gap-1.5 text-zinc-500 dark:text-zinc-400 mb-1">
-                                      <Clock size={13} className="text-blue-500 shrink-0" />
-                                      <span className="text-[10px] font-medium uppercase tracking-wider">{translateDynamic('Total Waktu')}</span>
-                                    </div>
-                                    <div className="text-xs sm:text-sm font-bold text-black dark:text-white">
-                                      {metrics.hours}
-                                    </div>
-                                  </div>
-
-                                  {/* Card 2: Tools Used */}
-                                  <div className="p-2.5 rounded-xl bg-white dark:bg-[#18181b] border border-zinc-200/60 dark:border-zinc-800/60 flex flex-col justify-between shadow-2xs">
-                                    <div className="flex items-center gap-1.5 text-zinc-500 dark:text-zinc-400 mb-1">
-                                      <Wrench size={13} className="text-purple-500 shrink-0" />
-                                      <span className="text-[10px] font-medium uppercase tracking-wider">{translateDynamic('Tools')}</span>
-                                    </div>
-                                    <div className="flex flex-wrap gap-1 mt-0.5">
-                                      {metrics.tools.slice(0, 3).map((tool, tIdx) => (
-                                        <span 
-                                          key={tIdx} 
-                                          className="inline-block px-1.5 py-0.5 text-[9px] font-semibold rounded bg-zinc-100 dark:bg-zinc-800 text-black dark:text-zinc-200 border border-zinc-200/60 dark:border-zinc-700/60"
-                                        >
-                                          {tool}
-                                        </span>
-                                      ))}
-                                      {metrics.tools.length > 3 && (
-                                        <span className="inline-block px-1 py-0.5 text-[8.5px] font-medium text-zinc-400">
-                                          +{metrics.tools.length - 3}
-                                        </span>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  {/* Card 3: Completion Date */}
-                                  <div className="p-2.5 rounded-xl bg-white dark:bg-[#18181b] border border-zinc-200/60 dark:border-zinc-800/60 flex flex-col justify-between shadow-2xs">
-                                    <div className="flex items-center gap-1.5 text-zinc-500 dark:text-zinc-400 mb-1">
-                                      <CalendarCheck size={13} className="text-emerald-500 shrink-0" />
-                                      <span className="text-[10px] font-medium uppercase tracking-wider">{translateDynamic('Selesai')}</span>
-                                    </div>
-                                    <div className="text-xs sm:text-sm font-bold text-black dark:text-white truncate" title={metrics.completionDate}>
-                                      {metrics.completionDate}
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
-                      </div>
-                    );
-                  })()}
 
                   {/* TOMBOL AKSI QUICK VIEW */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-6 pt-2">

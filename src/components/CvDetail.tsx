@@ -309,24 +309,24 @@ export default function CvDetail() {
           </div>
           
           <div className="relative inline-flex shrink-0 rounded-full group">
-            {/* Soft thin light-blue aura orbiting the button edge */}
+            {/* Soft dark-blue to purple aura orbiting the button edge */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -inset-[1.5px] rounded-full overflow-hidden blur-[3.5px] opacity-75 group-hover:opacity-100 transition-opacity duration-300"
+              className="pointer-events-none absolute -inset-[3px] rounded-full overflow-hidden blur-[7px] opacity-90 group-hover:opacity-100 transition-opacity duration-300"
             >
-              <span className="absolute left-1/2 top-1/2 w-[230%] aspect-square pl-orbit-beam-1" />
-              <span className="absolute left-1/2 top-1/2 w-[230%] aspect-square pl-orbit-beam-2 opacity-80" />
+              <span className="absolute left-1/2 top-1/2 w-[240%] aspect-square pl-orbit-beam-1" />
+              <span className="absolute left-1/2 top-1/2 w-[240%] aspect-square pl-orbit-beam-2 opacity-90" />
             </div>
 
-            {/* Thin 1.15px rotating light-blue rim around the button */}
-            <div className="relative inline-flex rounded-full p-[1.15px] overflow-hidden bg-sky-300/20 shadow-[0_0_12px_-3px_rgba(125,211,252,0.45)]">
+            {/* Crisp 2px rotating dark-blue-to-purple rim around the button */}
+            <div className="relative inline-flex rounded-full p-[2px] overflow-hidden bg-indigo-950/35 dark:bg-indigo-950/50 shadow-[0_0_20px_-2px_rgba(67,56,202,0.58),0_0_28px_-4px_rgba(124,58,237,0.48)] group-hover:shadow-[0_0_26px_0px_rgba(79,70,229,0.72),0_0_34px_-2px_rgba(147,51,234,0.62)] transition-shadow duration-300">
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute left-1/2 top-1/2 w-[230%] aspect-square pl-orbit-beam-1"
+                className="pointer-events-none absolute left-1/2 top-1/2 w-[240%] aspect-square pl-orbit-beam-1"
               />
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute left-1/2 top-1/2 w-[230%] aspect-square pl-orbit-beam-2 opacity-80"
+                className="pointer-events-none absolute left-1/2 top-1/2 w-[240%] aspect-square pl-orbit-beam-2 opacity-90"
               />
 
               <a 
