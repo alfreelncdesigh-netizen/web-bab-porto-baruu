@@ -289,7 +289,7 @@ export default function CvDetail() {
     <section id="cv" className="pt-2 sm:pt-4 pb-8 md:pb-12 bg-white dark:bg-[#0A0A0A] min-h-screen selection:bg-zinc-200 dark:selection:bg-zinc-800 selection:text-black dark:selection:text-white">
       <div className="w-full mx-auto px-4 sm:px-6 md:px-8 lg:px-12 xl:px-16">
         
-        {/* Header Section Ringkas: Badge + Nama (20px bold) & Jabatan di kiri, Unduh CV di kanan */}
+        {/* Header Section Ringkas: Badge + Nama (20px bold) & Jabatan di kiri, Unduh PL di kanan */}
         <motion.div 
           initial={{ opacity: 0, y: 15 }}
           animate={{ opacity: 1, y: 0 }}
@@ -308,26 +308,51 @@ export default function CvDetail() {
             </p>
           </div>
           
-          <a 
-            href={
-              settings.cvPdfFile && settings.cvPdfFile.includes('cloudinary.com') && settings.cvPdfFile.includes('/upload/') 
-                ? settings.cvPdfFile.replace('/upload/', '/upload/fl_attachment/') 
-                : (settings.cvPdfFile || '#')
-            } 
-            download={Boolean(settings.cvPdfFile)}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => {
-              if (!settings.cvPdfFile) {
-                e.preventDefault();
-                window.print();
-              }
-            }}
-            className="inline-flex items-center gap-2 bg-black text-white dark:bg-white dark:text-black px-4 py-2 sm:px-5 sm:py-2.5 rounded-full text-xs sm:text-[13px] font-semibold hover:scale-105 active:scale-95 transition-all duration-200 shadow-sm shrink-0 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" /> 
-            <span>Unduh CV</span>
-          </a>
+          <div className="relative inline-flex shrink-0 rounded-full group">
+            {/* Soft outer thin blue aura orbiting the button edge */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-[2px] rounded-full overflow-hidden blur-[5px] opacity-65 group-hover:opacity-95 transition-opacity duration-300"
+            >
+              <span className="absolute left-1/2 top-1/2 w-[230%] aspect-square pl-orbit-beam-1" />
+              <span className="absolute left-1/2 top-1/2 w-[230%] aspect-square pl-orbit-beam-2 opacity-80" />
+            </div>
+
+            {/* Thin 1.5px rotating abstract blue rim around the button */}
+            <div className="relative inline-flex rounded-full p-[1.5px] overflow-hidden bg-blue-500/20 shadow-sm">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute left-1/2 top-1/2 w-[230%] aspect-square pl-orbit-beam-1"
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute left-1/2 top-1/2 w-[230%] aspect-square pl-orbit-beam-2 opacity-80"
+              />
+
+              <a 
+                href={
+                  settings.cvPdfFile && settings.cvPdfFile.includes('cloudinary.com') && settings.cvPdfFile.includes('/upload/') 
+                    ? settings.cvPdfFile.replace('/upload/', '/upload/fl_attachment/') 
+                    : (settings.cvPdfFile || '#')
+                } 
+                download={Boolean(settings.cvPdfFile)}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Unduh PL"
+                title="Unduh PL"
+                onClick={(e) => {
+                  if (!settings.cvPdfFile) {
+                    e.preventDefault();
+                    window.print();
+                  }
+                }}
+                className="relative z-10 inline-flex items-center gap-2 bg-zinc-950 text-white dark:bg-white dark:text-black px-4 py-2 sm:px-5 sm:py-2.5 rounded-full text-xs sm:text-[13px] font-semibold group-hover:scale-[1.02] active:scale-95 transition-all duration-200 shrink-0 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> 
+                <span>Unduh PL</span>
+              </a>
+            </div>
+          </div>
         </motion.div>
 
         {cvError && (

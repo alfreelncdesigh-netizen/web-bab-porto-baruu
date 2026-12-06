@@ -356,14 +356,7 @@ export default function App() {
       }
     }
 
-    const currentSettings = getStoredSettings();
-    const rawHero = (currentSettings.heroImage || '').trim();
-    const isDefaultHero =
-      !rawHero ||
-      rawHero.includes('hero-albi') ||
-      rawHero.includes('cover_web_') ||
-      rawHero.includes('editing_tools_3d');
-    const heroImage = isDefaultHero ? '/images/hero-albi-og.jpg' : resolveImageUrl(rawHero);
+    const heroImage = '/assets/thumbnail/website-thumbnail.jpg';
 
     const metaMap: Record<string, { title: string; description: string; image: string; hash: string }> = {
       home: {

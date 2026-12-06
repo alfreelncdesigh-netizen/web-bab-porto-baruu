@@ -5,7 +5,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { motion, AnimatePresence } from 'motion/react';
 import BrandLogo from './BrandLogo';
 import { SiteSettings } from '../types/site';
-import { getStoredSettings } from '../lib/contentStorage';
+import { getStoredSettings, subscribeSettingsRealtime } from '../lib/contentStorage';
 import { resolveImageUrl, handleImageError } from '../lib/imageResolver';
 import { PWAInstallButton } from './PWAInstallButton';
 import { GoogleGIcon } from './SectionInsight';
@@ -52,10 +52,14 @@ export default function Header({ setView, currentView }: HeaderProps) {
        }
      }
    };
+   const unsubSettings = subscribeSettingsRealtime((nextSettings) => {
+     if (nextSettings) setSettings(nextSettings);
+   });
    window.addEventListener('app_settings_updated', handleSettingsUpdate);
    window.addEventListener('quick_filter_updated', handleInsightsUpdate);
    window.addEventListener('admin_auth_changed', handleAdminAuthChanged);
    return () => {
+     unsubSettings();
      window.removeEventListener('app_settings_updated', handleSettingsUpdate);
      window.removeEventListener('quick_filter_updated', handleInsightsUpdate);
      window.removeEventListener('admin_auth_changed', handleAdminAuthChanged);
@@ -336,28 +340,35 @@ export default function Header({ setView, currentView }: HeaderProps) {
        <BrandLogo className="h-8 sm:h-9 md:h-10 lg:h-11" />
       </button>
 
-      {settings.collaboration?.enabled && settings.collaboration?.partnerLogo && (
-       <>
-        {/* Garis pembatas vertikal antar logo: jarak simetris sama persis ke kedua logo */}
-        <span 
-         className="h-4 sm:h-5 md:h-5.5 w-[1.5px] bg-zinc-300 dark:bg-zinc-700 rounded-full shrink-0 select-none block"
-         aria-hidden="true"
-        />
-        <div 
-         className="flex items-center animate-fadeIn shrink-0" 
-         title={settings.collaboration.partnerName ? `Kolaborasi dengan ${settings.collaboration.partnerName}` : 'Mitra Kolaborasi'}
-        >
-         <img 
-          src={resolveImageUrl(settings.collaboration.partnerLogo)} 
-          alt={settings.collaboration.partnerName || "Logo Mitra Kolaborasi"} 
-          className="h-7 sm:h-8 md:h-9 lg:h-9.5 w-auto max-w-[85px] sm:max-w-[115px] md:max-w-[145px] object-contain select-none"
-          loading="lazy"
-          decoding="async"
-          onError={handleImageError}
+      {(() => {
+       const collabLogoSrc = settings.collaboration?.enabled && settings.collaboration?.partnerLogo
+        ? resolveImageUrl(settings.collaboration.partnerLogo)
+        : '';
+       if (!collabLogoSrc) return null;
+       return (
+        <>
+         {/* Garis pembatas vertikal antar logo: jarak simetris sama persis ke kedua logo */}
+         <span 
+          className="h-4 sm:h-5 md:h-5.5 w-[1.5px] bg-zinc-300 dark:bg-zinc-700 rounded-full shrink-0 select-none block"
+          aria-hidden="true"
          />
-        </div>
-       </>
-      )}
+         <div 
+          className="flex items-center animate-fadeIn shrink-0" 
+          title={settings.collaboration?.partnerName ? `Kolaborasi dengan ${settings.collaboration.partnerName}` : 'Mitra Kolaborasi'}
+         >
+          <img 
+           key={collabLogoSrc}
+           src={collabLogoSrc} 
+           alt={settings.collaboration?.partnerName || "Logo Mitra Kolaborasi"} 
+           className="h-7 sm:h-8 md:h-9 lg:h-9.5 w-auto max-w-[85px] sm:max-w-[115px] md:max-w-[145px] object-contain select-none"
+           loading="eager"
+           decoding="async"
+           onError={handleImageError}
+          />
+         </div>
+        </>
+       );
+      })()}
      </div>
 
 

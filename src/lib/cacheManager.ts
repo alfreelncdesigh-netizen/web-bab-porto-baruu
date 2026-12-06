@@ -21,6 +21,7 @@ const CACHED_META_STORAGE_KEY = 'alfreelnc_images_cached_meta_v1';
 export const STATIC_BRAND_AND_UI_IMAGES: string[] = [
   '/assets/aistudio/logo_text_hitam_b7dab56d.png',
   '/assets/aistudio/logo_text_putih_60d2d29e.png',
+  '/assets/thumbnail/website-thumbnail.jpg',
   '/images/hero-albi.png',
   '/images/hero-albi-og.jpg',
   '/images/banner_promo_bca_1788696791480.jpg',

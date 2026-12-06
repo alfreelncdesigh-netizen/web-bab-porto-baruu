@@ -187,3 +187,74 @@ html[data-theme="dark"] .logo-text-alfreelnc {
   background-color: rgba(14, 14, 16, 0.82);
   border: 1px solid rgba(255, 255, 255, 0.07);
 }
+
+/* =========================================================================
+   ABSTRACT BLUE ORBIT RIM LIGHT (TOMBOL UNDUH PL)
+   ========================================================================= */
+@keyframes plOrbitPrimary {
+  0% {
+    transform: translate(-50%, -50%) rotate(0deg) scale(1.02, 0.88);
+  }
+  33% {
+    transform: translate(-50%, -50%) rotate(125deg) scale(1.16, 0.94);
+  }
+  66% {
+    transform: translate(-50%, -50%) rotate(245deg) scale(0.92, 1.12);
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(360deg) scale(1.02, 0.88);
+  }
+}
+
+@keyframes plOrbitSecondary {
+  0% {
+    transform: translate(-50%, -50%) rotate(360deg) scale(0.9, 1.12);
+  }
+  45% {
+    transform: translate(-50%, -50%) rotate(190deg) scale(1.18, 0.86);
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(0deg) scale(0.9, 1.12);
+  }
+}
+
+.pl-orbit-beam-1 {
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    rgba(56, 189, 248, 0.95) 26deg,
+    rgba(37, 99, 235, 0.85) 54deg,
+    transparent 92deg,
+    transparent 168deg,
+    rgba(96, 165, 250, 0.78) 202deg,
+    rgba(14, 165, 233, 0.45) 232deg,
+    transparent 268deg,
+    transparent 360deg
+  );
+  animation: plOrbitPrimary 4.8s linear infinite;
+  will-change: transform;
+}
+
+.pl-orbit-beam-2 {
+  background: conic-gradient(
+    from 140deg,
+    transparent 0deg,
+    rgba(59, 130, 246, 0.75) 34deg,
+    rgba(125, 211, 252, 0.9) 62deg,
+    transparent 108deg,
+    transparent 230deg,
+    rgba(37, 99, 235, 0.65) 268deg,
+    transparent 312deg,
+    transparent 360deg
+  );
+  animation: plOrbitSecondary 6.8s linear infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pl-orbit-beam-1,
+  .pl-orbit-beam-2 {
+    animation: none;
+  }
+}
+

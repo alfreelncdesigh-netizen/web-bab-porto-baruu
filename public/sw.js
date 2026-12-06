@@ -26,6 +26,7 @@ const PRECACHE_ASSETS = [
   '/pwa-maskable-512x512.png',
   '/assets/aistudio/logo_text_hitam_b7dab56d.png',
   '/assets/aistudio/logo_text_putih_60d2d29e.png',
+  '/assets/thumbnail/website-thumbnail.jpg',
   '/images/hero-albi.png',
   '/images/hero-albi-og.jpg',
   '/images/banner_promo_bca_1788696791480.jpg',

@@ -14,7 +14,7 @@ import {
 } from './seedDefaults.js';
 
 export const DEFAULT_PUBLIC_ORIGIN = 'https://alfreelncdesign.vercel.app';
-export const DEFAULT_HERO_OG_IMAGE_PATH = '/images/hero-albi-og.jpg';
+export const DEFAULT_HERO_OG_IMAGE_PATH = '/assets/thumbnail/website-thumbnail.jpg';
 export const DEFAULT_SITE_TITLE =
   'Alfreelnc Design Portofolio – Jasa Desain Grafis & Poster Kreatif';
 export const DEFAULT_SITE_DESC =
@@ -202,32 +202,10 @@ export interface HeroOgSource {
 }
 
 export async function resolveHeroOgSource(): Promise<HeroOgSource> {
-  try {
-    const settings = await getCachedSiteSettings();
-    const rawHero = typeof settings?.heroImage === 'string' ? settings.heroImage.trim() : '';
-    const sanitized = sanitizeStoredMediaUrl(rawHero);
-    const isDefaultOrLegacy =
-      !sanitized ||
-      sanitized.includes('cover_web_') ||
-      sanitized.includes('editing_tools_3d') ||
-      sanitized.includes('hero-albi');
-
-    if (!isDefaultOrLegacy) {
-      const version = shortHash(`${sanitized}|${settings?.updatedAt || ''}`);
-      return {
-        imageUrl: sanitized,
-        isDefaultHero: false,
-        version,
-      };
-    }
-  } catch {
-    // Fallback ke hero default
-  }
-
   return {
     imageUrl: DEFAULT_HERO_OG_IMAGE_PATH,
     isDefaultHero: true,
-    version: 'hero_albi_v1',
+    version: 'website_thumb_v1',
   };
 }
 

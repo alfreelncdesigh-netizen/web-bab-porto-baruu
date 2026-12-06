@@ -5,7 +5,7 @@
       "includeFiles": "{dist/_app.html,firebase-applet-config.json}"
     },
     "api/og-image.ts": {
-      "includeFiles": "{public/images/**,firebase-applet-config.json}"
+      "includeFiles": "{public/images/**,public/assets/thumbnail/**,firebase-applet-config.json}"
     }
   },
   "rewrites": [

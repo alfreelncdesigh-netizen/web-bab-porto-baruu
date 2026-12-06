@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Users, Check, Upload, Trash2, ShieldCheck, Layers, AlertCircle, 
@@ -52,6 +52,7 @@ export default function CollaborationAdmin() {
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
   const { isSaved, markSaved } = useAdminSaveState(collab);
+  const hasLocalEditsRef = useRef(false);
   const [showPasswordMap, setShowPasswordMap] = useState<Record<string, boolean>>({});
   const [newAccountUsername, setNewAccountUsername] = useState('');
   const [newAccountPassword, setNewAccountPassword] = useState('');
@@ -75,7 +76,7 @@ export default function CollaborationAdmin() {
     const handleSettingsUpdate = (e: any) => {
       if (e.detail) {
         setSettings(e.detail);
-        if (e.detail.collaboration) {
+        if (e.detail.collaboration && !hasLocalEditsRef.current) {
           setCollab(e.detail.collaboration);
         }
       }
@@ -84,24 +85,27 @@ export default function CollaborationAdmin() {
     return () => window.removeEventListener('app_settings_updated', handleSettingsUpdate);
   }, []);
 
-  // Muat akun kolaborator terbaru langsung dari Cloud Firestore saat halaman dibuka
-  // untuk memastikan data username & password tidak pernah hilang atau tertimpa
+  // Muat pengaturan kolaborasi & akun kolaborator terbaru dari Vercel Blob (dan fallback Firestore)
   useEffect(() => {
     const loadRemoteAccounts = async () => {
       try {
+        let remoteCollab: CollaborationConfig | null = null;
         let remoteAccounts: CollaboratorAccount[] = [];
 
-        // 1. Ambil dari Vercel Blob (data/site-settings.json)
+        // 1. Ambil pengaturan kolaborasi lengkap dari Vercel Blob (data/site-settings.json)
         try {
           const globalData = await fetchSettingsFromBlob();
-          if (globalData?.collaboration?.collaboratorAccounts && Array.isArray(globalData.collaboration.collaboratorAccounts)) {
-            remoteAccounts = globalData.collaboration.collaboratorAccounts;
+          if (globalData?.collaboration) {
+            remoteCollab = globalData.collaboration;
+            if (Array.isArray(globalData.collaboration.collaboratorAccounts)) {
+              remoteAccounts = [...globalData.collaboration.collaboratorAccounts];
+            }
           }
         } catch (blobErr) {
           console.warn("Notice checking collaboratorAccounts from Vercel Blob:", blobErr);
         }
 
-        // 2. Ambil dari koleksi collaboratorAccounts jika ada
+        // 2. Fallback cek koleksi collaboratorAccounts jika ada akun tambahan di Firestore
         try {
           const collabColSnap = await getDocs(collection(db, 'collaboratorAccounts'));
           if (!collabColSnap.empty) {
@@ -125,7 +129,7 @@ export default function CollaborationAdmin() {
           console.warn("Notice checking collaboratorAccounts collection:", collabColErr);
         }
 
-        // 3. Ambil dari koleksi adminUsers yang ber-role 'collaborator'
+        // 3. Fallback cek adminUsers ber-role 'collaborator'
         try {
           const qUsers = query(collection(db, 'adminUsers'), where('role', '==', 'collaborator'));
           const usersSnap = await getDocs(qUsers);
@@ -150,10 +154,10 @@ export default function CollaborationAdmin() {
           console.warn("Notice checking adminUsers for collaborators:", usersErr);
         }
 
-        if (remoteAccounts.length > 0) {
-          // Gabungkan akun remote dengan akun lokal tanpa duplikasi username
+        if (!hasLocalEditsRef.current && (remoteCollab || remoteAccounts.length > 0)) {
           setCollab(prev => {
-            const localAccs = prev.collaboratorAccounts || [];
+            const baseCollab = remoteCollab ? { ...prev, ...remoteCollab } : prev;
+            const localAccs = baseCollab.collaboratorAccounts || [];
             const merged = [...localAccs];
             for (const rAcc of remoteAccounts) {
               const idx = merged.findIndex(a => a.username.toLowerCase() === rAcc.username.toLowerCase());
@@ -163,10 +167,12 @@ export default function CollaborationAdmin() {
                 merged.push(rAcc);
               }
             }
-            return {
-              ...prev,
-              collaboratorAccounts: merged
+            const nextState: CollaborationConfig = {
+              ...baseCollab,
+              collaboratorAccounts: merged,
             };
+            markSaved(nextState);
+            return nextState;
           });
         }
       } catch (err) {
@@ -286,62 +292,66 @@ export default function CollaborationAdmin() {
     }
   };
 
-  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setUploadingLogo(true);
-    try {
-      const rawUrl = await compressAndUpload(file, 'collaboration', 800, 0.85, 15000);
-      const logoUrl = await ensurePersistedAssetUrl(rawUrl, 'collaboration');
-      setCollab(prev => ({
-        ...prev,
-        partnerLogo: logoUrl
-      }));
-      showToast("Logo kolaborasi berhasil diunggah!");
-    } catch (err: any) {
-      console.error("Upload collaboration logo error:", err);
-      showToast(err?.message || "Gagal mengunggah logo mitra", "error");
-    } finally {
-      setUploadingLogo(false);
-      e.target.value = '';
-    }
-  };
-
   const syncCollaboratorAccountsToStorageAndCloud = async (
     targetAccounts: CollaboratorAccount[],
     customPrimaryUser?: string,
-    customPrimaryPass?: string
-  ) => {
-    const primaryUser = (customPrimaryUser || collab.collaboratorUsername || targetAccounts[0]?.username || 'kolaborator').trim().toLowerCase();
-    const primaryPass = (customPrimaryPass || collab.collaboratorPassword || targetAccounts[0]?.password || 'kolaborasi123').trim();
+    customPrimaryPass?: string,
+    collabOverride?: CollaborationConfig
+  ): Promise<CollaborationConfig> => {
+    const baseCollab = collabOverride || collab;
+    const primaryUser = (
+      customPrimaryUser ||
+      baseCollab.collaboratorUsername ||
+      targetAccounts[0]?.username ||
+      'kolaborator'
+    ).trim().toLowerCase();
+    const primaryPass = (
+      customPrimaryPass ||
+      baseCollab.collaboratorPassword ||
+      targetAccounts[0]?.password ||
+      'kolaborasi123'
+    ).trim();
 
-    const updatedSettings: SiteSettings = {
-      ...settings,
-      collaboration: {
-        ...collab,
-        collaboratorUsername: primaryUser,
-        collaboratorPassword: primaryPass,
-        collaboratorLoginEnabled: true,
-        collaboratorAccounts: targetAccounts
-      },
-      savedAt: Date.now()
+    const nextCollaboration: CollaborationConfig = {
+      ...baseCollab,
+      enabled: Boolean(baseCollab.enabled),
+      partnerName: (baseCollab.partnerName || '').trim(),
+      partnerLogo: (baseCollab.partnerLogo || '').trim(),
+      collaborationText: (baseCollab.collaborationText || 'Kolaborasi Bersama').trim(),
+      autoTagNewItems: Boolean(baseCollab.autoTagNewItems),
+      collaboratorUsername: primaryUser,
+      collaboratorPassword: primaryPass,
+      collaboratorLoginEnabled: baseCollab.collaboratorLoginEnabled !== false,
+      collaboratorAccounts: targetAccounts,
     };
 
-    // 1. Simpan pengaturan kolaborasi ke Vercel Blob (data/site-settings.json)
-    await saveStoredSettings(updatedSettings);
-    setSettings(updatedSettings);
+    const latestSettings = getStoredSettings();
+    const updatedSettings: SiteSettings = {
+      ...latestSettings,
+      collaboration: nextCollaboration,
+      savedAt: Date.now(),
+    };
 
-    // 2. Simpan setiap akun ke koleksi 'adminUsers' & 'collaboratorAccounts' di Firestore
+    // 1. Simpan pengaturan kolaborasi langsung ke Vercel Blob (data/site-settings.json)
+    await saveStoredSettings(updatedSettings);
+    const syncedSettings = getStoredSettings();
+    const savedCollab = (syncedSettings.collaboration || nextCollaboration) as CollaborationConfig;
+    setSettings(syncedSettings);
+    setCollab(savedCollab);
+    hasLocalEditsRef.current = false;
+    markSaved(savedCollab);
+
+    // 2. Sinkronisasi sekunder (non-blocking) ke Firestore agar kendala Firestore tidak menggagalkan Vercel Blob
     for (const acc of targetAccounts) {
       const cleanAccUser = acc.username.trim().toLowerCase();
       if (cleanAccUser && acc.password) {
-        await Promise.all([
+        const effectiveLogo = nextCollaboration.partnerLogo === '' ? '' : (acc.partnerLogo || nextCollaboration.partnerLogo || '');
+        Promise.all([
           setDoc(doc(db, 'adminUsers', cleanAccUser), {
             username: cleanAccUser,
             password: acc.password.trim(),
-            partnerName: acc.partnerName || collab.partnerName || '',
-            partnerLogo: acc.partnerLogo || collab.partnerLogo || '',
+            partnerName: acc.partnerName || nextCollaboration.partnerName || '',
+            partnerLogo: effectiveLogo,
             role: 'collaborator',
             status: acc.active ? 'allowed' : 'blocked',
             _adminAuth: 'alfreelnc_admin_auth_verified',
@@ -352,19 +362,124 @@ export default function CollaborationAdmin() {
             id: acc.id,
             username: cleanAccUser,
             password: acc.password.trim(),
-            partnerName: acc.partnerName || collab.partnerName || '',
-            partnerLogo: acc.partnerLogo || collab.partnerLogo || '',
+            partnerName: acc.partnerName || nextCollaboration.partnerName || '',
+            partnerLogo: effectiveLogo,
             role: 'collaborator',
             active: acc.active !== false,
             _adminAuth: 'alfreelnc_admin_auth_verified',
             updatedByAdmin: true,
             updatedAt: new Date().toISOString()
           }, { merge: true })
-        ]);
+        ]).catch((fsErr) => {
+          console.warn('Notice secondary Firestore collaborator sync:', fsErr);
+        });
       }
     }
 
-    return updatedSettings.collaboration as CollaborationConfig;
+    return savedCollab;
+  };
+
+  const getEffectiveAccounts = (cfg: CollaborationConfig): CollaboratorAccount[] => {
+    if (Array.isArray(cfg.collaboratorAccounts) && cfg.collaboratorAccounts.length > 0) {
+      return cfg.collaboratorAccounts;
+    }
+    return [
+      {
+        id: 'collab-1',
+        username: (cfg.collaboratorUsername || 'kolaborator').trim().toLowerCase(),
+        password: (cfg.collaboratorPassword || 'kolaborasi123').trim(),
+        partnerName: (cfg.partnerName || '').trim(),
+        partnerLogo: (cfg.partnerLogo || '').trim(),
+        active: cfg.collaboratorLoginEnabled !== false,
+        createdAt: new Date().toISOString(),
+      },
+    ];
+  };
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setUploadingLogo(true);
+    try {
+      const rawUrl = await compressAndUpload(file, 'collaboration', 800, 0.9, 30000);
+      const logoUrl = await ensurePersistedAssetUrl(rawUrl, 'collaboration');
+      if (!logoUrl) {
+        throw new Error('Upload logo tidak mengembalikan URL Vercel Blob yang valid.');
+      }
+
+      const nextAccounts = getEffectiveAccounts(collab).map((acc) => ({
+        ...acc,
+        partnerLogo: logoUrl,
+      }));
+      const nextCollab: CollaborationConfig = {
+        ...collab,
+        enabled: true,
+        partnerLogo: logoUrl,
+        collaboratorAccounts: nextAccounts,
+      };
+
+      setCollab(nextCollab);
+      await syncCollaboratorAccountsToStorageAndCloud(nextAccounts, undefined, undefined, nextCollab);
+      showToast("Logo kolaborator berhasil diunggah ke Vercel Blob & tampil di header website!");
+    } catch (err: any) {
+      console.error("Upload collaboration logo error:", err);
+      showToast(err?.message || "Gagal mengunggah logo mitra ke Vercel Blob", "error");
+    } finally {
+      setUploadingLogo(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleRemoveLogo = async () => {
+    if (saving || uploadingLogo) return;
+    setSaving(true);
+    try {
+      const nextAccounts = getEffectiveAccounts(collab).map((acc) => ({
+        ...acc,
+        partnerLogo: '',
+      }));
+      const nextCollab: CollaborationConfig = {
+        ...collab,
+        partnerLogo: '',
+        collaboratorAccounts: nextAccounts,
+      };
+
+      setCollab(nextCollab);
+      await syncCollaboratorAccountsToStorageAndCloud(nextAccounts, undefined, undefined, nextCollab);
+      showToast("Logo kolaborator berhasil dihapus dari Vercel Blob & header website!");
+    } catch (err: any) {
+      console.error("Remove collaboration logo error:", err);
+      showToast(err?.message || "Gagal menghapus logo kolaborator dari Vercel Blob.", "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleCollaborationEnabled = async () => {
+    if (saving || uploadingLogo) return;
+    const nextEnabled = !collab.enabled;
+    const nextAccounts = getEffectiveAccounts(collab);
+    const nextCollab: CollaborationConfig = {
+      ...collab,
+      enabled: nextEnabled,
+      collaboratorAccounts: nextAccounts,
+    };
+
+    setCollab(nextCollab);
+    setSaving(true);
+    try {
+      await syncCollaboratorAccountsToStorageAndCloud(nextAccounts, undefined, undefined, nextCollab);
+      showToast(
+        nextEnabled
+          ? "Mode kolaborasi diaktifkan & tersimpan di Vercel Blob!"
+          : "Mode kolaborasi dinonaktifkan & tersimpan di Vercel Blob."
+      );
+    } catch (err: any) {
+      showToast(err?.message || "Gagal memperbarui status kolaborasi di Vercel Blob.", "error");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleSave = async (e?: React.FormEvent) => {
@@ -372,24 +487,11 @@ export default function CollaborationAdmin() {
     setSaving(true);
 
     try {
-      const accounts: CollaboratorAccount[] = (collab.collaboratorAccounts && collab.collaboratorAccounts.length > 0)
-        ? collab.collaboratorAccounts
-        : [
-            {
-              id: 'collab-1',
-              username: (collab.collaboratorUsername || 'kolaborator').trim().toLowerCase(),
-              password: (collab.collaboratorPassword || 'kolaborasi123').trim(),
-              partnerName: collab.partnerName.trim(),
-              partnerLogo: collab.partnerLogo.trim(),
-              active: collab.collaboratorLoginEnabled !== false,
-              createdAt: new Date().toISOString()
-            }
-          ];
-
-      const savedCollab = await syncCollaboratorAccountsToStorageAndCloud(accounts);
+      const accounts = getEffectiveAccounts(collab);
+      const savedCollab = await syncCollaboratorAccountsToStorageAndCloud(accounts, undefined, undefined, collab);
       setCollab(savedCollab);
       markSaved(savedCollab);
-      showToast("Pengaturan kolaborasi & seluruh akun kolaborator berhasil disimpan!");
+      showToast("Pengaturan kolaborasi & logo mitra berhasil disimpan ke Vercel Blob!");
     } catch (err: any) {
       console.error("Failed saving collaboration settings:", err);
       showToast(err?.message || "Gagal menyimpan pengaturan kolaborasi ke Vercel Blob.", "error");
@@ -429,22 +531,22 @@ export default function CollaborationAdmin() {
     };
 
     const updated = [...currentAccounts, newAcc];
+    const nextCollab: CollaborationConfig = {
+      ...collab,
+      collaboratorAccounts: updated,
+      collaboratorUsername: collab.collaboratorUsername || cleanUser,
+      collaboratorPassword: collab.collaboratorPassword || cleanPass,
+    };
 
     try {
-      await syncCollaboratorAccountsToStorageAndCloud(updated, cleanUser, cleanPass);
-      setCollab(prev => ({
-        ...prev,
-        collaboratorAccounts: updated,
-        collaboratorUsername: prev.collaboratorUsername || cleanUser,
-        collaboratorPassword: prev.collaboratorPassword || cleanPass
-      }));
+      await syncCollaboratorAccountsToStorageAndCloud(updated, cleanUser, cleanPass, nextCollab);
       setNewAccountUsername('');
       setNewAccountPassword('');
       setNewAccountPartner('');
       setShowAddModal(false);
-      showToast(`Akun kolaborator "${cleanUser}" berhasil ditambahkan & disimpan ke Cloud Firestore!`);
+      showToast(`Akun kolaborator "${cleanUser}" berhasil ditambahkan & disimpan ke Vercel Blob!`);
     } catch (err: any) {
-      showToast(err?.message || `Gagal menyimpan akun kolaborator "${cleanUser}" ke Cloud Firestore.`, "error");
+      showToast(err?.message || `Gagal menyimpan akun kolaborator "${cleanUser}" ke Vercel Blob.`, "error");
     }
   };
 
@@ -456,45 +558,53 @@ export default function CollaborationAdmin() {
     }
     const target = current.find(a => a.id === accId);
     const updated = current.filter(a => a.id !== accId);
+    const nextCollab: CollaborationConfig = {
+      ...collab,
+      collaboratorAccounts: updated,
+      collaboratorUsername: updated[0]?.username || collab.collaboratorUsername,
+      collaboratorPassword: updated[0]?.password || collab.collaboratorPassword,
+    };
 
     try {
+      await syncCollaboratorAccountsToStorageAndCloud(updated, undefined, undefined, nextCollab);
+
       if (target?.username) {
         const cleanUser = target.username.toLowerCase().trim();
-        await deleteDoc(doc(db, 'collaboratorAccounts', cleanUser));
-        await setDoc(doc(db, 'adminUsers', cleanUser), {
-          status: 'blocked',
-          _adminAuth: 'alfreelnc_admin_auth_verified',
-          updatedByAdmin: true
-        }, { merge: true });
+        Promise.all([
+          deleteDoc(doc(db, 'collaboratorAccounts', cleanUser)),
+          setDoc(doc(db, 'adminUsers', cleanUser), {
+            status: 'blocked',
+            _adminAuth: 'alfreelnc_admin_auth_verified',
+            updatedByAdmin: true
+          }, { merge: true })
+        ]).catch((fsErr) => {
+          console.warn('Notice secondary Firestore collaborator delete sync:', fsErr);
+        });
       }
 
-      await syncCollaboratorAccountsToStorageAndCloud(updated);
-      setCollab(prev => ({
-        ...prev,
-        collaboratorAccounts: updated
-      }));
-      showToast("Akun kolaborator berhasil dihapus dari Cloud Firestore.");
+      showToast("Akun kolaborator berhasil dihapus & disimpan ke Vercel Blob.");
     } catch (err: any) {
-      showToast(err?.message || "Gagal menghapus akun kolaborator dari Cloud Firestore.", "error");
+      showToast(err?.message || "Gagal menghapus akun kolaborator dari Vercel Blob.", "error");
     }
   };
 
   const handleToggleAccountActive = async (accId: string) => {
     const current = collab.collaboratorAccounts || [];
     const updated = current.map(a => a.id === accId ? { ...a, active: !a.active } : a);
+    const nextCollab: CollaborationConfig = {
+      ...collab,
+      collaboratorAccounts: updated,
+    };
     try {
-      await syncCollaboratorAccountsToStorageAndCloud(updated);
-      setCollab(prev => ({
-        ...prev,
-        collaboratorAccounts: updated
-      }));
-      showToast("Status akun kolaborator diperbarui.");
+      await syncCollaboratorAccountsToStorageAndCloud(updated, undefined, undefined, nextCollab);
+      showToast("Status akun kolaborator diperbarui di Vercel Blob.");
     } catch (err: any) {
-      showToast(err?.message || "Gagal memperbarui status akun kolaborator.", "error");
+      showToast(err?.message || "Gagal memperbarui status akun kolaborator di Vercel Blob.", "error");
     }
   };
 
   const handleAccountPasswordChange = (accId: string, newPass: string) => {
+    hasLocalEditsRef.current = true;
     const current = collab.collaboratorAccounts || [];
     const updated = current.map(a => a.id === accId ? { ...a, password: newPass } : a);
     setCollab(prev => ({
@@ -602,8 +712,9 @@ export default function CollaborationAdmin() {
               type="button"
               role="switch"
               aria-checked={collab.enabled}
-              onClick={() => setCollab(prev => ({ ...prev, enabled: !prev.enabled }))}
-              className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+              disabled={saving || uploadingLogo}
+              onClick={handleToggleCollaborationEnabled}
+              className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none disabled:opacity-60 ${
                 collab.enabled ? 'bg-indigo-600' : 'bg-zinc-300 dark:bg-zinc-700'
               }`}
             >
@@ -633,7 +744,10 @@ export default function CollaborationAdmin() {
                 <input
                   type="text"
                   value={collab.partnerName}
-                  onChange={(e) => setCollab(prev => ({ ...prev, partnerName: e.target.value }))}
+                  onChange={(e) => {
+                    hasLocalEditsRef.current = true;
+                    setCollab(prev => ({ ...prev, partnerName: e.target.value }));
+                  }}
                   placeholder="Contoh: Studio Kreatif, Google Design, dll."
                   className="w-full px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs sm:text-sm text-black dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all font-medium"
                 />
@@ -646,7 +760,10 @@ export default function CollaborationAdmin() {
                 <input
                   type="text"
                   value={collab.collaborationText || 'Kolaborasi Bersama'}
-                  onChange={(e) => setCollab(prev => ({ ...prev, collaborationText: e.target.value }))}
+                  onChange={(e) => {
+                    hasLocalEditsRef.current = true;
+                    setCollab(prev => ({ ...prev, collaborationText: e.target.value }));
+                  }}
                   placeholder="Contoh: Kolaborasi Bersama, Official Partner"
                   className="w-full px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs sm:text-sm text-black dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all font-medium"
                 />
@@ -664,6 +781,7 @@ export default function CollaborationAdmin() {
                   {collab.partnerLogo ? (
                     <>
                       <img
+                        key={collab.partnerLogo}
                         src={resolveImageUrl(collab.partnerLogo)}
                         alt={collab.partnerName || "Logo Mitra"}
                         className="w-full h-full object-contain"
@@ -671,9 +789,10 @@ export default function CollaborationAdmin() {
                       />
                       <button
                         type="button"
-                        onClick={() => setCollab(prev => ({ ...prev, partnerLogo: '' }))}
-                        className="absolute inset-0 bg-black/60 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                        title="Hapus Logo"
+                        onClick={handleRemoveLogo}
+                        disabled={saving || uploadingLogo}
+                        className="absolute inset-0 bg-black/60 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer disabled:opacity-40"
+                        title="Hapus Logo dari Vercel Blob"
                       >
                         <Trash2 size={18} className="text-red-400" />
                       </button>
@@ -690,12 +809,12 @@ export default function CollaborationAdmin() {
                   <div className="flex flex-wrap items-center gap-2">
                     <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all active:scale-95 shadow-sm">
                       <Upload size={14} />
-                      <span>{uploadingLogo ? 'Mengunggah...' : 'Pilih File Logo'}</span>
+                      <span>{uploadingLogo ? 'Mengunggah ke Vercel Blob...' : collab.partnerLogo ? 'Ganti Logo Mitra' : 'Pilih File Logo'}</span>
                       <input
                         type="file"
                         accept="image/*"
                         onChange={handleLogoUpload}
-                        disabled={uploadingLogo}
+                        disabled={uploadingLogo || saving}
                         className="hidden"
                       />
                     </label>
@@ -703,11 +822,12 @@ export default function CollaborationAdmin() {
                     {collab.partnerLogo && (
                       <button
                         type="button"
-                        onClick={() => setCollab(prev => ({ ...prev, partnerLogo: '' }))}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
+                        onClick={handleRemoveLogo}
+                        disabled={saving || uploadingLogo}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer disabled:opacity-50"
                       >
                         <Trash2 size={13} />
-                        <span>Hapus Logo</span>
+                        <span>{saving ? 'Menghapus...' : 'Hapus Logo'}</span>
                       </button>
                     )}
                   </div>
@@ -716,13 +836,16 @@ export default function CollaborationAdmin() {
                     <input
                       type="text"
                       value={collab.partnerLogo}
-                      onChange={(e) => setCollab(prev => ({ ...prev, partnerLogo: e.target.value }))}
+                      onChange={(e) => {
+                        hasLocalEditsRef.current = true;
+                        setCollab(prev => ({ ...prev, partnerLogo: e.target.value }));
+                      }}
                       placeholder="Atau masukkan tautan / URL logo langsung di sini..."
                       className="w-full px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs text-black dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
                     />
                   </div>
                   <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                    Format gambar yang didukung: PNG transparan, WebP, SVG, atau JPG. Gambar akan otomatis dioptimalkan ukurannya.
+                    Logo otomatis diunggah &amp; disinkronkan ke Vercel Blob sehingga langsung tampil atau terhapus di header website utama.
                   </p>
                 </div>
               </div>
@@ -843,6 +966,7 @@ export default function CollaborationAdmin() {
                             type="text"
                             value={account.username}
                             onChange={(e) => {
+                              hasLocalEditsRef.current = true;
                               const val = e.target.value.toLowerCase().replace(/\s+/g, '');
                               const current = collab.collaboratorAccounts || [];
                               const updated = current.map(a => a.id === account.id ? { ...a, username: val } : a);
@@ -1214,6 +1338,7 @@ export default function CollaborationAdmin() {
                     <>
                       <span className="h-4 w-[1.5px] bg-zinc-300 rounded-full select-none block shrink-0" aria-hidden="true" />
                       <img
+                        key={`light-${collab.partnerLogo}`}
                         src={resolveImageUrl(collab.partnerLogo)}
                         alt={collab.partnerName || "Mitra"}
                         className="h-6 sm:h-7 w-auto max-w-[100px] object-contain"
@@ -1221,7 +1346,9 @@ export default function CollaborationAdmin() {
                       />
                     </>
                   ) : (
-                    <span className="text-[11px] text-zinc-400 italic">(Logo mitra belum diunggah)</span>
+                    <span className="text-[11px] text-zinc-400 italic">
+                      {collab.partnerLogo ? '(Mode kolaborasi nonaktif)' : '(Logo mitra belum diunggah)'}
+                    </span>
                   )}
                 </div>
               </div>
@@ -1237,6 +1364,7 @@ export default function CollaborationAdmin() {
                     <>
                       <span className="h-4 w-[1.5px] bg-zinc-700 rounded-full select-none block shrink-0" aria-hidden="true" />
                       <img
+                        key={`dark-${collab.partnerLogo}`}
                         src={resolveImageUrl(collab.partnerLogo)}
                         alt={collab.partnerName || "Mitra"}
                         className="h-6 sm:h-7 w-auto max-w-[100px] object-contain"
@@ -1244,7 +1372,9 @@ export default function CollaborationAdmin() {
                       />
                     </>
                   ) : (
-                    <span className="text-[11px] text-zinc-600 italic">(Logo mitra belum diunggah)</span>
+                    <span className="text-[11px] text-zinc-600 italic">
+                      {collab.partnerLogo ? '(Mode kolaborasi nonaktif)' : '(Logo mitra belum diunggah)'}
+                    </span>
                   )}
                 </div>
               </div>
