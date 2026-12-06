@@ -24,6 +24,7 @@ import {
   preloadPortfolioImagesFast,
 } from '../lib/imageLoadCache';
 import { useLanguage } from '../contexts/LanguageContext';
+import { useHideHeaderWhileOpen } from '../lib/overlayVisibility';
 import { 
   sectionStaggerContainer, 
   sectionHeaderItem, 
@@ -40,6 +41,7 @@ export default function Experience() {
   const [imageAspectRatio, setImageAspectRatio] = useState<number | null>(null);
   const [isFullscreenLightbox, setIsFullscreenLightbox] = useState(false);
   const [isCloseButtonVisible, setIsCloseButtonVisible] = useState(true);
+  useHideHeaderWhileOpen(Boolean(selectedExp) || isFullscreenLightbox, 'experience-overlay');
   const [shareToast, setShareToast] = useState<string | null>(null);
   const [expError, setExpError] = useState<string | null>(null);
   const [isModalPhotoLoaded, setIsModalPhotoLoaded] = useState(false);

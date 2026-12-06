@@ -5,6 +5,7 @@ import { getStoredSettings, subscribeCvRealtime, subscribeContentBlobErrors, fet
 import { Download, Mail, Phone, MapPin, Link as LinkIcon, Copy, Check, X, ChevronLeft, ChevronRight, Maximize2, ImageOff, Image as ImageIcon, AlertTriangle, RefreshCw } from 'lucide-react';
 
 import { resolveImageUrl, getServerMediaCacheUrl, handleImageError as globalHandleImageError } from '../lib/imageResolver';
+import { useHideHeaderWhileOpen } from '../lib/overlayVisibility';
 
 // Variasi rotasi alami ala Instagram Chat Stacked (-3° hingga 3°)
 const STACK_ROTATIONS = [-3, 2, -2, 3, -2.5, 1.8, -1.5, 2.5];
@@ -170,6 +171,7 @@ export default function CvDetail() {
   const [lightboxError, setLightboxError] = useState(false);
   const [lightboxLoaded, setLightboxLoaded] = useState(false);
   const [lightboxFallbackUrl, setLightboxFallbackUrl] = useState<string | null>(null);
+  useHideHeaderWhileOpen(Boolean(lightbox), 'cv-lightbox');
 
   useEffect(() => {
     const handleUpdate = (e: any) => {
@@ -550,7 +552,7 @@ export default function CvDetail() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setLightbox(null)}
-              className="fixed inset-0 z-50 bg-black/95 backdrop-blur-sm flex items-center justify-center p-0 sm:p-4 md:p-6 cursor-zoom-out"
+              className="fixed inset-0 z-[300] bg-black/95 backdrop-blur-sm flex items-center justify-center p-0 sm:p-4 md:p-6 cursor-zoom-out"
             >
               <motion.div
                 initial={{ scale: 0.94, opacity: 0 }}

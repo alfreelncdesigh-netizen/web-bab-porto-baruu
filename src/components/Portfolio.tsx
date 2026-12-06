@@ -14,6 +14,7 @@ import {
 import ImageWithSkeleton from './ImageWithSkeleton';
 import ShareProjectModal from './ShareProjectModal';
 import { useLanguage } from '../contexts/LanguageContext';
+import { useHideHeaderWhileOpen } from '../lib/overlayVisibility';
 import { 
   sectionStaggerContainer, 
   sectionHeaderItem, 
@@ -306,6 +307,10 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
   const [showSharePopup, setShowSharePopup] = useState(false);
   const [sharingProject, setSharingProject] = useState<Project | null>(null);
   const [shareToast, setShareToast] = useState<string | null>(null);
+  useHideHeaderWhileOpen(
+    Boolean(selectedProject) || isFullscreenLightbox || Boolean(sharingProject),
+    'portfolio-overlay'
+  );
   const [loading, setLoading] = useState(() => getStoredProjects().length === 0);
   const [projectsError, setProjectsError] = useState<string | null>(null);
 

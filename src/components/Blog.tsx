@@ -6,6 +6,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { getStoredBlogs, cleanBlogs, sortBlogsByRecency, subscribeBlogsRealtime } from '../lib/contentStorage';
 import { resolveImageUrl, handleImageError } from '../lib/imageResolver';
 import ImageWithSkeleton from './ImageWithSkeleton';
+import { useHideHeaderWhileOpen } from '../lib/overlayVisibility';
 import { 
   sectionStaggerContainer, 
   sectionHeaderItem, 
@@ -23,6 +24,7 @@ export default function Blog({ isSecondHalfLoaded = true }: BlogProps = {}) {
     return getStoredBlogs().filter(p => p.published);
   });
   const [selectedPost, setSelectedPost] = useState<BlogPost | null>(null);
+  useHideHeaderWhileOpen(Boolean(selectedPost), 'blog-detail');
   const [loading, setLoading] = useState(() => {
     const cached = getStoredBlogs().filter(p => p.published);
     return cached.length === 0;

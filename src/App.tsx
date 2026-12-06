@@ -675,7 +675,7 @@ export default function App() {
           <PromoPosterWidget currentView={view} onNavigateToStore={() => handleSetView('store')} />
         )}
         
-        <main className={`relative z-10 ${view !== 'home' ? 'pt-20 sm:pt-24 md:pt-28' : ''}`}>
+        <main className={`relative ${view !== 'home' ? 'pt-20 sm:pt-24 md:pt-28' : ''}`}>
           {view !== 'home' && view !== 'admin' && (
             <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-8 md:px-10 lg:px-14 xl:px-18 pt-1 sm:pt-2 pb-2">
               <button

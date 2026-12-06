@@ -11,6 +11,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 import { GoogleGIcon } from './SectionInsight';
 import { getStoredQuickFilterItems } from '../lib/quickFilterStorage';
 import { QuickFilterItem } from '../types/quickFilter';
+import { useAnyOverlayOpen } from '../lib/overlayVisibility';
 
 interface HeaderProps {
  setView: (view: string) => void;
@@ -66,18 +67,19 @@ export default function Header({ setView, currentView }: HeaderProps) {
    };
  }, []);
 
- const isAdminLockedMode = currentView === 'admin' && isAdminAuth;
+  const isAdminLockedMode = currentView === 'admin' && isAdminAuth;
+  const hideHeaderForOverlay = useAnyOverlayOpen();
 
- useEffect(() => {
-   try {
-     setIsAdminAuth(Boolean(sessionStorage.getItem('admin_auth_user')));
-   } catch {}
-   if (currentView === 'admin' && isAdminAuth) {
-     setIsMobileMenuOpen(false);
-     setIsLanguageDropdownOpen(false);
-     setIsSearchSlideOpen(false);
-   }
- }, [currentView, isAdminAuth]);
+  useEffect(() => {
+    try {
+      setIsAdminAuth(Boolean(sessionStorage.getItem('admin_auth_user')));
+    } catch {}
+    if ((currentView === 'admin' && isAdminAuth) || hideHeaderForOverlay) {
+      setIsMobileMenuOpen(false);
+      setIsLanguageDropdownOpen(false);
+      setIsSearchSlideOpen(false);
+    }
+  }, [currentView, isAdminAuth, hideHeaderForOverlay]);
 
  const [activeSection, setActiveSection] = useState('home');
  const { theme, toggleTheme } = useTheme();
@@ -307,6 +309,10 @@ export default function Header({ setView, currentView }: HeaderProps) {
      </motion.div>
     </header>
    );
+  }
+
+  if (hideHeaderForOverlay) {
+   return null;
   }
 
   return (

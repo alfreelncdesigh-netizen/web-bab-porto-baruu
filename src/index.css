@@ -352,7 +352,7 @@ html[data-theme="dark"] .logo-text-alfreelnc {
   right: 0;
   width: clamp(76px, 11vw, 156px);
   pointer-events: none;
-  z-index: 1;
+  z-index: 0;
   overflow: hidden;
   opacity: 0;
   transition: opacity 520ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -360,7 +360,7 @@ html[data-theme="dark"] .logo-text-alfreelnc {
 }
 
 .right-scroll-glow-root[data-scrolling="true"] {
-  opacity: 1;
+  opacity: 0.1;
   transition: opacity 110ms ease-out;
 }
 
@@ -404,12 +404,12 @@ html[data-theme="dark"] .logo-text-alfreelnc {
   );
   background-size: 100% 50%;
   background-repeat: repeat-y;
-  opacity: 0.085;
+  opacity: 0.72;
   will-change: transform;
 }
 
 .dark .right-scroll-fade-band {
-  opacity: 0.145;
+  opacity: 0.95;
 }
 
 .right-scroll-horizon-band {
@@ -431,12 +431,12 @@ html[data-theme="dark"] .logo-text-alfreelnc {
   background-size: 100% 50%;
   background-repeat: repeat-y;
   filter: blur(14px);
-  opacity: 0.16;
+  opacity: 0.65;
   will-change: transform;
 }
 
 .dark .right-scroll-horizon-band {
-  opacity: 0.28;
+  opacity: 0.9;
 }
 
 .right-scroll-edge-line {
@@ -457,12 +457,12 @@ html[data-theme="dark"] .logo-text-alfreelnc {
   );
   background-size: 100% 50%;
   background-repeat: repeat-y;
-  opacity: 0.34;
+  opacity: 0.85;
   will-change: transform;
 }
 
 .dark .right-scroll-edge-line {
-  opacity: 0.54;
+  opacity: 1;
 }
 
 @media (prefers-reduced-motion: reduce) {

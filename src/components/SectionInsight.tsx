@@ -15,6 +15,7 @@ import {
 } from '../lib/quickFilterStorage';
 import { useTheme } from '../contexts/ThemeContext';
 import { resolveImageUrl, handleImageError } from '../lib/imageResolver';
+import { useHideHeaderWhileOpen } from '../lib/overlayVisibility';
 
 export interface SectionInsightProps {
   isSecondHalfLoaded?: boolean;
@@ -212,6 +213,7 @@ export default function SectionInsight({ isSecondHalfLoaded = true, isDedicatedP
   
   // Lightbox modal preview image
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  useHideHeaderWhileOpen(Boolean(lightboxImage), 'insight-lightbox');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [isLoading, setIsLoading] = useState<boolean>(() => {

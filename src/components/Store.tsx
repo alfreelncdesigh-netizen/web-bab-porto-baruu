@@ -10,6 +10,7 @@ import { PAYMENT_METHODS, BriLogo, BrimoLogo, DanaLogo, GopayLogo, OvoLogo, Shop
 import { getCookie, setCookie, deleteCookie } from '../lib/cookies';
 import { compressAndUpload } from '../lib/storageUploader';
 import { useLanguage } from '../contexts/LanguageContext';
+import { useHideHeaderWhileOpen } from '../lib/overlayVisibility';
 
 interface StoreProps {
   isOrderView?: boolean;
@@ -130,6 +131,10 @@ export default function Store({ isOrderView = false }: StoreProps) {
   const [showNavPopup, setShowNavPopup] = useState(false);
   const [pendingNavView, setPendingNavView] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  useHideHeaderWhileOpen(
+    showPaymentModal || showServiceModal || showCancelPopup || showNavPopup,
+    'store-modal'
+  );
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -1698,7 +1703,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
             initial={{ opacity: 0 }} 
             animate={{ opacity: 1 }} 
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-3 md:p-4 bg-black/60 backdrop-blur-sm overflow-y-auto"
+            className="fixed inset-0 z-[150] flex items-center justify-center p-3 md:p-4 bg-black/60 backdrop-blur-sm overflow-y-auto"
           >
             <motion.div 
               initial={{ scale: 0.95, opacity: 0 }}
