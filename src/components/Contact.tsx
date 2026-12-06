@@ -1,5 +1,5 @@
 import { motion, AnimatePresence } from 'framer-motion';
-import { Mail, MapPin, Phone, Check, ArrowRight, MessageSquare, MessageCircle, Send, CheckCircle2, X, Clock, ChevronDown, ChevronUp } from 'lucide-react';
+import { Mail, ArrowUpRight, MessageSquare, Send, CheckCircle2, X, Clock, ChevronDown, ChevronUp, Check } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
 import { SiteSettings } from '../types/site';
 import { getStoredSettings, subscribeSettingsRealtime } from '../lib/contentStorage';
@@ -198,7 +198,72 @@ export default function Contact() {
   }
  };
 
- const waLink = "https://wa.me/qr/UDCAZ44OXWLGM1";
+ const waLink = "https://wa.me/6282394549268";
+ const instagramLink = "https://www.instagram.com/albianfreelnc_design?bqrl=aTBxOHRwZDNka3pv";
+ const emailLink = "mailto:alfreelnc.desigh@gmail.com";
+
+ const contactChannels = [
+  {
+    id: 'whatsapp',
+    label: 'WhatsApp',
+    badge: '0823-9454-9268 · Lebih Cepat',
+    title: 'Ngobrol Langsung di WhatsApp',
+    desc: 'Konsultasi santai seputar konsep, referensi visual, biaya, hingga jadwal.',
+    href: waLink,
+    external: true,
+    iconSrc: '/assets/aistudio/image_fb6b8b8a.png',
+    iconAlt: 'Logo WhatsApp',
+    cta: 'Chat di WhatsApp',
+    gradientClass: 'contact-gradient-wa',
+    delayClass: 'contact-orbit-delay-1',
+    glowClass:
+      'shadow-[0_4px_24px_-4px_rgba(37,211,102,0.34)] hover:shadow-[0_8px_32px_-2px_rgba(37,211,102,0.48)] dark:shadow-[0_4px_26px_-4px_rgba(37,211,102,0.28)] dark:hover:shadow-[0_8px_34px_-2px_rgba(74,222,128,0.42)]',
+    auraBgClass: 'bg-emerald-400/20 dark:bg-emerald-500/18',
+    iconBoxClass: 'border-emerald-200/80 dark:border-emerald-500/30 shadow-[0_0_16px_-4px_rgba(37,211,102,0.35)]',
+    innerTintClass: 'bg-gradient-to-br from-emerald-50/70 via-white to-white dark:from-emerald-950/20 dark:via-[#121214] dark:to-[#121214]',
+    accentTextClass: 'text-emerald-700 dark:text-emerald-400',
+  },
+  {
+    id: 'instagram',
+    label: 'Instagram',
+    badge: '@albianfreelnc_design',
+    title: 'Kunjungi Instagram Resmi',
+    desc: 'Lihat eksplorasi desain terbaru, highlight proses kreatif, atau kirim DM.',
+    href: instagramLink,
+    external: true,
+    iconSrc: '/assets/aistudio/instagram-32px_403fbab4.webp',
+    iconAlt: 'Logo Instagram',
+    cta: 'Buka Instagram',
+    gradientClass: 'contact-gradient-ig',
+    delayClass: 'contact-orbit-delay-2',
+    glowClass:
+      'shadow-[0_4px_24px_-4px_rgba(221,42,123,0.32)] hover:shadow-[0_8px_32px_-2px_rgba(221,42,123,0.46)] dark:shadow-[0_4px_26px_-4px_rgba(221,42,123,0.28)] dark:hover:shadow-[0_8px_34px_-2px_rgba(221,42,123,0.42)]',
+    auraBgClass: 'bg-pink-500/18 dark:bg-fuchsia-500/18',
+    iconBoxClass: 'border-pink-200/80 dark:border-pink-500/30 shadow-[0_0_16px_-4px_rgba(221,42,123,0.35)]',
+    innerTintClass: 'bg-gradient-to-br from-pink-50/70 via-white to-white dark:from-fuchsia-950/20 dark:via-[#121214] dark:to-[#121214]',
+    accentTextClass: 'text-pink-700 dark:text-pink-400',
+  },
+  {
+    id: 'email',
+    label: 'Email',
+    badge: 'alfreelnc.desigh@gmail.com',
+    title: 'Hubungi Lewat Email',
+    desc: 'Kirim brief formal, penawaran proyek, atau dokumen lampiran secara detail.',
+    href: emailLink,
+    external: false,
+    iconSrc: '/assets/aistudio/gmail-2026-32px_934236e5.webp',
+    iconAlt: 'Logo Email',
+    cta: 'Kirim Email',
+    gradientClass: 'contact-gradient-mail',
+    delayClass: 'contact-orbit-delay-3',
+    glowClass:
+      'shadow-[0_4px_24px_-4px_rgba(234,67,53,0.28)] hover:shadow-[0_8px_32px_-2px_rgba(66,133,244,0.42)] dark:shadow-[0_4px_26px_-4px_rgba(66,133,244,0.26)] dark:hover:shadow-[0_8px_34px_-2px_rgba(234,67,53,0.40)]',
+    auraBgClass: 'bg-blue-500/16 dark:bg-sky-500/16',
+    iconBoxClass: 'border-blue-200/80 dark:border-blue-500/30 shadow-[0_0_16px_-4px_rgba(66,133,244,0.32)]',
+    innerTintClass: 'bg-gradient-to-br from-blue-50/65 via-white to-white dark:from-blue-950/20 dark:via-[#121214] dark:to-[#121214]',
+    accentTextClass: 'text-blue-700 dark:text-blue-400',
+  },
+ ];
 
  return (
   <motion.section 
@@ -217,10 +282,7 @@ export default function Contact() {
      variants={sectionHeaderItem}
      className="text-left md:text-center mb-6 md:mb-8"
     >
-     <span className="block text-[11px] md:text-xs font-mono font-semibold tracking-[0.2em] text-zinc-500 dark:text-zinc-400 mb-2.5 uppercase">
-      {t('nav.contact')}
-     </span>
-     <h2 className="text-2xl sm:text-4xl md:text-5xl font-semibold tracking-tight text-black dark:text-white leading-[1.15] mb-3">
+     <h2 className="text-2xl sm:text-4xl md:text-5xl font-semibold tracking-tight text-black dark:text-white leading-[1.15] mb-2.5">
       {t('contact.title')}
      </h2>
      <p className="text-xs sm:text-sm md:text-base text-zinc-600 dark:text-zinc-400 max-w-2xl mx-auto leading-[1.75]">
@@ -228,39 +290,70 @@ export default function Contact() {
      </p>
     </motion.div>
 
-    {/* 1. Card WhatsApp (Minimalist & High Contrast) */}
+    {/* 1. Contact Channels (WhatsApp, Instagram, Email) — Animated Icon-Matched Gradient Borders & Glow */}
     <motion.div 
-     variants={sectionContentItem}
-     className="bg-zinc-50/90 dark:bg-[#121214] border border-zinc-200/80 dark:border-zinc-800/80 rounded-2xl sm:rounded-3xl p-5 sm:p-7 md:p-8 mb-6 relative overflow-hidden"
+     variants={childGridContainer}
+     className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5 mb-6"
     >
-     <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5">
-      <div className="flex items-start gap-4">
-       <div className="w-12 h-12 sm:w-13 sm:h-13 rounded-2xl bg-[#25D366]/12 text-[#1ea952] dark:text-[#25D366] border border-[#25D366]/25 flex items-center justify-center shrink-0">
-        <MessageCircle className="w-6 h-6" />
-       </div>
-       <div className="text-left">
-        <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-700 dark:text-emerald-400 mb-1">
-         Lebih Cepat &amp; Praktis
-        </span>
-        <h3 className="text-base sm:text-xl font-bold text-zinc-950 dark:text-white tracking-tight leading-snug">
-         Ngobrol Langsung di WhatsApp
-        </h3>
-        <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1.5 max-w-md leading-[1.75]">
-         Konsultasi santai dan fleksibel. Mulai dari konsep, referensi visual, perkiraan biaya, sampai jadwal pengerjaan bisa langsung kita bicarakan.
-        </p>
-       </div>
-      </div>
-
-      <a 
-       href={waLink}
-       target="_blank" 
-       rel="noopener noreferrer"
-       className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 bg-[#1ea952] hover:bg-[#199346] active:scale-[0.98] text-white font-semibold px-6 py-3 rounded-xl text-xs sm:text-sm transition-all shrink-0"
+     {contactChannels.map((channel) => (
+      <motion.div
+       key={channel.id}
+       variants={childGridCardItem}
+       className="relative group/shape h-full"
       >
-       <MessageCircle className="w-4 h-4" />
-       <span>Chat di WhatsApp</span>
-      </a>
-     </div>
+       {/* Subtle ambient colored glow halo matched to icon */}
+       <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute -inset-[2px] rounded-2xl sm:rounded-3xl blur-md opacity-70 group-hover/shape:opacity-100 transition-opacity duration-200 ${channel.auraBgClass}`}
+       />
+
+       {/* Outer rounded frame clipping the rotating gradient rim */}
+       <div
+        className={`relative h-full rounded-2xl sm:rounded-3xl p-[1.75px] overflow-hidden transition-[transform,box-shadow] duration-200 group-hover/shape:-translate-y-0.5 active:scale-[0.99] ${channel.glowClass}`}
+       >
+        {/* Rotating GPU-composited icon-colored gradient ring */}
+        <span
+         aria-hidden="true"
+         className={`pointer-events-none absolute left-1/2 top-1/2 contact-orbit-spinner ${channel.gradientClass} ${channel.delayClass}`}
+        />
+
+        <a
+         href={channel.href}
+         target={channel.external ? '_blank' : undefined}
+         rel={channel.external ? 'noopener noreferrer' : undefined}
+         className={`relative z-10 h-full w-full rounded-[calc(1rem-1.75px)] sm:rounded-[calc(1.5rem-1.75px)] p-5 sm:p-6 flex flex-col justify-between gap-4 text-left ${channel.innerTintClass}`}
+        >
+         <div className="flex items-start gap-4">
+          <div className={`w-12 h-12 sm:w-13 sm:h-13 rounded-2xl bg-white dark:bg-[#0A0A0C] border flex items-center justify-center shrink-0 transition-transform duration-200 group-hover/shape:scale-105 ${channel.iconBoxClass}`}>
+           <img
+            src={channel.iconSrc}
+            alt={channel.iconAlt}
+            className="w-7 h-7 sm:w-8 sm:h-8 object-contain rounded-md select-none"
+            loading="lazy"
+            decoding="async"
+           />
+          </div>
+          <div className="min-w-0 flex-1">
+           <span className={`block text-[11px] font-semibold uppercase tracking-[0.12em] truncate mb-1 ${channel.accentTextClass}`}>
+            {channel.badge}
+           </span>
+           <h3 className="text-base sm:text-lg font-bold text-zinc-950 dark:text-white tracking-tight leading-snug">
+            {channel.title}
+           </h3>
+           <p className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 mt-1.5 leading-[1.7]">
+            {channel.desc}
+           </p>
+          </div>
+         </div>
+
+         <div className="pt-3 border-t border-zinc-200/70 dark:border-zinc-800/70 flex items-center justify-between text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+          <span>{channel.cta}</span>
+          <ArrowUpRight className="w-4 h-4 text-zinc-500 group-hover/shape:text-black dark:group-hover/shape:text-white group-hover/shape:translate-x-0.5 group-hover/shape:-translate-y-0.5 transition-transform duration-200" />
+         </div>
+        </a>
+       </div>
+      </motion.div>
+     ))}
     </motion.div>
 
     {/* 2. Form Kontak Minimalis (2 Kolom Responsive untuk Nama & Email) */}

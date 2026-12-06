@@ -105,6 +105,7 @@ export default function ImageWithSkeleton({
           loading={priority ? 'eager' : loading}
           fetchPriority={priority ? 'high' : 'auto'}
           decoding="async"
+          referrerPolicy="no-referrer"
           onLoad={(e) => {
             const nw = e.currentTarget.naturalWidth;
             const nh = e.currentTarget.naturalHeight;

@@ -63,9 +63,17 @@ export default function Hero() {
 
   const { t, language } = useLanguage();
 
-  const isDefaultBadge = !settings.heroBadge || settings.heroBadge === 'PORTFOLIO DESIGN' || settings.heroBadge === 'DESAINER GRAFIS & UI/UX';
+  const rawHeroBadge = (settings.heroBadge || '').trim();
+  const isStalePartnerBadge =
+    rawHeroBadge.includes('|') &&
+    (!settings.collaboration?.enabled || !(settings.collaboration?.partnerName || '').trim());
+  const isDefaultBadge =
+    !rawHeroBadge ||
+    rawHeroBadge === 'PORTFOLIO DESIGN' ||
+    rawHeroBadge === 'DESAINER GRAFIS & UI/UX' ||
+    isStalePartnerBadge;
   const badgeText = (!isDefaultBadge && language === 'id')
-    ? sanitizeTypography(settings.heroBadge, t('hero.badge'))
+    ? sanitizeTypography(rawHeroBadge, t('hero.badge'))
     : t('hero.badge');
 
   const isDefaultTitle1 = !settings.heroTitle1 || settings.heroTitle1 === 'WELCOME' || settings.heroTitle1 === 'SELAMAT DATANG';

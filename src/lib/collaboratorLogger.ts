@@ -1,6 +1,3 @@
-import { db } from './firebase';
-import { doc, setDoc, deleteDoc, collection, getDocs, writeBatch } from 'firebase/firestore';
-
 export interface CollaboratorActivityLog {
   id: string;
   username: string;
@@ -14,6 +11,18 @@ export interface CollaboratorActivityLog {
   time: string;
   device: string;
   path?: string;
+}
+
+const COLLAB_LOGS_ENDPOINT = '/api/site-settings?resource=collab-logs';
+
+function getAdminAuthToken(): string {
+  if (typeof window !== 'undefined') {
+    try {
+      const token = sessionStorage.getItem('admin_auth_token');
+      if (token) return token;
+    } catch {}
+  }
+  return 'alfreelnc_admin_auth_verified';
 }
 
 function getDeviceDescription(): string {
@@ -43,23 +52,42 @@ function getFormattedDateTime(now = new Date()): { date: string; time: string } 
       weekday: 'long',
       year: 'numeric',
       month: 'long',
-      day: 'numeric'
+      day: 'numeric',
     }).format(now);
 
-    const time = new Intl.DateTimeFormat('id-ID', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false
-    }).format(now) + ' WITA/WIB';
+    const time =
+      new Intl.DateTimeFormat('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      }).format(now) + ' WITA/WIB';
 
     return { date, time };
   } catch {
     return {
       date: now.toLocaleDateString(),
-      time: now.toLocaleTimeString()
+      time: now.toLocaleTimeString(),
     };
   }
+}
+
+export async function fetchCollaboratorLogsFromBlob(): Promise<CollaboratorActivityLog[]> {
+  if (typeof window === 'undefined') return [];
+  const res = await fetch(COLLAB_LOGS_ENDPOINT, {
+    method: 'GET',
+    cache: 'no-store',
+    headers: {
+      'x-admin-token': getAdminAuthToken(),
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || 'Gagal memuat log kolaborator dari Vercel Blob.');
+  }
+  const logs = Array.isArray(data?.logs) ? (data.logs as CollaboratorActivityLog[]) : [];
+  window.dispatchEvent(new CustomEvent('collaborator_logs_updated', { detail: logs }));
+  return logs;
 }
 
 export async function recordCollaboratorActivity(
@@ -99,7 +127,7 @@ export async function recordCollaboratorActivity(
   const logRecord: CollaboratorActivityLog = {
     id: logId,
     username: username.toLowerCase().trim(),
-    partnerName: partnerName || 'Mitra Kolaborasi',
+    partnerName: partnerName || '',
     role: 'collaborator',
     action,
     details: details || `Aktivitas ${action}`,
@@ -108,22 +136,24 @@ export async function recordCollaboratorActivity(
     date,
     time,
     device: getDeviceDescription(),
-    path: path || window.location.hash || window.location.pathname
+    path: path || window.location.hash || window.location.pathname,
   };
 
   try {
-    await setDoc(
-      doc(db, 'collaboratorLogs', logId),
-      {
-        ...logRecord,
-        _adminAuth: 'alfreelnc_admin_auth_verified',
-        updatedByAdmin: true
+    const res = await fetch(COLLAB_LOGS_ENDPOINT, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-token': getAdminAuthToken(),
       },
-      { merge: true }
-    );
-    window.dispatchEvent(new CustomEvent('collaborator_activity_logged', { detail: logRecord }));
+      body: JSON.stringify({ log: logRecord }),
+    });
+    if (res.ok) {
+      window.dispatchEvent(new CustomEvent('collaborator_activity_logged', { detail: logRecord }));
+    }
   } catch (err) {
-    console.error('Firestore collaborator log error:', err);
+    console.warn('Vercel Blob collaborator log error:', err);
   }
 
   return logRecord;
@@ -134,14 +164,31 @@ export function getStoredCollaboratorLogs(): CollaboratorActivityLog[] {
 }
 
 export async function deleteCollaboratorLog(logId: string): Promise<void> {
-  await deleteDoc(doc(db, 'collaboratorLogs', logId));
+  const res = await fetch(`${COLLAB_LOGS_ENDPOINT}&id=${encodeURIComponent(logId)}`, {
+    method: 'DELETE',
+    cache: 'no-store',
+    headers: {
+      'x-admin-token': getAdminAuthToken(),
+    },
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data?.error || 'Gagal menghapus log kolaborator dari Vercel Blob.');
+  }
 }
 
 export async function clearAllCollaboratorLogs(): Promise<void> {
-  const snap = await getDocs(collection(db, 'collaboratorLogs'));
-  const batch = writeBatch(db);
-  snap.docs.forEach((d) => batch.delete(d.ref));
-  await batch.commit();
+  const res = await fetch(COLLAB_LOGS_ENDPOINT, {
+    method: 'DELETE',
+    cache: 'no-store',
+    headers: {
+      'x-admin-token': getAdminAuthToken(),
+    },
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data?.error || 'Gagal membersihkan log kolaborator di Vercel Blob.');
+  }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('collaborator_logs_updated', { detail: [] }));
   }

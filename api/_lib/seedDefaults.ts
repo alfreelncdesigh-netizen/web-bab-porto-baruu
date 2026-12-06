@@ -335,7 +335,7 @@ export function createInitialSiteSettingsSeed(): SiteSettingsJsonData {
       ...DEFAULT_SITE_SETTINGS_SEED.collaboration,
       ...(cleaned.collaboration || {}),
       collaboratorAccounts:
-        Array.isArray(cleaned.collaboration?.collaboratorAccounts) && cleaned.collaboration.collaboratorAccounts.length > 0
+        Array.isArray(cleaned.collaboration?.collaboratorAccounts)
           ? cleaned.collaboration.collaboratorAccounts
           : DEFAULT_SITE_SETTINGS_SEED.collaboration.collaboratorAccounts,
     },
@@ -464,3 +464,10 @@ export function createInitialOrdersSeed(): ItemsJsonData {
   };
 }
 
+export function createInitialCollabLogsSeed(): ItemsJsonData {
+  return {
+    items: [],
+    updatedAt: new Date().toISOString(),
+    version: 1,
+  };
+}

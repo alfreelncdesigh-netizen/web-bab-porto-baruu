@@ -20,14 +20,14 @@ import {
   sectionContentItem 
 } from '../lib/animationVariants';
 
-// Staggered Entrance Animation Variants for Portfolio Grid Cards
+// Fast GPU-composited Entrance Animation Variants for Portfolio Grid Cards
 const gridContainerVariants: Variants = {
   hidden: { opacity: 0 },
   visible: {
     opacity: 1,
     transition: {
-      staggerChildren: 0.07,
-      delayChildren: 0.05,
+      staggerChildren: 0.03,
+      delayChildren: 0,
     },
   },
 };
@@ -35,22 +35,17 @@ const gridContainerVariants: Variants = {
 const cardItemVariants: Variants = {
   hidden: { 
     opacity: 0, 
-    y: 32, 
-    scale: 0.96 
+    y: 14, 
+    scale: 0.985 
   },
   visible: { 
     opacity: 1, 
     y: 0, 
     scale: 1,
     transition: { 
-      duration: 0.35, 
+      duration: 0.22, 
       ease: [0.16, 1, 0.3, 1] as const
     } 
-  },
-  exit: { 
-    opacity: 0, 
-    scale: 0.94, 
-    transition: { duration: 0.15 } 
   },
 };
 
@@ -225,7 +220,7 @@ function PortfolioLazyImage({
   width,
   height,
   aspectRatio,
-  className = "w-full h-auto transition-transform duration-700 ease-out group-hover:scale-105 brightness-95 group-hover:brightness-100 block",
+  className = "w-full h-auto transition-transform duration-200 ease-out group-hover:scale-[1.03] block",
   containerClassName = "relative w-full overflow-hidden bg-zinc-100 dark:bg-zinc-900",
   skeletonClassName = "rounded-xl sm:rounded-2xl",
   aspectClass = "min-h-[200px] sm:min-h-[260px]",
@@ -362,6 +357,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
   const [showProjectMetrics, setShowProjectMetrics] = useState(false);
   const [imageFitMode, setImageFitMode] = useState<'cover' | 'contain'>('contain');
   const [imageAspectRatio, setImageAspectRatio] = useState<number | null>(null);
+  const [isModalImageLoaded, setIsModalImageLoaded] = useState(false);
 
   useEffect(() => {
     setImageAspectRatio(null);
@@ -400,15 +396,45 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
   // Status auto-hide tombol silang (X) modal: hilang jika tidak disentuh 3 detik, muncul kembali saat disentuh / scroll
   const [isCloseButtonVisible, setIsCloseButtonVisible] = useState(true);
   const closeButtonTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const isCloseButtonVisibleRef = useRef(true);
+  const lastActivityAtRef = useRef(0);
 
   const resetCloseButtonTimer = () => {
-    setIsCloseButtonVisible(true);
+    const now = Date.now();
+    if (isCloseButtonVisibleRef.current && now - lastActivityAtRef.current < 350) {
+      return;
+    }
+    lastActivityAtRef.current = now;
+    if (!isCloseButtonVisibleRef.current) {
+      isCloseButtonVisibleRef.current = true;
+      setIsCloseButtonVisible(true);
+    }
     if (closeButtonTimerRef.current) {
       clearTimeout(closeButtonTimerRef.current);
     }
     closeButtonTimerRef.current = setTimeout(() => {
+      isCloseButtonVisibleRef.current = false;
       setIsCloseButtonVisible(false);
     }, 3000);
+  };
+
+  const getProjectGalleryUrls = (proj?: Project | null): string[] => {
+    if (!proj) return [];
+    return Array.from(
+      new Set(
+        [
+          proj.image,
+          ...(Array.isArray(proj.images) ? proj.images : [])
+        ].filter((img): img is string => typeof img === 'string' && img.trim().length > 0)
+      )
+    );
+  };
+
+  const preloadProjectGallery = (proj?: Project | null) => {
+    const urls = getProjectGalleryUrls(proj);
+    if (urls.length > 0) {
+      preloadPortfolioImagesFast(urls, 4);
+    }
   };
 
   // Status tracking artikel yang sudah dibaca (disimpan di localStorage)
@@ -546,49 +572,41 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedProject, isFullscreenLightbox]);
 
-  // Auto-scroll ke paling atas modal saat artikel dibuka atau berpindah artikel
-  // serta manajemen timer auto-hide tombol silang (hilang jika tidak disentuh 3 detik)
+  // Auto-scroll instan ke paling atas modal & manajemen throttled timer auto-hide tombol silang
   useEffect(() => {
     if (selectedProject) {
       setActiveImageIndex(0);
-      const scrollToTop = () => {
+      const rafId = requestAnimationFrame(() => {
         if (modalRootRef.current) {
           modalRootRef.current.scrollTop = 0;
         }
         if (modalContentRef.current) {
           modalContentRef.current.scrollTop = 0;
         }
-        modalTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      };
+      });
 
-      scrollToTop();
-      const timer = setTimeout(scrollToTop, 60);
-
-      // Inisialisasi tombol silang tampil dan mulai timer 3 detik
+      isCloseButtonVisibleRef.current = true;
+      setIsCloseButtonVisible(true);
+      lastActivityAtRef.current = 0;
       resetCloseButtonTimer();
 
       const handleUserActivity = () => {
         resetCloseButtonTimer();
       };
 
-      // Dengarkan aktivitas sentuhan layar, scroll, dan pergerakan pointer
       window.addEventListener('touchstart', handleUserActivity, { passive: true });
-      window.addEventListener('touchmove', handleUserActivity, { passive: true });
-      window.addEventListener('touchend', handleUserActivity, { passive: true });
       window.addEventListener('pointerdown', handleUserActivity, { passive: true });
       window.addEventListener('pointermove', handleUserActivity, { passive: true });
       window.addEventListener('scroll', handleUserActivity, { capture: true, passive: true });
       window.addEventListener('wheel', handleUserActivity, { passive: true });
 
       return () => {
-        clearTimeout(timer);
+        cancelAnimationFrame(rafId);
         if (closeButtonTimerRef.current) {
           clearTimeout(closeButtonTimerRef.current);
           closeButtonTimerRef.current = null;
         }
         window.removeEventListener('touchstart', handleUserActivity);
-        window.removeEventListener('touchmove', handleUserActivity);
-        window.removeEventListener('touchend', handleUserActivity);
         window.removeEventListener('pointerdown', handleUserActivity);
         window.removeEventListener('pointermove', handleUserActivity);
         window.removeEventListener('scroll', handleUserActivity, { capture: true });
@@ -684,6 +702,8 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
   // Buka Quick View modal, perbarui URL & sinkronkan OpenGraph metadata secara dinamis
   const handleOpenArticle = (projectToOpen: Project) => {
     markAsRead(projectToOpen.id);
+    preloadProjectGallery(projectToOpen);
+    setIsModalImageLoaded(isImageAlreadyLoaded(projectToOpen.image));
     setSelectedProject(projectToOpen);
     setActiveImageIndex(0);
     setShowProjectMetrics(false);
@@ -710,12 +730,10 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
       } catch (e) {}
     }
 
-    // Scroll instan dan halus
-    setTimeout(() => {
+    requestAnimationFrame(() => {
       if (modalRootRef.current) modalRootRef.current.scrollTop = 0;
       if (modalContentRef.current) modalContentRef.current.scrollTop = 0;
-      modalTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 20);
+    });
   };
 
   // Tutup Quick View modal dan kembalikan OpenGraph ke default brand & cover hero
@@ -769,6 +787,16 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
   // Hilangkan duplikasi jika ada
   const uniqueGalleryImages = Array.from(new Set(projectGalleryImages));
   const activeImage = uniqueGalleryImages[activeImageIndex] || selectedProject?.image || '';
+
+  useEffect(() => {
+    if (!activeImage) return;
+    setIsModalImageLoaded(isImageAlreadyLoaded(activeImage));
+    if (uniqueGalleryImages.length > 1) {
+      const nextIdx = (activeImageIndex + 1) % uniqueGalleryImages.length;
+      const prevIdx = (activeImageIndex - 1 + uniqueGalleryImages.length) % uniqueGalleryImages.length;
+      preloadPortfolioImagesFast([uniqueGalleryImages[nextIdx], uniqueGalleryImages[prevIdx]], 2);
+    }
+  }, [activeImage, activeImageIndex, uniqueGalleryImages.length]);
 
   return (
     <motion.section 
@@ -972,101 +1000,95 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
 
               return (
                 <>
-                  <AnimatePresence mode="popLayout">
-                    {visibleProjects.map((project, index) => {
-                      const cinematicCardClass = 'bg-zinc-100 dark:bg-[#111111] border-transparent dark:border-zinc-800/50 shadow-md group-hover:shadow-2xl';
+                  {visibleProjects.map((project, index) => {
+                    const cinematicCardClass = 'bg-zinc-100 dark:bg-[#111111] border-transparent dark:border-zinc-800/50 shadow-md group-hover:shadow-xl';
 
-                      return (
-                        <motion.div 
-                          layout
-                          variants={cardItemVariants}
-                          key={project.id ? `project-${project.id}-${index}` : `project-idx-${index}`} 
-                          className={`group relative w-full ${layoutMode === 'grid-2' ? 'break-inside-avoid mb-3 sm:mb-4 md:mb-6' : 'break-inside-avoid mb-6 md:mb-7 lg:mb-8'} rounded-xl sm:rounded-2xl overflow-hidden cursor-pointer border hover:shadow-2xl transition-all ${cinematicCardClass}`} 
-                          onClick={() => handleOpenArticle(project)}
-                        >
-                          {project.image ? (
-                            <PortfolioLazyImage 
-                              src={project.image} 
-                              alt={project.title} 
-                              priority={index < 2}
-                              index={index}
-                              width={project.imageWidth}
-                              height={project.imageHeight}
-                              aspectRatio={project.aspectRatio}
-                              className="w-full h-auto transition-transform duration-700 ease-out group-hover:scale-[1.02] brightness-95 group-hover:brightness-100 block" 
-                              skeletonClassName="rounded-xl sm:rounded-2xl"
-                              aspectClass={layoutMode === 'grid-2' ? "min-h-[140px] sm:min-h-[260px]" : "min-h-[200px] sm:min-h-[260px]"}
-                              containerClassName="relative w-full overflow-hidden bg-zinc-100 dark:bg-zinc-900 rounded-xl sm:rounded-2xl"
-                            />
-                          ) : (
-                            <PortfolioLazyImage 
-                              src={FALLBACK_IMAGE} 
-                              alt={project.title} 
-                              priority={index < 2}
-                              index={index}
-                              width={800}
-                              height={600}
-                              className="w-full h-auto transition-transform duration-700 ease-out group-hover:scale-[1.02] brightness-95 group-hover:brightness-100 block" 
-                              skeletonClassName="rounded-xl sm:rounded-2xl"
-                              aspectClass={layoutMode === 'grid-2' ? "min-h-[140px] sm:min-h-[260px]" : "min-h-[200px] sm:min-h-[260px]"}
-                              containerClassName="relative w-full overflow-hidden bg-zinc-100 dark:bg-zinc-900 rounded-xl sm:rounded-2xl"
-                            />
-                          )}
-                          
-                          {/* Gradien gelap halus di bagian bawah gambar agar teks judul selalu kontras & terbaca jelas */}
-                          <div className={`absolute inset-x-0 bottom-0 ${layoutMode === 'grid-2' ? 'h-24 sm:h-32 md:h-36' : 'h-32 sm:h-36'} opacity-80 group-hover:opacity-95 transition-opacity duration-500 bg-gradient-to-t from-[#0A0A0A]/95 via-[#0A0A0A]/50 to-transparent pointer-events-none`}></div>
-                          
-                          <div className={`absolute inset-x-0 bottom-0 ${layoutMode === 'grid-2' ? 'p-2.5 sm:p-4 md:p-6' : 'p-4 sm:p-5 md:p-6'} flex flex-col justify-end items-start text-white pointer-events-none z-10`}>
-                            <motion.div 
-                              initial={{ y: 20, opacity: 0 }} 
-                              whileInView={{ y: 0, opacity: 1 }} 
-                              transition={{ duration: 0.5 }} 
-                              className="transform translate-y-3 group-hover:translate-y-0 transition-transform duration-500 ease-out w-full"
-                            >
-                              <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 mb-1 sm:mb-1.5">
-                                <span className={`inline-block ${layoutMode === 'grid-2' ? 'px-2 py-0.5 text-[8.5px] sm:text-[10px]' : 'px-2.5 py-0.5 text-[9px] md:text-[10px]'} bg-white/20 backdrop-blur-md rounded-full font-bold tracking-wider uppercase border border-white/10 shadow-sm`}>
-                                  {translateDynamic(project.category)}
+                    return (
+                      <motion.div 
+                        variants={cardItemVariants}
+                        key={project.id ? `project-${project.id}-${index}` : `project-idx-${index}`} 
+                        className={`group relative w-full ${layoutMode === 'grid-2' ? 'break-inside-avoid mb-3 sm:mb-4 md:mb-6' : 'break-inside-avoid mb-6 md:mb-7 lg:mb-8'} rounded-xl sm:rounded-2xl overflow-hidden cursor-pointer border hover:shadow-xl transition-shadow duration-200 ${cinematicCardClass}`} 
+                        onMouseEnter={() => preloadProjectGallery(project)}
+                        onTouchStart={() => preloadProjectGallery(project)}
+                        onClick={() => handleOpenArticle(project)}
+                      >
+                        {project.image ? (
+                          <PortfolioLazyImage 
+                            src={project.image} 
+                            alt={project.title} 
+                            priority={index < 2}
+                            index={index}
+                            width={project.imageWidth}
+                            height={project.imageHeight}
+                            aspectRatio={project.aspectRatio}
+                            className="w-full h-auto transition-transform duration-200 ease-out group-hover:scale-[1.02] block" 
+                            skeletonClassName="rounded-xl sm:rounded-2xl"
+                            aspectClass={layoutMode === 'grid-2' ? "min-h-[140px] sm:min-h-[260px]" : "min-h-[200px] sm:min-h-[260px]"}
+                            containerClassName="relative w-full overflow-hidden bg-zinc-100 dark:bg-zinc-900 rounded-xl sm:rounded-2xl"
+                          />
+                        ) : (
+                          <PortfolioLazyImage 
+                            src={FALLBACK_IMAGE} 
+                            alt={project.title} 
+                            priority={index < 2}
+                            index={index}
+                            width={800}
+                            height={600}
+                            className="w-full h-auto transition-transform duration-200 ease-out group-hover:scale-[1.02] block" 
+                            skeletonClassName="rounded-xl sm:rounded-2xl"
+                            aspectClass={layoutMode === 'grid-2' ? "min-h-[140px] sm:min-h-[260px]" : "min-h-[200px] sm:min-h-[260px]"}
+                            containerClassName="relative w-full overflow-hidden bg-zinc-100 dark:bg-zinc-900 rounded-xl sm:rounded-2xl"
+                          />
+                        )}
+                        
+                        {/* Gradien gelap halus di bagian bawah gambar agar teks judul selalu kontras & terbaca jelas */}
+                        <div className={`absolute inset-x-0 bottom-0 ${layoutMode === 'grid-2' ? 'h-24 sm:h-32 md:h-36' : 'h-32 sm:h-36'} opacity-85 group-hover:opacity-95 transition-opacity duration-200 bg-gradient-to-t from-[#0A0A0A]/95 via-[#0A0A0A]/50 to-transparent pointer-events-none`}></div>
+                        
+                        <div className={`absolute inset-x-0 bottom-0 ${layoutMode === 'grid-2' ? 'p-2.5 sm:p-4 md:p-6' : 'p-4 sm:p-5 md:p-6'} flex flex-col justify-end items-start text-white pointer-events-none z-10`}>
+                          <div className="transform translate-y-2 group-hover:translate-y-0 transition-transform duration-200 ease-out w-full">
+                            <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 mb-1 sm:mb-1.5">
+                              <span className={`inline-block ${layoutMode === 'grid-2' ? 'px-2 py-0.5 text-[8.5px] sm:text-[10px]' : 'px-2.5 py-0.5 text-[9px] md:text-[10px]'} bg-black/55 rounded-full font-bold tracking-wider uppercase border border-white/15 shadow-sm`}>
+                                {translateDynamic(project.category)}
+                              </span>
+                              {Boolean(project.isCollaboration) && (
+                                <span className={`inline-flex items-center gap-1 sm:gap-1.5 ${layoutMode === 'grid-2' ? 'px-2 py-0.5 text-[8.5px] sm:text-[10px]' : 'px-2.5 py-0.5 text-[9px] md:text-[10px]'} bg-indigo-600/95 rounded-full font-bold tracking-wider uppercase border border-indigo-400/35 text-white shadow-sm`}>
+                                  {project.collaborationLogo ? (
+                                    <img 
+                                      src={resolveImageUrl(project.collaborationLogo)} 
+                                      alt={project.collaborationPartner || "Mitra Kolaborasi"} 
+                                      className="h-3 sm:h-3.5 w-auto max-w-[24px] sm:max-w-[28px] object-contain rounded-xs bg-white/20 p-0.5"
+                                      loading="lazy"
+                                      decoding="async"
+                                      onError={handleImageError}
+                                    />
+                                  ) : (
+                                    <Handshake size={layoutMode === 'grid-2' ? 10 : 12} />
+                                  )}
+                                  <span>{translateDynamic(project.collaborationPartner || 'Kolaborasi')}</span>
                                 </span>
-                                {Boolean(project.isCollaboration) && (
-                                  <span className={`inline-flex items-center gap-1 sm:gap-1.5 ${layoutMode === 'grid-2' ? 'px-2 py-0.5 text-[8.5px] sm:text-[10px]' : 'px-2.5 py-0.5 text-[9px] md:text-[10px]'} bg-indigo-600/90 backdrop-blur-md rounded-full font-bold tracking-wider uppercase border border-indigo-400/30 text-white shadow-sm`}>
-                                    {project.collaborationLogo ? (
-                                      <img 
-                                        src={resolveImageUrl(project.collaborationLogo)} 
-                                        alt={project.collaborationPartner || "Mitra Kolaborasi"} 
-                                        className="h-3 sm:h-3.5 w-auto max-w-[24px] sm:max-w-[28px] object-contain rounded-xs bg-white/20 p-0.5"
-                                        loading="lazy"
-                                        decoding="async"
-                                        onError={handleImageError}
-                                      />
-                                    ) : (
-                                      <Handshake size={layoutMode === 'grid-2' ? 10 : 12} />
-                                    )}
-                                    <span>{translateDynamic(project.collaborationPartner || 'Kolaborasi')}</span>
-                                  </span>
-                                )}
+                              )}
+                            </div>
+                            <h3 className={`${layoutMode === 'grid-2' ? 'text-xs sm:text-base md:text-xl leading-[1.25]' : 'text-base sm:text-lg md:text-xl leading-[1.25]'} font-bold tracking-tight mb-0 line-clamp-2`}>
+                              {translateDynamic(project.title)}
+                            </h3>
+                            <div className="mt-2 sm:mt-2.5 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+                              <div className={`flex items-center ${layoutMode === 'grid-2' ? 'text-[9.5px] sm:text-xs px-2.5 sm:px-3.5 py-1 sm:py-1.5' : 'text-[10px] md:text-xs px-3.5 py-1.5'} font-semibold gap-1 sm:gap-1.5 bg-white text-black rounded-full w-fit shadow-xl shadow-black/20`}>
+                                <Eye size={layoutMode === 'grid-2' ? 12 : 14} /> {t('portfolio.quickView') || 'Quick View'}
                               </div>
-                              <h3 className={`${layoutMode === 'grid-2' ? 'text-xs sm:text-base md:text-xl leading-[1.25]' : 'text-base sm:text-lg md:text-xl leading-[1.25]'} font-bold tracking-tight mb-0 line-clamp-2`}>
-                                {translateDynamic(project.title)}
-                              </h3>
-                              <div className="mt-2 sm:mt-2.5 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
-                                <div className={`flex items-center ${layoutMode === 'grid-2' ? 'text-[9.5px] sm:text-xs px-2.5 sm:px-3.5 py-1 sm:py-1.5' : 'text-[10px] md:text-xs px-3.5 py-1.5'} font-semibold gap-1 sm:gap-1.5 bg-white text-black rounded-full w-fit shadow-xl shadow-black/20`}>
-                                  <Eye size={layoutMode === 'grid-2' ? 12 : 14} /> {t('portfolio.quickView') || 'Quick View'}
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={(e) => handleShareProject(project, e)}
-                                  className={`flex items-center ${layoutMode === 'grid-2' ? 'text-[9.5px] sm:text-xs px-2.5 sm:px-3.5 py-1 sm:py-1.5' : 'text-[10px] md:text-xs px-3.5 py-1.5'} font-semibold gap-1 bg-white/20 hover:bg-white/35 backdrop-blur-md text-white rounded-full border border-white/20 shadow-xl transition-all active:scale-95 cursor-pointer`}
-                                  title={translateDynamic('Bagikan Karya')}
-                                >
-                                  <Share2 size={layoutMode === 'grid-2' ? 11 : 13} /> {t('portfolio.share') || translateDynamic('Bagikan')}
-                                </button>
-                              </div>
-                            </motion.div>
+                              <button
+                                type="button"
+                                onClick={(e) => handleShareProject(project, e)}
+                                className={`flex items-center ${layoutMode === 'grid-2' ? 'text-[9.5px] sm:text-xs px-2.5 sm:px-3.5 py-1 sm:py-1.5' : 'text-[10px] md:text-xs px-3.5 py-1.5'} font-semibold gap-1 bg-black/65 hover:bg-black/85 text-white rounded-full border border-white/25 shadow-xl transition-transform duration-150 active:scale-95 cursor-pointer`}
+                                title={translateDynamic('Bagikan Karya')}
+                              >
+                                <Share2 size={layoutMode === 'grid-2' ? 11 : 13} /> {t('portfolio.share') || translateDynamic('Bagikan')}
+                              </button>
+                            </div>
                           </div>
-                        </motion.div>
-                      );
-                    })}
-                  </AnimatePresence>
+                        </div>
+                      </motion.div>
+                    );
+                  })}
 
                   {is50Limited && filteredProjects.length > displayLimit && (
                     <div className="col-span-full w-full flex flex-col items-center justify-center pt-8 pb-3 text-center">
@@ -1078,9 +1100,6 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                         <span>Tampilkan Sisa Karya ({filteredProjects.length - displayLimit} karya lagi)</span>
                         <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
                       </button>
-                      <p className="text-[11px] text-zinc-400 dark:text-zinc-500 mt-2 select-none">
-                        Atau gulir (scroll) ke bawah untuk memuat otomatis
-                      </p>
                     </div>
                   )}
                 </>
@@ -1156,10 +1175,11 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
       <AnimatePresence>
         {selectedProject && (
           <motion.div 
-            initial={{ opacity: 0, backdropFilter: "blur(0px)" }} 
-            animate={{ opacity: 1, backdropFilter: "blur(12px)" }} 
-            exit={{ opacity: 0, backdropFilter: "blur(0px)" }} 
-            className="fixed inset-0 z-[120] flex items-center justify-center p-0 md:p-3 lg:p-5 xl:p-6 bg-black/80 dark:bg-black/90 overflow-hidden"
+            initial={{ opacity: 0 }} 
+            animate={{ opacity: 1 }} 
+            exit={{ opacity: 0 }} 
+            transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+            className="fixed inset-0 z-[120] flex items-center justify-center p-0 md:p-3 lg:p-5 xl:p-6 bg-black/88 dark:bg-black/92 overflow-hidden"
             onClick={handleCloseArticle}
           >
             {/* Tombol Tutup (X): Hilang jika layar tidak disentuh selama 3 detik, muncul kembali saat layar disentuh / di-scroll */}
@@ -1167,13 +1187,13 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
               {isCloseButtonVisible && (
                 <motion.button 
                   key="modal-close-button"
-                  initial={{ opacity: 0, scale: 0.8 }}
+                  initial={{ opacity: 0, scale: 0.85 }}
                   animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.8 }}
-                  transition={{ duration: 0.2, ease: "easeOut" }}
+                  exit={{ opacity: 0, scale: 0.85 }}
+                  transition={{ duration: 0.14, ease: "easeOut" }}
                   onClick={handleCloseArticle} 
                   aria-label="Tutup Quick View"
-                  className="fixed top-3 right-3 sm:top-4 sm:right-4 md:absolute md:top-5 md:right-5 z-[140] p-2.5 sm:p-3 rounded-full hover:scale-105 active:scale-95 duration-200 shadow-xl border text-black dark:text-white bg-white/85 dark:bg-[#18181b]/85 backdrop-blur-md border-zinc-200/70 dark:border-zinc-700/70 cursor-pointer"
+                  className="fixed top-3 right-3 sm:top-4 sm:right-4 md:absolute md:top-5 md:right-5 z-[140] p-2.5 sm:p-3 rounded-full hover:scale-105 active:scale-95 transition-transform duration-150 shadow-xl border text-black dark:text-white bg-white/95 dark:bg-[#18181b]/95 border-zinc-200/70 dark:border-zinc-700/70 cursor-pointer"
                 >
                   <X className="w-5 h-5 md:w-[18px] md:h-[18px]" />
                 </motion.button>
@@ -1181,16 +1201,15 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
             </AnimatePresence>
 
             <motion.div 
-              initial={{ scale: 0.98, opacity: 0 }} 
+              initial={{ scale: 0.985, opacity: 0 }} 
               animate={{ scale: 1, opacity: 1 }} 
-              exit={{ scale: 0.98, opacity: 0 }} 
-              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              exit={{ scale: 0.985, opacity: 0 }} 
+              transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
               ref={modalRootRef}
               id="portfolio-modal-root" 
               className="w-full h-[100dvh] md:w-[98vw] lg:w-[98vw] xl:w-[98vw] 2xl:w-[98vw] md:max-w-none md:h-[94vh] md:max-h-[96vh] overflow-y-auto md:overflow-hidden rounded-none md:rounded-3xl flex flex-col md:flex-row shadow-2xl relative bg-white dark:bg-[#0A0A0A] border-0 md:border md:border-zinc-200/60 dark:md:border-zinc-800/60"
               onClick={e => { e.stopPropagation(); resetCloseButtonTimer(); }}
               onTouchStart={() => resetCloseButtonTimer()}
-              onTouchMove={() => resetCloseButtonTimer()}
               onScroll={() => resetCloseButtonTimer()}
             >
               {/* Target Scroll Paling Atas */}
@@ -1223,7 +1242,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                       /* Bingkai Gambar: Polos Berwarna Putih, Full Kanan & Kiri Serta Atas Layar di Mobile, Mengikuti Rasio Asli Gambar di Desktop */
                       <div className="w-full h-full flex items-start md:items-center justify-center relative overflow-hidden bg-white p-0">
                         <div 
-                          className="relative flex items-center justify-center bg-white rounded-none md:rounded-3xl p-0 border-0 md:border md:border-zinc-200/70 shadow-none md:shadow-xs w-full md:w-auto max-w-full max-h-full transition-all duration-150 overflow-hidden"
+                          className="relative flex items-center justify-center bg-white rounded-none md:rounded-3xl p-0 border-0 md:border md:border-zinc-200/70 shadow-none md:shadow-xs w-full md:w-auto max-w-full max-h-full overflow-hidden"
                           style={{
                             aspectRatio: imageAspectRatio
                               ? `${imageAspectRatio}`
@@ -1234,29 +1253,34 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                             maxHeight: '100%',
                           }}
                         >
-                          {/* Soft Shimmer Placeholder saat memuat gambar */}
-                          <div className="absolute inset-0 bg-zinc-50 rounded-none md:rounded-2xl animate-pulse pointer-events-none -z-0" />
-                          <motion.img 
-                            key={activeImage}
-                            initial={{ opacity: 0.85 }}
-                            animate={{ opacity: 1 }}
-                            exit={{ opacity: 0.85 }}
-                            transition={{ duration: 0.15, ease: "easeOut" }}
+                          {!isModalImageLoaded && (
+                            <div className="absolute inset-0 bg-zinc-100 rounded-none md:rounded-2xl pointer-events-none z-0" />
+                          )}
+                          <img 
                             src={resolveImageUrl(activeImage)} 
                             alt={selectedProject.title}
                             width={selectedProject.imageWidth || undefined}
                             height={selectedProject.imageHeight || undefined}
-                            loading="lazy"
-                            decoding="async"
+                            loading="eager"
+                            fetchPriority="high"
+                            decoding="sync"
+                            referrerPolicy="no-referrer"
                             onLoad={(e) => {
                               const el = e.currentTarget;
                               if (el.naturalWidth && el.naturalHeight) {
                                 setImageAspectRatio(el.naturalWidth / el.naturalHeight);
+                                markImageLoaded(activeImage, el.naturalWidth, el.naturalHeight);
                               }
+                              setIsModalImageLoaded(true);
                             }}
                             onClick={() => setIsFullscreenLightbox(true)}
-                            className="w-full md:w-auto h-auto max-w-full max-h-none md:max-h-[88vh] object-contain block mx-auto rounded-none md:rounded-2xl relative z-10 bg-white cursor-zoom-in" 
-                            onError={handleImageError}
+                            className={`w-full md:w-auto h-auto max-w-full max-h-none md:max-h-[88vh] object-contain block mx-auto rounded-none md:rounded-2xl relative z-10 bg-white cursor-zoom-in transition-opacity duration-150 ${
+                              isModalImageLoaded ? 'opacity-100' : 'opacity-0'
+                            }`}
+                            onError={(e) => {
+                              setIsModalImageLoaded(true);
+                              handleImageError(e);
+                            }}
                             title="Klik untuk melihat layar penuh"
                           />
                         </div>
@@ -1268,7 +1292,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                             e.stopPropagation();
                             setIsFullscreenLightbox(true);
                           }}
-                          className="absolute top-3 left-3 z-20 p-2 sm:p-2.5 rounded-full bg-white/90 hover:bg-white text-zinc-900 border border-zinc-200/80 hover:border-zinc-400 backdrop-blur-md transition-all shadow-md active:scale-90 cursor-pointer flex items-center gap-1.5"
+                          className="absolute top-3 left-3 z-20 p-2 sm:p-2.5 rounded-full bg-white/95 hover:bg-white text-zinc-900 border border-zinc-200/80 hover:border-zinc-400 transition-transform duration-150 shadow-md active:scale-90 cursor-pointer flex items-center gap-1.5"
                           title="Tampilan Layar Penuh"
                         >
                           <Maximize2 className="w-3.5 h-3.5 text-black" />
@@ -1283,7 +1307,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                                 e.stopPropagation();
                                 setActiveImageIndex((prev) => (prev > 0 ? prev - 1 : uniqueGalleryImages.length - 1));
                               }}
-                              className="absolute left-3 md:left-5 top-1/2 -translate-y-1/2 z-20 p-2 sm:p-2.5 rounded-full bg-white/95 hover:bg-white text-zinc-900 border border-zinc-200/80 hover:border-zinc-400 backdrop-blur-md transition-all shadow-md active:scale-90 cursor-pointer"
+                              className="absolute left-3 md:left-5 top-1/2 -translate-y-1/2 z-20 p-2 sm:p-2.5 rounded-full bg-white/95 hover:bg-white text-zinc-900 border border-zinc-200/80 hover:border-zinc-400 transition-transform duration-150 shadow-md active:scale-90 cursor-pointer"
                               title="Gambar Sebelumnya"
                             >
                               <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5 text-black" />
@@ -1293,7 +1317,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                                 e.stopPropagation();
                                 setActiveImageIndex((prev) => (prev < uniqueGalleryImages.length - 1 ? prev + 1 : 0));
                               }}
-                              className="absolute right-3 md:right-5 top-1/2 -translate-y-1/2 z-20 p-2 sm:p-2.5 rounded-full bg-white/95 hover:bg-white text-zinc-900 border border-zinc-200/80 hover:border-zinc-400 backdrop-blur-md transition-all shadow-md active:scale-90 cursor-pointer"
+                              className="absolute right-3 md:right-5 top-1/2 -translate-y-1/2 z-20 p-2 sm:p-2.5 rounded-full bg-white/95 hover:bg-white text-zinc-900 border border-zinc-200/80 hover:border-zinc-400 transition-transform duration-150 shadow-md active:scale-90 cursor-pointer"
                               title="Gambar Berikutnya"
                             >
                               <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 text-black" />
@@ -1305,7 +1329,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                         <button
                           type="button"
                           onClick={(e) => handleShareProject(selectedProject, e)}
-                          className="absolute bottom-3 right-3 z-20 px-3 py-2 rounded-full bg-black/80 hover:bg-black text-white backdrop-blur-md border border-white/20 flex items-center gap-1.5 shadow-md cursor-pointer transition-all active:scale-90"
+                          className="absolute bottom-3 right-3 z-20 px-3 py-2 rounded-full bg-black/85 hover:bg-black text-white border border-white/20 flex items-center gap-1.5 shadow-md cursor-pointer transition-transform duration-150 active:scale-90"
                           title="Bagikan Karya"
                         >
                           <Share2 className="w-4 h-4 stroke-[1.8]" />
@@ -1362,9 +1386,6 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                     <span className="text-[9px] md:text-[10px] font-bold tracking-widest uppercase border px-3 py-1 rounded-full inline-block shadow-sm text-black dark:text-zinc-300 bg-zinc-100 dark:bg-[#18181b] border-transparent dark:border-zinc-800/50 w-fit">
                       {translateDynamic(selectedProject.category)}
                     </span>
-                    <span className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
-                      {t('portfolio.quickView') || 'Quick View'}
-                    </span>
                   </div>
                   
                   <h3 className="text-xl md:text-2xl lg:text-3xl font-semibold tracking-tight mb-2.5 leading-[1.2] text-black dark:text-white">
@@ -1417,9 +1438,11 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                           </div>
                         )}
                         <div className="min-w-0">
-                          <span className="text-[9.5px] md:text-[10px] font-mono uppercase tracking-wider text-indigo-600 dark:text-indigo-400 font-bold block">
-                            {translateDynamic(selectedProject.collaborationText || 'Kolaborasi Bersama')}
-                          </span>
+                          {(selectedProject.collaborationText || '').trim() && (
+                            <span className="text-[9.5px] md:text-[10px] font-mono uppercase tracking-wider text-indigo-600 dark:text-indigo-400 font-bold block">
+                              {translateDynamic((selectedProject.collaborationText || '').trim())}
+                            </span>
+                          )}
                           <h4 className="text-xs sm:text-[13px] font-semibold text-black dark:text-white truncate">
                             {selectedProject.collaborationPartner ? `${translateDynamic('Kolaborasi dengan')} ${translateDynamic(selectedProject.collaborationPartner)}` : translateDynamic('Karya Kolaborasi Mitra')}
                           </h4>
@@ -1444,10 +1467,10 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                         >
                           <div className="flex items-center gap-2">
                             <Activity size={15} className="text-blue-500 shrink-0" />
-                            <span>{translateDynamic('Metrik Proyek (Project Metrics)')}</span>
+                            <span>{translateDynamic('Metrik Proyek')}</span>
                           </div>
                           <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                            <span>{showProjectMetrics ? translateDynamic('Sembunyikan') : translateDynamic('Lihat Metrik Proyek')}</span>
+                            <span>{showProjectMetrics ? translateDynamic('Tutup') : translateDynamic('Lihat')}</span>
                             <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${showProjectMetrics ? 'rotate-180' : ''}`} />
                           </div>
                         </button>
@@ -1462,19 +1485,8 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                               className="overflow-hidden"
                             >
                               <div className="p-3.5 sm:p-4 rounded-2xl bg-zinc-50/90 dark:bg-[#121214] border border-zinc-200/80 dark:border-zinc-800/80 shadow-xs">
-                                <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-zinc-200/60 dark:border-zinc-800/60">
-                                  <div className="flex items-center gap-1.5 text-[10.5px] md:text-[11px] font-bold tracking-wider uppercase text-black dark:text-white">
-                                    <Activity size={14} className="text-blue-500 shrink-0" />
-                                    <span>{translateDynamic('Detail Metrik Proyek')}</span>
-                                  </div>
-                                  <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/60 dark:border-emerald-800/60 px-2.5 py-0.5 rounded-md flex items-center gap-1">
-                                    <Check size={11} className="shrink-0" />
-                                    {translateDynamic('Selesai & Terkirim')}
-                                  </span>
-                                </div>
-
                                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-2.5">
-                                  {/* Card 1: Total Hours Spent */}
+                                  {/* Card 1: Total Hours */}
                                   <div className="p-2.5 rounded-xl bg-white dark:bg-[#18181b] border border-zinc-200/60 dark:border-zinc-800/60 flex flex-col justify-between shadow-2xs">
                                     <div className="flex items-center gap-1.5 text-zinc-500 dark:text-zinc-400 mb-1">
                                       <Clock size={13} className="text-blue-500 shrink-0" />
@@ -1483,16 +1495,13 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                                     <div className="text-xs sm:text-sm font-bold text-black dark:text-white">
                                       {metrics.hours}
                                     </div>
-                                    <span className="text-[9px] text-zinc-400 dark:text-zinc-500 mt-0.5">
-                                      {translateDynamic('Total Hours Spent')}
-                                    </span>
                                   </div>
 
                                   {/* Card 2: Tools Used */}
                                   <div className="p-2.5 rounded-xl bg-white dark:bg-[#18181b] border border-zinc-200/60 dark:border-zinc-800/60 flex flex-col justify-between shadow-2xs">
                                     <div className="flex items-center gap-1.5 text-zinc-500 dark:text-zinc-400 mb-1">
                                       <Wrench size={13} className="text-purple-500 shrink-0" />
-                                      <span className="text-[10px] font-medium uppercase tracking-wider">{translateDynamic('Alat / Software')}</span>
+                                      <span className="text-[10px] font-medium uppercase tracking-wider">{translateDynamic('Tools')}</span>
                                     </div>
                                     <div className="flex flex-wrap gap-1 mt-0.5">
                                       {metrics.tools.slice(0, 3).map((tool, tIdx) => (
@@ -1509,23 +1518,17 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                                         </span>
                                       )}
                                     </div>
-                                    <span className="text-[9px] text-zinc-400 dark:text-zinc-500 mt-0.5">
-                                      {translateDynamic('Tools Used')}
-                                    </span>
                                   </div>
 
                                   {/* Card 3: Completion Date */}
                                   <div className="p-2.5 rounded-xl bg-white dark:bg-[#18181b] border border-zinc-200/60 dark:border-zinc-800/60 flex flex-col justify-between shadow-2xs">
                                     <div className="flex items-center gap-1.5 text-zinc-500 dark:text-zinc-400 mb-1">
                                       <CalendarCheck size={13} className="text-emerald-500 shrink-0" />
-                                      <span className="text-[10px] font-medium uppercase tracking-wider">{translateDynamic('Waktu Selesai')}</span>
+                                      <span className="text-[10px] font-medium uppercase tracking-wider">{translateDynamic('Selesai')}</span>
                                     </div>
                                     <div className="text-xs sm:text-sm font-bold text-black dark:text-white truncate" title={metrics.completionDate}>
                                       {metrics.completionDate}
                                     </div>
-                                    <span className="text-[9px] text-zinc-400 dark:text-zinc-500 mt-0.5">
-                                      {translateDynamic('Completion Date')}
-                                    </span>
                                   </div>
                                 </div>
                               </div>
@@ -1675,9 +1678,9 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
+            transition={{ duration: 0.12, ease: "easeOut" }}
             onClick={() => setIsFullscreenLightbox(false)}
-            className="fixed inset-0 z-[300] bg-black/95 backdrop-blur-md flex items-center justify-center p-0 md:p-4 select-none cursor-zoom-out"
+            className="fixed inset-0 z-[300] bg-black/95 flex items-center justify-center p-0 md:p-4 select-none cursor-zoom-out"
           >
             <button
               type="button"
@@ -1685,21 +1688,19 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                 e.stopPropagation();
                 setIsFullscreenLightbox(false);
               }}
-              className="fixed top-3 right-3 sm:top-4 sm:right-4 z-[310] p-2.5 sm:p-3 rounded-full bg-white/20 hover:bg-white/30 text-white backdrop-blur-md border border-white/20 transition-all hover:scale-105 active:scale-95 cursor-pointer shadow-xl"
+              className="fixed top-3 right-3 sm:top-4 sm:right-4 z-[310] p-2.5 sm:p-3 rounded-full bg-zinc-900/90 hover:bg-zinc-800 text-white border border-white/20 transition-transform duration-150 hover:scale-105 active:scale-95 cursor-pointer shadow-xl"
               aria-label="Tutup Tampilan Layar Penuh"
             >
               <X className="w-5 h-5 md:w-6 md:h-6" />
             </button>
             <div className="w-full h-full flex items-center justify-center p-1 sm:p-4">
-              <motion.img
-                initial={{ scale: 0.96 }}
-                animate={{ scale: 1 }}
-                exit={{ scale: 0.96 }}
-                transition={{ duration: 0.15 }}
+              <img
                 src={resolveImageUrl(activeImage)}
                 alt={selectedProject?.title || 'Karya Desain'}
-                loading="lazy"
-                decoding="async"
+                loading="eager"
+                fetchPriority="high"
+                decoding="sync"
+                referrerPolicy="no-referrer"
                 onError={handleImageError}
                 className="w-auto h-auto max-w-full max-h-[96vh] md:max-h-[98vh] object-contain rounded-none md:rounded-lg shadow-2xl block mx-auto"
                 onClick={(e) => e.stopPropagation()}

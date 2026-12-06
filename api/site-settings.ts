@@ -15,12 +15,14 @@ import {
   sendJson,
 } from './_lib/httpHelpers.js';
 import {
+  createInitialCollabLogsSeed,
   createInitialCvSeed,
   createInitialSiteSettingsSeed,
   type CvJsonData,
   type CvSectionSeed,
   DEFAULT_CV_SECTIONS,
   DEFAULT_SITE_SETTINGS_SEED,
+  type ItemsJsonData,
   type SiteSettingsJsonData,
 } from './_lib/seedDefaults.js';
 import { clearOgMetaCache } from './_lib/ogMeta.js';
@@ -209,6 +211,12 @@ async function handleSiteSettings(req: ApiRequest, res: ServerResponse): Promise
       if (sanitizedIncoming.collaboration && typeof sanitizedIncoming.collaboration === 'object') {
         sanitizedIncoming.collaboration = {
           ...sanitizedIncoming.collaboration,
+          ...(sanitizedIncoming.collaboration.partnerName !== undefined
+            ? { partnerName: String(sanitizedIncoming.collaboration.partnerName ?? '').trim() }
+            : {}),
+          ...(sanitizedIncoming.collaboration.collaborationText !== undefined
+            ? { collaborationText: String(sanitizedIncoming.collaboration.collaborationText ?? '').trim() }
+            : {}),
           ...(sanitizedIncoming.collaboration.partnerLogo !== undefined
             ? { partnerLogo: sanitizeStoredMediaUrl(sanitizedIncoming.collaboration.partnerLogo) }
             : {}),
@@ -216,6 +224,7 @@ async function handleSiteSettings(req: ApiRequest, res: ServerResponse): Promise
             ? {
                 collaboratorAccounts: sanitizedIncoming.collaboration.collaboratorAccounts.map((acc: any) => ({
                   ...acc,
+                  partnerName: String(acc?.partnerName ?? '').trim(),
                   partnerLogo: sanitizeStoredMediaUrl(acc?.partnerLogo),
                 })),
               }
@@ -264,11 +273,121 @@ async function handleSiteSettings(req: ApiRequest, res: ServerResponse): Promise
   }
 }
 
+async function handleCollabLogs(req: ApiRequest, res: ServerResponse): Promise<void> {
+  const method = (req.method || 'GET').toUpperCase();
+
+  try {
+    if (!isAdminAuthorized(req)) {
+      sendJson(res, 401, {
+        error: 'Akses ditolak: Operasi log kolaborator membutuhkan otorisasi admin/kolaborator.',
+        code: 'UNAUTHORIZED',
+      });
+      return;
+    }
+
+    if (method === 'GET') {
+      const { data } = await readJsonFromBlob<ItemsJsonData>(
+        BLOB_PATHS.COLLAB_LOGS,
+        createInitialCollabLogsSeed
+      );
+      const items = Array.isArray(data?.items)
+        ? [...data.items].sort((a, b) => Number(b?.timestamp || 0) - Number(a?.timestamp || 0)).slice(0, 150)
+        : [];
+      sendJson(res, 200, { logs: items, updatedAt: data?.updatedAt, version: data?.version || 1 });
+      return;
+    }
+
+    if (method === 'POST') {
+      const body = await readJsonBody(req);
+      const rawLog = body?.log && typeof body.log === 'object' ? body.log : body;
+      if (!rawLog || typeof rawLog !== 'object' || !rawLog.action) {
+        sendJson(res, 400, { error: 'Payload log aktivitas tidak valid.' });
+        return;
+      }
+
+      const now = Date.now();
+      const entry = {
+        id: String(rawLog.id || `collab_log_${now}_${Math.random().toString(36).slice(2, 7)}`),
+        username: String(rawLog.username || 'kolaborator').toLowerCase().trim(),
+        partnerName: String(rawLog.partnerName || '').trim(),
+        role: 'collaborator' as const,
+        action: String(rawLog.action || 'Aktivitas').trim(),
+        details: String(rawLog.details || '').trim(),
+        timestamp: Number(rawLog.timestamp) || now,
+        isoDate: String(rawLog.isoDate || new Date(now).toISOString()),
+        date: String(rawLog.date || ''),
+        time: String(rawLog.time || ''),
+        device: String(rawLog.device || 'Browser Web'),
+        path: String(rawLog.path || ''),
+      };
+
+      const { data } = await mutateJsonInBlob<ItemsJsonData>(
+        BLOB_PATHS.COLLAB_LOGS,
+        (current) => {
+          const prev = Array.isArray(current?.items) ? current.items : [];
+          const next = [entry, ...prev.filter((item: any) => String(item?.id) !== entry.id)]
+            .sort((a: any, b: any) => Number(b?.timestamp || 0) - Number(a?.timestamp || 0))
+            .slice(0, 150);
+          return {
+            items: next,
+            updatedAt: new Date().toISOString(),
+            version: (current?.version || 1) + 1,
+          };
+        },
+        createInitialCollabLogsSeed,
+        3
+      );
+
+      sendJson(res, 200, { success: true, log: entry, logs: data.items });
+      return;
+    }
+
+    if (method === 'DELETE') {
+      const logId = getQueryParam(req, 'id');
+      const { data } = await mutateJsonInBlob<ItemsJsonData>(
+        BLOB_PATHS.COLLAB_LOGS,
+        (current) => {
+          const prev = Array.isArray(current?.items) ? current.items : [];
+          const next = logId ? prev.filter((item: any) => String(item?.id) !== String(logId)) : [];
+          return {
+            items: next,
+            updatedAt: new Date().toISOString(),
+            version: (current?.version || 1) + 1,
+          };
+        },
+        createInitialCollabLogsSeed,
+        3
+      );
+      sendJson(res, 200, { success: true, logs: data.items });
+      return;
+    }
+
+    sendJson(res, 405, { error: 'Method tidak diizinkan.' });
+  } catch (err: any) {
+    const status = err instanceof BlobStoreError ? err.statusCode : 500;
+    const code = err instanceof BlobStoreError ? err.code : 'COLLAB_LOGS_ERROR';
+    logSafeApiError('API COLLAB LOGS ERROR', err);
+    sendJson(res, status, {
+      error: err?.message || 'Gagal mengakses log kolaborator di Vercel Blob.',
+      code,
+    });
+  }
+}
+
 export default async function handler(req: ApiRequest, res: ServerResponse): Promise<void> {
   const urlPath = (req.url || '').split('?')[0];
+  const resource = getQueryParam(req, 'resource');
   const isCvRequest =
-    getQueryParam(req, 'resource') === 'cv' ||
+    resource === 'cv' ||
     /\/api\/cv(?:\/|$)/.test(urlPath);
+  const isCollabLogsRequest =
+    resource === 'collab-logs' ||
+    /\/api\/collab-logs(?:\/|$)/.test(urlPath);
+
+  if (isCollabLogsRequest) {
+    await handleCollabLogs(req, res);
+    return;
+  }
 
   if (isCvRequest) {
     await handleCv(req, res);

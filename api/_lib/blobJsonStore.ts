@@ -33,6 +33,7 @@ export const BLOB_PATHS = {
   QUICK_FILTER: 'data/quick-filter.json',
   BLOG_COMMENTS: 'data/blog-comments.json',
   ORDERS: 'data/orders.json',
+  COLLAB_LOGS: 'data/collab-logs.json',
 } as const;
 
 export const STATS_CACHE_TTL_MS = 5 * 60 * 1000; // 5 menit
@@ -465,7 +466,7 @@ async function fetchBlobJsonDirect<T>(
   pathname: string,
   token: string
 ): Promise<{ data: T; etag: string } | null> {
-  const maxReadSyncAttempts = 3;
+  const maxReadSyncAttempts = 4;
   let lastStaleInfo: Record<string, any> | null = null;
 
   for (let readAttempt = 0; readAttempt < maxReadSyncAttempts; readAttempt++) {
@@ -520,6 +521,55 @@ async function fetchBlobJsonDirect<T>(
       !fetchedEtag && typeof headMeta.size === 'number' && headMeta.size > 0 && byteLen !== headMeta.size;
 
     if (etagMismatch || sizeMismatchWithoutEtag) {
+      // Fallback 1: Bypass CDN edge cache with unique query-busted fetch against downloadUrl
+      const directBase = headMeta.downloadUrl || headMeta.url;
+      if (directBase && /^https?:\/\//i.test(directBase)) {
+        try {
+          const sep = directBase.includes('?') ? '&' : '?';
+          const bustUrl = `${directBase}${sep}_cb=${Date.now()}_${readAttempt}_${Math.random().toString(36).slice(2, 6)}`;
+          const directRes = await fetch(bustUrl, {
+            method: 'GET',
+            cache: 'no-store',
+            headers: {
+              'accept-encoding': 'identity',
+              'cache-control': 'no-cache, no-store, max-age=0',
+              pragma: 'no-cache',
+            },
+            signal: AbortSignal.timeout(5000),
+          });
+          if (directRes.ok) {
+            const directEtag = normalizeStrongEtag(directRes.headers.get('etag'));
+            const directText = await directRes.text();
+            const directByteLen = Buffer.byteLength(directText, 'utf-8');
+            const directEtagMatches =
+              Boolean(expectedStrongEtag) && Boolean(directEtag) && directEtag === expectedStrongEtag;
+            const directSizeMatches =
+              typeof headMeta.size === 'number' && headMeta.size > 0 && directByteLen === headMeta.size;
+
+            if (directText.trim() && (directEtagMatches || directSizeMatches)) {
+              const directParsed = JSON.parse(directText) as T;
+              return {
+                data: directParsed,
+                etag: expectedStrongEtag || directEtag,
+              };
+            }
+          }
+        } catch {
+          // Continue to ETag-matched serverCache check / retry
+        }
+      }
+
+      // Fallback 2: If serverCache already holds the exact strong ETag from the latest write, return it safely
+      if (expectedStrongEtag) {
+        const cachedExact = await readJsonFromServerCache<T>(pathname);
+        if (cachedExact && normalizeStrongEtag(cachedExact.etag) === expectedStrongEtag) {
+          return {
+            data: cachedExact.data,
+            etag: expectedStrongEtag,
+          };
+        }
+      }
+
       lastStaleInfo = {
         pathname,
         readAttempt,
@@ -532,7 +582,7 @@ async function fetchBlobJsonDirect<T>(
         await new Promise((r) => setTimeout(r, 100 * (readAttempt + 1)));
         continue;
       }
-      console.warn('[BlobJsonStore:STALE_READ]', lastStaleInfo);
+      console.info('[BlobJsonStore:STALE_READ]', lastStaleInfo);
       throw new BlobStoreError(
         `Data "${pathname}" yang diterima dari CDN belum sinkron dengan versi terbaru di Vercel Blob. Silakan coba lagi.`,
         503,
@@ -590,13 +640,13 @@ export async function readJsonFromBlob<T>(
 
     const serverCached = await readJsonFromServerCache<T>(pathname);
     if (serverCached) {
-      console.warn(`[BlobJsonStore:SERVER_CACHE_FALLBACK] Token Blob tidak aktif, menyajikan ${pathname} dari ${serverCached.source}.`);
+      console.info(`[BlobJsonStore:SERVER_CACHE_FALLBACK] Token Blob tidak aktif, menyajikan ${pathname} dari ${serverCached.source}.`);
       return { data: serverCached.data, etag: serverCached.etag };
     }
 
     const seedData = stripTransientFields(seedFactory());
     const seedEtag = computeLocalEtag(JSON.stringify(seedData));
-    console.warn(`[BlobJsonStore:SEED_FALLBACK] Menyajikan fallback awal untuk ${pathname}.`);
+    console.info(`[BlobJsonStore:SEED_FALLBACK] Menyajikan fallback awal untuk ${pathname}.`);
     return { data: seedData, etag: seedEtag };
   }
 
@@ -645,7 +695,7 @@ export async function readJsonFromBlob<T>(
     if (isQuotaOrOriginFailure(err) || (err instanceof BlobStoreError && err.statusCode >= 500)) {
       const serverCached = await readJsonFromServerCache<T>(pathname);
       if (serverCached) {
-        console.warn(`[BlobJsonStore:SERVER_CACHE_FALLBACK] Vercel Blob gagal/limit habis untuk ${pathname}, menyajikan dari ${serverCached.source}.`);
+        console.info(`[BlobJsonStore:SERVER_CACHE_FALLBACK] Vercel Blob gagal/limit habis untuk ${pathname}, menyajikan dari ${serverCached.source}.`);
         return { data: serverCached.data, etag: serverCached.etag };
       }
       if (!isVercelProduction()) {
@@ -656,7 +706,7 @@ export async function readJsonFromBlob<T>(
       }
       const fallbackData = stripTransientFields(seedFactory());
       const fallbackEtag = computeLocalEtag(JSON.stringify(fallbackData));
-      console.warn(`[BlobJsonStore:SEED_FALLBACK] Menyajikan seed fallback untuk ${pathname} setelah error Blob.`);
+      console.info(`[BlobJsonStore:SEED_FALLBACK] Menyajikan seed fallback untuk ${pathname} setelah error Blob.`);
       return { data: fallbackData, etag: fallbackEtag };
     }
     throw normalizeBlobFailure(err, `Gagal membaca ${pathname} dari Vercel Blob`);
@@ -794,7 +844,7 @@ export async function mutateJsonInBlob<T>(
       assertNoBase64InJson(nextData, pathname);
       const nextEtag = computeLocalEtag(JSON.stringify(nextData));
       await syncJsonToServerCache(pathname, nextData, nextEtag, { awaitFirestore: true });
-      console.warn(`[BlobJsonStore:SERVER_CACHE_WRITE_FALLBACK] Menyimpan ${pathname} ke Server Cache karena Vercel Blob limit/origin error.`);
+      console.info(`[BlobJsonStore:SERVER_CACHE_WRITE_FALLBACK] Menyimpan ${pathname} ke Server Cache karena Vercel Blob limit/origin error.`);
       return { data: nextData, etag: nextEtag };
     }
 

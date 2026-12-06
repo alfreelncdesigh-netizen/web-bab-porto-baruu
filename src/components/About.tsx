@@ -10,8 +10,6 @@ import {
   sectionStaggerContainer, 
   sectionHeaderItem, 
   sectionContentItem, 
-  childGridContainer, 
-  childGridCardItem, 
   slideInRightItem 
 } from '../lib/animationVariants';
 
@@ -89,8 +87,6 @@ export default function About() {
   };
  }, []);
 
- const skills = ["UI/UX Design", "Wireframing", "Prototyping", "Design Systems", "Brand Identity", "Web Design", "Figma", "Creative Suite"];
- 
  return (
   <motion.section 
    id="about" 
@@ -163,10 +159,10 @@ export default function About() {
                )}
              </button>
              <a
-               href="https://wa.me/qr/UDCAZ44OXWLGM1"
+               href="https://wa.me/6282394549268"
                target="_blank"
                rel="noreferrer"
-               title="WhatsApp"
+               title="WhatsApp (0823-9454-9268)"
                aria-label="Chat via WhatsApp"
                className="p-1 text-zinc-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
              >
@@ -185,32 +181,7 @@ export default function About() {
            <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-1" />
          </button>
        </motion.div>
-    
-      <motion.div variants={childGridContainer} className="flex flex-wrap justify-start gap-2 mt-6">
-       {skills.map((skill, index) => (
-        <motion.button 
-         key={index}
-         type="button"
-         variants={childGridCardItem}
-         onClick={() => {
-           const keyword = skill.replace(/ Design| Suite/gi, '').trim();
-           window.dispatchEvent(new CustomEvent('portfolio_filter_skill', { detail: { skill: keyword } }));
-           const portfolioEl = document.getElementById('portfolio');
-           if (portfolioEl) {
-             portfolioEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-           } else {
-             window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'portfolio' } }));
-           }
-         }}
-         title={`Lihat karya terkait ${skill}`}
-         className="group/skill min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-zinc-50/80 dark:bg-[#141416] border border-zinc-200/80 dark:border-zinc-800 rounded-xl text-xs font-medium text-zinc-700 dark:text-zinc-200 cursor-pointer hover:border-zinc-900 dark:hover:border-zinc-200 hover:text-black dark:hover:text-white active:scale-95 transition-all"
-        >
-         <span>{translateDynamic(skill)}</span>
-         <ArrowRight className="w-3 h-3 text-zinc-400 opacity-0 -ml-1 group-hover/skill:opacity-100 group-hover/skill:ml-0 group-hover/skill:text-black dark:group-hover/skill:text-white transition-all" />
-        </motion.button>
-       ))}
       </motion.div>
-     </motion.div>
 
      <motion.div 
       variants={slideInRightItem}

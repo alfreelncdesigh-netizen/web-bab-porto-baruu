@@ -240,6 +240,48 @@ export async function uploadPortfolioImageToVercelBlob(
   };
 }
 
+export async function uploadCollaborationLogoToVercelBlob(file: File): Promise<string> {
+  if (!file) {
+    throw new Error('Tidak ada file logo yang dipilih.');
+  }
+
+  const lowerName = (file.name || '').toLowerCase();
+  const mime = (file.type || '').toLowerCase();
+  const isSvg = mime === 'image/svg+xml' || lowerName.endsWith('.svg');
+  const isAllowedRaster =
+    ALLOWED_PORTFOLIO_MIME_TYPES.has(mime) ||
+    (!mime && /\.(jpe?g|png|webp)$/i.test(lowerName));
+
+  if (!isSvg && !isAllowedRaster) {
+    throw new Error('Format logo harus berupa PNG, WebP, JPG, JPEG, atau SVG.');
+  }
+  if (file.size > PORTFOLIO_MAX_FILE_SIZE_BYTES) {
+    throw new Error('Ukuran file logo maksimal 5 MB.');
+  }
+
+  let fileToUpload: Blob | File = file;
+  let uploadName = file.name || `collab_${Date.now()}.webp`;
+
+  if (!isSvg) {
+    const compressed = await compressPortfolioImageToWebP(file, 800, 250 * 1024);
+    fileToUpload = compressed.file;
+    uploadName = compressed.file.name;
+  } else {
+    const baseOnly = (file.name || 'collab_logo')
+      .replace(/\.[^/.]+$/, '')
+      .replace(/[^a-zA-Z0-9_-]/g, '_');
+    uploadName = `${baseOnly}_${Date.now()}.svg`;
+  }
+
+  const uploaded = await uploadToVercelBlob(fileToUpload, uploadName, 'collaboration', 30000);
+  if (!uploaded.url || uploaded.url.startsWith('data:') || uploaded.url.startsWith('blob:')) {
+    throw new Error('Upload logo tidak menghasilkan URL Vercel Blob yang valid.');
+  }
+
+  recordMediaPermanently(uploaded.url, uploaded.pathname, uploaded.size, 'collaboration').catch(() => {});
+  return uploaded.url;
+}
+
 export async function uploadImageToStorage(
   fileOrBlob: Blob | File,
   filename?: string,

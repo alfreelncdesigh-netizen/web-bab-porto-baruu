@@ -200,15 +200,18 @@ export default function ExperienceAdmin() {
         const siteSettings = getStoredSettings();
         const partnerLogo = toSave.collaborationLogo || siteSettings.collaboration?.partnerLogo || '';
         const partnerName = toSave.collaborationPartner || siteSettings.collaboration?.partnerName || '';
-        const collabText = toSave.collaborationText || siteSettings.collaboration?.collaborationText || 'Kolaborasi Bersama';
+        const collabText =
+          toSave.collaborationText !== undefined && toSave.collaborationText !== ''
+            ? toSave.collaborationText
+            : (siteSettings.collaboration?.collaborationText ?? '');
 
         const updatedSettings: SiteSettings = {
           ...siteSettings,
           collaboration: {
             ...siteSettings.collaboration,
             enabled: true,
-            partnerName: partnerName || siteSettings.collaboration?.partnerName || '',
-            partnerLogo: partnerLogo || siteSettings.collaboration?.partnerLogo || '',
+            partnerName,
+            partnerLogo,
             collaborationText: collabText,
             autoTagNewItems: Boolean(siteSettings.collaboration?.autoTagNewItems)
           },
@@ -487,7 +490,7 @@ export default function ExperienceAdmin() {
                       isCollaboration: nextState,
                       collaborationPartner: editingItem.collaborationPartner || (nextState ? siteSettings.collaboration?.partnerName || '' : ''),
                       collaborationLogo: editingItem.collaborationLogo || (nextState ? siteSettings.collaboration?.partnerLogo || '' : ''),
-                      collaborationText: editingItem.collaborationText || (nextState ? siteSettings.collaboration?.collaborationText || 'Kolaborasi Bersama' : '')
+                      collaborationText: editingItem.collaborationText ?? (nextState ? siteSettings.collaboration?.collaborationText ?? '' : '')
                     });
                   }}
                   className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
@@ -523,9 +526,9 @@ export default function ExperienceAdmin() {
                     </label>
                     <input
                       type="text"
-                      value={editingItem.collaborationText || 'Kolaborasi Bersama'}
+                      value={editingItem.collaborationText ?? ''}
                       onChange={e => setEditingItem({ ...editingItem, collaborationText: e.target.value })}
-                      placeholder="Contoh: Kolaborasi Bersama"
+                      placeholder="Opsional (kosongkan jika tanpa label)"
                       className="w-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl px-3.5 py-2 text-xs text-black dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
                     />
                   </div>

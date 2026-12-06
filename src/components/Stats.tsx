@@ -425,9 +425,6 @@ export default function Stats({
          
         <motion.div variants={sectionHeaderItem} id="stats-normal-header" className="flex flex-col md:flex-row md:items-end justify-between gap-3 mb-4 md:mb-6">
           <div>
-            <h4 className="text-[9px] md:text-xs font-bold text-black dark:text-zinc-400 mb-3 flex items-center gap-2 tracking-widest uppercase">
-              {t('nav.stats')}
-            </h4>
             <h2 className="text-3xl md:text-5xl font-semibold tracking-tight text-black dark:text-white leading-[1.1]">
               {t('stats.title')}
             </h2>

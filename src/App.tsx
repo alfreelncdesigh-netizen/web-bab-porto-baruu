@@ -199,13 +199,10 @@ const BackToTop = () => {
 
   useEffect(() => {
     const toggleVisibility = () => {
-      if (window.scrollY > window.innerHeight) {
-        setIsVisible(true);
-      } else {
-        setIsVisible(false);
-      }
+      const next = window.scrollY > window.innerHeight;
+      setIsVisible(prev => (prev === next ? prev : next));
     };
-    window.addEventListener('scroll', toggleVisibility);
+    window.addEventListener('scroll', toggleVisibility, { passive: true });
     return () => window.removeEventListener('scroll', toggleVisibility);
   }, []);
 
@@ -604,23 +601,29 @@ export default function App() {
 
     const minDelay = new Promise<void>((resolve) => setTimeout(resolve, 350));
 
+    const scheduleIdleCache = (pruneOrphans: boolean) => {
+      const runCache = () => {
+        cacheAllWebsiteContent({
+          includeAllMenus: true,
+          extraUrls: [heroAlbiImg],
+          ...(pruneOrphans ? { pruneOrphans: true } : {}),
+        }).catch(() => {});
+      };
+      if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+        (window as any).requestIdleCallback(runCache, { timeout: 4000 });
+      } else {
+        setTimeout(runCache, 2200);
+      }
+    };
+
     Promise.all([prefetchData(), domReady, minDelay])
       .then(() => {
         setIsAppLoading(false);
-        // Segera simpan cache seluruh logo & gambar di semua menu ke Browser Cache Storage
-        // agar kunjungan ulang di perangkat & browser yang sama tidak memakan transfer Vercel Blob.
-        cacheAllWebsiteContent({
-          includeAllMenus: true,
-          extraUrls: [heroAlbiImg],
-          pruneOrphans: true,
-        }).catch(() => {});
+        scheduleIdleCache(true);
       })
       .catch(() => {
         setIsAppLoading(false);
-        cacheAllWebsiteContent({
-          includeAllMenus: true,
-          extraUrls: [heroAlbiImg],
-        }).catch(() => {});
+        scheduleIdleCache(false);
       });
 
     const maxFallback = setTimeout(() => {

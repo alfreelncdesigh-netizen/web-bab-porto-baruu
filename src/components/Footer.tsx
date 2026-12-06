@@ -1,5 +1,5 @@
 import { useLanguage } from '../contexts/LanguageContext';
-import { Instagram, Mail, MessageCircle, ArrowUp } from 'lucide-react';
+import { ArrowUp } from 'lucide-react';
 import BrandLogo from './BrandLogo';
 
 export default function Footer() {
@@ -114,34 +114,52 @@ export default function Footer() {
             
             <div className="flex items-center gap-2.5 pt-0.5">
               <a 
-                href="https://wa.me/qr/UDCAZ44OXWLGM1"
+                href="https://wa.me/6282394549268"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-10 h-10 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-950 hover:text-white hover:border-zinc-950 dark:hover:bg-white dark:hover:text-black dark:hover:border-white flex items-center justify-center transition-all active:scale-95"
-                title="WhatsApp"
+                className="w-10 h-10 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 hover:-translate-y-0.5 shadow-2xs flex items-center justify-center transition-all active:scale-95"
+                title="WhatsApp (0823-9454-9268)"
                 aria-label="WhatsApp"
               >
-                <MessageCircle className="w-4 h-4" />
+                <img
+                  src="/assets/aistudio/image_fb6b8b8a.png"
+                  alt="WhatsApp"
+                  className="w-6 h-6 object-contain rounded-md select-none"
+                  loading="lazy"
+                  decoding="async"
+                />
               </a>
 
               <a 
-                href="https://instagram.com/alfreelnc"
+                href="https://www.instagram.com/albianfreelnc_design?bqrl=aTBxOHRwZDNka3pv"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-10 h-10 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-950 hover:text-white hover:border-zinc-950 dark:hover:bg-white dark:hover:text-black dark:hover:border-white flex items-center justify-center transition-all active:scale-95"
+                className="w-10 h-10 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 hover:-translate-y-0.5 shadow-2xs flex items-center justify-center transition-all active:scale-95"
                 title="Instagram"
                 aria-label="Instagram"
               >
-                <Instagram className="w-4 h-4" />
+                <img
+                  src="/assets/aistudio/instagram-32px_403fbab4.webp"
+                  alt="Instagram"
+                  className="w-6 h-6 object-contain rounded-md select-none"
+                  loading="lazy"
+                  decoding="async"
+                />
               </a>
 
               <a 
                 href="mailto:alfreelnc.desigh@gmail.com"
-                className="w-10 h-10 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-950 hover:text-white hover:border-zinc-950 dark:hover:bg-white dark:hover:text-black dark:hover:border-white flex items-center justify-center transition-all active:scale-95"
+                className="w-10 h-10 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 hover:-translate-y-0.5 shadow-2xs flex items-center justify-center transition-all active:scale-95"
                 title="Email"
                 aria-label="Email"
               >
-                <Mail className="w-4 h-4" />
+                <img
+                  src="/assets/aistudio/gmail-2026-32px_934236e5.webp"
+                  alt="Email"
+                  className="w-6 h-6 object-contain select-none"
+                  loading="lazy"
+                  decoding="async"
+                />
               </a>
             </div>
           </div>

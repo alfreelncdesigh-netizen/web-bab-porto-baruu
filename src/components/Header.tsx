@@ -176,17 +176,21 @@ export default function Header({ setView, currentView }: HeaderProps) {
  }, [isAdminLockedMode]);
 
  useEffect(() => {
-  const handleScroll = () => {
-    setIsScrolled(window.scrollY > 20);
-    
-    // Auto-close open menus on significant scroll
-    if (window.scrollY > 50) {
+  let rafId = 0;
+  const updateOnScroll = () => {
+    rafId = 0;
+    const scrollY = window.scrollY;
+    setIsScrolled((prev) => {
+      const next = scrollY > 20;
+      return prev === next ? prev : next;
+    });
+
+    if (scrollY > 50) {
       if (isMobileMenuOpen) setIsMobileMenuOpen(false);
       if (isLanguageDropdownOpen) setIsLanguageDropdownOpen(false);
       if (isSearchSlideOpen) setIsSearchSlideOpen(false);
     }
 
-    // Scroll spy logic
     if (currentView === 'home') {
       const sections = navLinks.filter(l => l.view === 'home').map(l => l.id);
       let current = 'home';
@@ -199,12 +203,21 @@ export default function Header({ setView, currentView }: HeaderProps) {
           }
         }
       }
-      setActiveSection(current);
+      setActiveSection((prev) => (prev === current ? prev : current));
     }
   };
-  window.addEventListener('scroll', handleScroll);
-  return () => window.removeEventListener('scroll', handleScroll);
- }, [currentView, isMobileMenuOpen, isLanguageDropdownOpen, language]);
+
+  const handleScroll = () => {
+    if (rafId) return;
+    rafId = window.requestAnimationFrame(updateOnScroll);
+  };
+
+  window.addEventListener('scroll', handleScroll, { passive: true });
+  return () => {
+    window.removeEventListener('scroll', handleScroll);
+    if (rafId) window.cancelAnimationFrame(rafId);
+  };
+ }, [currentView, isMobileMenuOpen, isLanguageDropdownOpen, isSearchSlideOpen, language]);
 
  const navLinks = [
   { name: t('nav.about'), id: 'about', view: 'about' },

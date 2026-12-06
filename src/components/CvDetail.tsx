@@ -309,17 +309,17 @@ export default function CvDetail() {
           </div>
           
           <div className="relative inline-flex shrink-0 rounded-full group">
-            {/* Soft outer thin blue aura orbiting the button edge */}
+            {/* Soft thin light-blue aura orbiting the button edge */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -inset-[2px] rounded-full overflow-hidden blur-[5px] opacity-65 group-hover:opacity-95 transition-opacity duration-300"
+              className="pointer-events-none absolute -inset-[1.5px] rounded-full overflow-hidden blur-[3.5px] opacity-75 group-hover:opacity-100 transition-opacity duration-300"
             >
               <span className="absolute left-1/2 top-1/2 w-[230%] aspect-square pl-orbit-beam-1" />
               <span className="absolute left-1/2 top-1/2 w-[230%] aspect-square pl-orbit-beam-2 opacity-80" />
             </div>
 
-            {/* Thin 1.5px rotating abstract blue rim around the button */}
-            <div className="relative inline-flex rounded-full p-[1.5px] overflow-hidden bg-blue-500/20 shadow-sm">
+            {/* Thin 1.15px rotating light-blue rim around the button */}
+            <div className="relative inline-flex rounded-full p-[1.15px] overflow-hidden bg-sky-300/20 shadow-[0_0_12px_-3px_rgba(125,211,252,0.45)]">
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute left-1/2 top-1/2 w-[230%] aspect-square pl-orbit-beam-1"
@@ -405,7 +405,7 @@ export default function CvDetail() {
                 <Phone className="w-4 h-4 text-emerald-500 dark:text-emerald-400 shrink-0" />
                 <span className="text-zinc-400 dark:text-zinc-500 text-xs hidden sm:inline">WhatsApp:</span>
                 <a 
-                  href="https://wa.me/qr/UDCAZ44OXWLGM1"
+                  href="https://wa.me/6282394549268"
                   target="_blank" 
                   rel="noreferrer"
                   className="font-medium text-zinc-800 dark:text-zinc-200 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors truncate"
@@ -414,7 +414,7 @@ export default function CvDetail() {
                 </a>
               </div>
               <a 
-                href="https://wa.me/qr/UDCAZ44OXWLGM1"
+                href="https://wa.me/6282394549268"
                 target="_blank" 
                 rel="noreferrer"
                 className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium hover:underline shrink-0 ml-2"

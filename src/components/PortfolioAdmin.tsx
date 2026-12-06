@@ -190,15 +190,18 @@ export default function PortfolioAdmin() {
         const siteSettings = getStoredSettings();
         const partnerLogo = savedProj.collaborationLogo || siteSettings.collaboration?.partnerLogo || '';
         const partnerName = savedProj.collaborationPartner || siteSettings.collaboration?.partnerName || '';
-        const collabText = savedProj.collaborationText || siteSettings.collaboration?.collaborationText || 'Kolaborasi Bersama';
+        const collabText =
+          savedProj.collaborationText !== undefined && savedProj.collaborationText !== ''
+            ? savedProj.collaborationText
+            : (siteSettings.collaboration?.collaborationText ?? '');
 
         const updatedSettings: SiteSettings = {
           ...siteSettings,
           collaboration: {
             ...siteSettings.collaboration,
             enabled: true,
-            partnerName: partnerName || siteSettings.collaboration?.partnerName || '',
-            partnerLogo: partnerLogo || siteSettings.collaboration?.partnerLogo || '',
+            partnerName,
+            partnerLogo,
             collaborationText: collabText,
             autoTagNewItems: Boolean(siteSettings.collaboration?.autoTagNewItems)
           },
@@ -332,7 +335,7 @@ export default function PortfolioAdmin() {
       isCollaboration: false,
       collaborationPartner: collabPartner || siteSettings.collaboration?.partnerName || '',
       collaborationLogo: collabLogo || siteSettings.collaboration?.partnerLogo || '',
-      collaborationText: siteSettings.collaboration?.collaborationText || 'Kolaborasi Bersama'
+      collaborationText: siteSettings.collaboration?.collaborationText ?? ''
     });
   };
 
@@ -742,7 +745,7 @@ export default function PortfolioAdmin() {
                     isCollaboration: nextState,
                     collaborationPartner: editingProject.collaborationPartner || (nextState ? siteSettings.collaboration?.partnerName || '' : ''),
                     collaborationLogo: editingProject.collaborationLogo || (nextState ? siteSettings.collaboration?.partnerLogo || '' : ''),
-                    collaborationText: editingProject.collaborationText || (nextState ? siteSettings.collaboration?.collaborationText || 'Kolaborasi Bersama' : '')
+                    collaborationText: editingProject.collaborationText ?? (nextState ? siteSettings.collaboration?.collaborationText ?? '' : '')
                   });
                 }}
                 className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
@@ -778,9 +781,9 @@ export default function PortfolioAdmin() {
                   </label>
                   <input
                     type="text"
-                    value={editingProject.collaborationText || 'Kolaborasi Bersama'}
+                    value={editingProject.collaborationText ?? ''}
                     onChange={e => setEditingProject({ ...editingProject, collaborationText: e.target.value })}
-                    placeholder="Contoh: Kolaborasi Bersama"
+                    placeholder="Opsional (kosongkan jika tanpa label)"
                     className="w-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl px-3.5 py-2 text-xs text-black dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
                   />
                 </div>

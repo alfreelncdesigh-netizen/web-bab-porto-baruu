@@ -369,7 +369,7 @@ export default function Blog({ isSecondHalfLoaded = true }: BlogProps = {}) {
                       <span className="bg-black/5 dark:bg-white/10 border border-black/5 dark:border-white/10 px-2 py-0.5 rounded-full text-black dark:text-zinc-200 shadow-xs text-[10px] font-semibold">
                         {post.category || 'Artikel'}
                       </span>
-                      {(post.isCollaboration || post.collaborationPartner) && (
+                      {Boolean(post.isCollaboration) && (
                         <span className="bg-indigo-600/90 text-white border border-indigo-400/30 px-2 py-0.5 rounded-full text-[9px] font-bold shadow-xs flex items-center gap-1.5">
                           {post.collaborationLogo ? (
                             <img 
@@ -422,27 +422,28 @@ export default function Blog({ isSecondHalfLoaded = true }: BlogProps = {}) {
       <AnimatePresence>
         {selectedPost && (
           <motion.div 
-            initial={{ opacity: 0, backdropFilter: "blur(0px)" }} 
-            animate={{ opacity: 1, backdropFilter: "blur(8px)" }} 
-            exit={{ opacity: 0, backdropFilter: "blur(0px)" }} 
-            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 dark:bg-black/85 p-0 md:p-3 lg:p-5 xl:p-6 overflow-hidden"
+            initial={{ opacity: 0 }} 
+            animate={{ opacity: 1 }} 
+            exit={{ opacity: 0 }} 
+            transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 dark:bg-black/90 p-0 md:p-3 lg:p-5 xl:p-6 overflow-hidden"
             onClick={() => setSelectedPost(null)}
           >
             {/* Tombol Tutup (X) Fixed di Pojok Kanan Atas */}
             <button 
               onClick={() => setSelectedPost(null)} 
               aria-label="Tutup artikel"
-              className="fixed top-4 right-4 sm:top-5 sm:right-5 md:absolute md:top-4 md:right-4 z-[130] text-black dark:text-white bg-white/80 dark:bg-[#111111]/80 backdrop-blur-md p-2.5 sm:p-3 rounded-full hover:scale-105 active:scale-95 duration-200 shadow-lg border border-zinc-200/70 dark:border-zinc-700/70 cursor-pointer"
+              className="fixed top-4 right-4 sm:top-5 sm:right-5 md:absolute md:top-4 md:right-4 z-[130] text-black dark:text-white bg-white/95 dark:bg-[#111111]/95 p-2.5 sm:p-3 rounded-full hover:scale-105 active:scale-95 transition-transform duration-150 shadow-lg border border-zinc-200/70 dark:border-zinc-700/70 cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
 
             <motion.div 
               ref={modalRootRef}
-              initial={{ scale: 0.98, opacity: 0 }} 
+              initial={{ scale: 0.985, opacity: 0 }} 
               animate={{ scale: 1, opacity: 1 }} 
-              exit={{ scale: 0.98, opacity: 0 }} 
-              transition={{ type: "spring", damping: 25, stiffness: 300 }}
+              exit={{ scale: 0.985, opacity: 0 }} 
+              transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
               className="bg-white dark:bg-[#0A0A0A] w-screen md:w-[98vw] lg:w-[96vw] xl:w-[94vw] 2xl:w-[92vw] md:max-w-7xl lg:max-w-[1450px] xl:max-w-[1600px] 2xl:max-w-[1720px] h-[100dvh] md:h-auto md:max-h-[90vh] rounded-none md:rounded-3xl m-0 md:m-auto border-0 md:border md:border-zinc-200/60 dark:md:border-zinc-800/60 overflow-y-auto md:overflow-hidden flex flex-col md:flex-row shadow-2xl relative"
               onClick={e => e.stopPropagation()}
             >
@@ -492,7 +493,7 @@ export default function Blog({ isSecondHalfLoaded = true }: BlogProps = {}) {
                 )}
 
                 {/* LOGO & TEKS KOLABORASI */}
-                {(selectedPost.isCollaboration || selectedPost.collaborationPartner) && (
+                {Boolean(selectedPost.isCollaboration) && (
                   <div className="my-4 p-3.5 sm:p-4 rounded-2xl bg-zinc-50 dark:bg-[#121214] border border-zinc-200/80 dark:border-zinc-800/80 flex items-center justify-between gap-3 shadow-xs">
                     <div className="flex items-center gap-3 min-w-0">
                       {selectedPost.collaborationLogo ? (
@@ -512,9 +513,11 @@ export default function Blog({ isSecondHalfLoaded = true }: BlogProps = {}) {
                         </div>
                       )}
                       <div className="min-w-0">
-                        <span className="text-[9.5px] md:text-[10px] font-mono uppercase tracking-wider text-indigo-600 dark:text-indigo-400 font-bold block">
-                          {selectedPost.collaborationText || 'Kolaborasi Bersama'}
-                        </span>
+                        {(selectedPost.collaborationText || '').trim() && (
+                          <span className="text-[9.5px] md:text-[10px] font-mono uppercase tracking-wider text-indigo-600 dark:text-indigo-400 font-bold block">
+                            {(selectedPost.collaborationText || '').trim()}
+                          </span>
+                        )}
                         <h4 className="text-xs sm:text-[13px] font-semibold text-black dark:text-white truncate">
                           {selectedPost.collaborationPartner ? `Kolaborasi dengan ${selectedPost.collaborationPartner}` : 'Artikel Kolaborasi Mitra'}
                         </h4>

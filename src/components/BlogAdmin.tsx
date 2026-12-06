@@ -110,15 +110,18 @@ export default function BlogAdmin() {
         const siteSettings = getStoredSettings();
         const partnerLogo = payloadToSave.collaborationLogo || siteSettings.collaboration?.partnerLogo || '';
         const partnerName = payloadToSave.collaborationPartner || siteSettings.collaboration?.partnerName || '';
-        const collabText = payloadToSave.collaborationText || siteSettings.collaboration?.collaborationText || 'Kolaborasi Bersama';
+        const collabText =
+          payloadToSave.collaborationText !== undefined && payloadToSave.collaborationText !== ''
+            ? payloadToSave.collaborationText
+            : (siteSettings.collaboration?.collaborationText ?? '');
 
         const updatedSettings: SiteSettings = {
           ...siteSettings,
           collaboration: {
             ...siteSettings.collaboration,
             enabled: true,
-            partnerName: partnerName || siteSettings.collaboration?.partnerName || '',
-            partnerLogo: partnerLogo || siteSettings.collaboration?.partnerLogo || '',
+            partnerName,
+            partnerLogo,
             collaborationText: collabText,
             autoTagNewItems: Boolean(siteSettings.collaboration?.autoTagNewItems)
           },
@@ -271,7 +274,7 @@ export default function BlogAdmin() {
       isCollaboration: isAutoCollab,
       collaborationPartner: collabPartner || (isAutoCollab ? (siteSettings.collaboration?.partnerName || '') : ''),
       collaborationLogo: collabLogo || (isAutoCollab ? (siteSettings.collaboration?.partnerLogo || '') : ''),
-      collaborationText: isAutoCollab ? (siteSettings.collaboration?.collaborationText || 'Kolaborasi Bersama') : ''
+      collaborationText: isAutoCollab ? (siteSettings.collaboration?.collaborationText ?? '') : ''
     });
   };
 
@@ -456,7 +459,7 @@ export default function BlogAdmin() {
                     isCollaboration: nextState,
                     collaborationPartner: editingPost.collaborationPartner || (nextState ? siteSettings.collaboration?.partnerName || '' : ''),
                     collaborationLogo: editingPost.collaborationLogo || (nextState ? siteSettings.collaboration?.partnerLogo || '' : ''),
-                    collaborationText: editingPost.collaborationText || (nextState ? siteSettings.collaboration?.collaborationText || 'Kolaborasi Bersama' : '')
+                    collaborationText: editingPost.collaborationText ?? (nextState ? siteSettings.collaboration?.collaborationText ?? '' : '')
                   });
                 }}
                 className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
@@ -492,9 +495,9 @@ export default function BlogAdmin() {
                   </label>
                   <input
                     type="text"
-                    value={editingPost.collaborationText || 'Kolaborasi Bersama'}
+                    value={editingPost.collaborationText ?? ''}
                     onChange={e => setEditingPost({ ...editingPost, collaborationText: e.target.value })}
-                    placeholder="Contoh: Kolaborasi Bersama"
+                    placeholder="Opsional (kosongkan jika tanpa label)"
                     className="w-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl px-3.5 py-2 text-xs text-black dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
                   />
                 </div>

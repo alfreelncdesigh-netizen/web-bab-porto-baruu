@@ -16,8 +16,8 @@ export const sectionStaggerContainer: Variants = {
   visible: {
     opacity: 1,
     transition: {
-      staggerChildren: 0.1,
-      delayChildren: 0.04,
+      staggerChildren: 0.04,
+      delayChildren: 0.01,
     },
   },
 };
@@ -26,13 +26,13 @@ export const sectionStaggerContainer: Variants = {
 export const sectionHeaderItem: Variants = {
   hidden: { 
     opacity: 0, 
-    y: 22 
+    y: 14 
   },
   visible: { 
     opacity: 1, 
     y: 0, 
     transition: { 
-      duration: 0.65, 
+      duration: 0.35, 
       ease: EASE_SMOOTH 
     } 
   },
@@ -42,13 +42,13 @@ export const sectionHeaderItem: Variants = {
 export const sectionContentItem: Variants = {
   hidden: { 
     opacity: 0, 
-    y: 24 
+    y: 16 
   },
   visible: { 
     opacity: 1, 
     y: 0, 
     transition: { 
-      duration: 0.65, 
+      duration: 0.36, 
       ease: EASE_SMOOTH 
     } 
   },
@@ -62,8 +62,8 @@ export const childGridContainer: Variants = {
   visible: {
     opacity: 1,
     transition: {
-      staggerChildren: 0.08,
-      delayChildren: 0.05,
+      staggerChildren: 0.04,
+      delayChildren: 0.02,
     },
   },
 };
@@ -72,15 +72,15 @@ export const childGridContainer: Variants = {
 export const childGridCardItem: Variants = {
   hidden: { 
     opacity: 0, 
-    y: 24, 
-    scale: 0.985 
+    y: 14, 
+    scale: 0.99 
   },
   visible: { 
     opacity: 1, 
     y: 0, 
     scale: 1, 
     transition: { 
-      duration: 0.55, 
+      duration: 0.32, 
       ease: EASE_SMOOTH 
     } 
   },
@@ -90,13 +90,13 @@ export const childGridCardItem: Variants = {
 export const slideInRightItem: Variants = {
   hidden: { 
     opacity: 0, 
-    x: 28 
+    x: 20 
   },
   visible: { 
     opacity: 1, 
     x: 0, 
     transition: { 
-      duration: 0.7, 
+      duration: 0.4, 
       ease: EASE_SMOOTH 
     } 
   },
@@ -106,13 +106,13 @@ export const slideInRightItem: Variants = {
 export const slideInLeftItem: Variants = {
   hidden: { 
     opacity: 0, 
-    x: -28 
+    x: -20 
   },
   visible: { 
     opacity: 1, 
     x: 0, 
     transition: { 
-      duration: 0.7, 
+      duration: 0.4, 
       ease: EASE_SMOOTH 
     } 
   },
@@ -122,13 +122,13 @@ export const slideInLeftItem: Variants = {
 export const scaleFadeItem: Variants = {
   hidden: { 
     opacity: 0, 
-    scale: 0.94 
+    scale: 0.96 
   },
   visible: { 
     opacity: 1, 
     scale: 1, 
     transition: { 
-      duration: 0.5, 
+      duration: 0.28, 
       ease: EASE_SMOOTH 
     } 
   },

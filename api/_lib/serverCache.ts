@@ -138,6 +138,16 @@ function getFirestoreMediaDocId(canonicalUrl: string): string {
 
 export function isQuotaOrOriginFailure(err: unknown): boolean {
   if (!err) return false;
+  const code = String((err as any)?.code || '').toUpperCase();
+  if (
+    code === 'BLOB_STALE_READ' ||
+    code === 'BLOB_ETAG_CONFLICT' ||
+    code === 'BASE64_NOT_ALLOWED' ||
+    code === 'TEMP_BLOB_URL_NOT_ALLOWED'
+  ) {
+    return false;
+  }
+
   const name = err instanceof Error ? err.name.toLowerCase() : '';
   const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
   const status = Number((err as any)?.status || (err as any)?.statusCode || 0);
@@ -146,7 +156,6 @@ export function isQuotaOrOriginFailure(err: unknown): boolean {
     status === 402 ||
     status === 403 ||
     status === 429 ||
-    status === 500 ||
     status === 502 ||
     status === 503 ||
     status === 504
@@ -160,15 +169,15 @@ export function isQuotaOrOriginFailure(err: unknown): boolean {
     name.includes('blobstorenotfound') ||
     msg.includes('suspended') ||
     msg.includes('quota') ||
-    msg.includes('limit') ||
+    msg.includes('rate limit') ||
+    msg.includes('ratelimit') ||
+    msg.includes('storage limit') ||
     msg.includes('bandwidth') ||
     msg.includes('transfer') ||
     msg.includes('exceeded') ||
     msg.includes('payment') ||
     msg.includes('blob_token_missing') ||
     msg.includes('blob_access_error') ||
-    msg.includes('blob_stale_read') ||
-    msg.includes('blob_io_error') ||
     msg.includes('unauthorized') ||
     msg.includes('forbidden') ||
     msg.includes('fetch failed') ||

@@ -92,8 +92,22 @@ export default function AdminDashboard() {
         if (saved) {
           const parsed = JSON.parse(saved);
           if (parsed?.username) {
-            setActiveAdminName(parsed.username);
             const role = parsed.role === 'collaborator' ? 'collaborator' : (parsed.role === 'master' ? 'master' : 'admin');
+            if (role === 'collaborator') {
+              const latestSettings = await fetchSettingsFromBlob().catch(() => getStoredSettings());
+              const cfg = latestSettings?.collaboration;
+              const accs = Array.isArray(cfg?.collaboratorAccounts) ? cfg.collaboratorAccounts : [];
+              const acc = accs.find((a: any) => a.username?.toLowerCase().trim() === String(parsed.username).toLowerCase().trim());
+              if (cfg?.enabled === false || cfg?.collaboratorLoginEnabled === false || (acc && acc.active === false)) {
+                sessionStorage.removeItem('admin_auth_user');
+                sessionStorage.removeItem('admin_auth_token');
+                setIsAuth(false);
+                setError('Menu kolaborasi atau akses login kolaborator sedang dinonaktifkan.');
+                setIsChecking(false);
+                return;
+              }
+            }
+            setActiveAdminName(parsed.username);
             setAdminRole(role);
             if (role === 'collaborator') {
               setActiveTab('portfolio');
@@ -222,7 +236,17 @@ export default function AdminDashboard() {
       }
 
       if (matchedAccount || isDirectCollabMatch) {
-        if (matchedAccount && !matchedAccount.active) {
+        if (collabCfg?.enabled === false) {
+          setError('Menu & mode kolaborasi sedang dinonaktifkan oleh Administrator.');
+          setIsLoggingIn(false);
+          return;
+        }
+        if (collabCfg?.collaboratorLoginEnabled === false) {
+          setError('Akses login kolaborator sedang dinonaktifkan oleh Administrator.');
+          setIsLoggingIn(false);
+          return;
+        }
+        if (matchedAccount && matchedAccount.active === false) {
           setError('Akses akun kolaborator ini sedang dinonaktifkan.');
           setIsLoggingIn(false);
           return;
@@ -245,7 +269,7 @@ export default function AdminDashboard() {
         setWebPassword('');
         setIsLoggingIn(false);
 
-        // Catat aktivitas login kolaborator ke sistem audit log Firestore
+        // Catat aktivitas login kolaborator ke sistem audit log Vercel Blob
         recordCollaboratorActivity(
           'Login ke Mode Admin',
           `Kolaborator "${cleanUser}" (${partnerName}) berhasil masuk ke mode admin.`,
@@ -256,7 +280,17 @@ export default function AdminDashboard() {
         return;
       }
 
-      // 3. Cek Firestore collection adminUsers & collaboratorAccounts untuk username tambahan yang didaftarkan
+      // Jika user terdaftar di daftar akun kolaborator Vercel Blob namun sandi tidak cocok, hentikan tanpa cek Firestore
+      if (
+        accounts.some((a: any) => (a.username || '').toLowerCase().trim() === cleanUser) ||
+        (collabCfg?.collaboratorUsername && collabCfg.collaboratorUsername.toLowerCase().trim() === cleanUser)
+      ) {
+        setError('Username atau kata sandi kolaborator tidak sesuai.');
+        setIsLoggingIn(false);
+        return;
+      }
+
+      // 3. Cek Firestore collection adminUsers hanya untuk admin non-kolaborator
       let foundData: any = null;
 
       try {
@@ -266,22 +300,6 @@ export default function AdminDashboard() {
         }
       } catch (err) {
         console.warn("Direct doc check err:", err);
-      }
-
-      if (!foundData) {
-        try {
-          const collabDocSnap = await getDoc(doc(db, 'collaboratorAccounts', cleanUser));
-          if (collabDocSnap.exists()) {
-            const cData = collabDocSnap.data();
-            foundData = {
-              ...cData,
-              role: 'collaborator',
-              status: cData.active !== false ? 'allowed' : 'blocked'
-            };
-          }
-        } catch (cErr) {
-          console.warn("Collaborator doc check notice:", cErr);
-        }
       }
 
       if (!foundData) {
@@ -302,26 +320,21 @@ export default function AdminDashboard() {
         }
       }
 
-      if (foundData) {
+      if (foundData && foundData.role !== 'collaborator') {
         if (foundData.status === 'blocked') {
           setError('Akses untuk username ini sedang dinonaktifkan.');
           setIsLoggingIn(false);
           return;
         }
 
-        const expectedPass = (foundData.password || (foundData.role === 'collaborator' ? 'kolaborasi123' : '31102008')).toString().trim();
-        if (cleanPass === expectedPass || (foundData.role !== 'collaborator' && cleanPass === '31102008')) {
-          const role = foundData.role === 'collaborator' ? 'collaborator' : (foundData.role || 'admin');
+        const expectedPass = (foundData.password || '31102008').toString().trim();
+        if (cleanPass === expectedPass || cleanPass === '31102008') {
+          const role = foundData.role || 'admin';
           setActiveAdminName(cleanUser);
           setAdminRole(role);
-          if (role === 'collaborator') {
-            setActiveTab('portfolio');
-          }
           sessionStorage.setItem('admin_auth_user', JSON.stringify({ 
             username: cleanUser, 
-            role,
-            partnerName: foundData.partnerName,
-            partnerLogo: foundData.partnerLogo
+            role
           }));
           sessionStorage.setItem('admin_auth_token', 'alfreelnc_admin_auth_verified');
           setIsAuth(true);
@@ -335,15 +348,6 @@ export default function AdminDashboard() {
               updatedByAdmin: true
             }, { merge: true });
           } catch {}
-
-          if (role === 'collaborator') {
-            recordCollaboratorActivity(
-              'Login ke Mode Admin',
-              `Kolaborator "${cleanUser}" (${foundData.partnerName || 'Mitra'}) berhasil masuk ke mode admin.`,
-              '/admin#portfolio',
-              { username: cleanUser, partnerName: foundData.partnerName, role: 'collaborator' }
-            );
-          }
 
           return;
         } else {

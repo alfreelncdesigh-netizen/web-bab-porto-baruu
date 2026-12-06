@@ -642,7 +642,10 @@ export function cleanSettings(settings: Partial<SiteSettings>): Partial<SiteSett
       enabled: Boolean(cleaned.collaboration.enabled),
       partnerName: (cleaned.collaboration.partnerName || '').trim(),
       partnerLogo: sanitizeMediaUrl(cleaned.collaboration.partnerLogo || ''),
-      collaborationText: (cleaned.collaboration.collaborationText || 'Kolaborasi Bersama').trim(),
+      collaborationText:
+        cleaned.collaboration.collaborationText !== undefined
+          ? String(cleaned.collaboration.collaborationText).trim()
+          : 'Kolaborasi Bersama',
       autoTagNewItems: Boolean(cleaned.collaboration.autoTagNewItems),
       collaboratorUsername: cleaned.collaboration.collaboratorUsername,
       collaboratorPassword: cleaned.collaboration.collaboratorPassword,
@@ -688,6 +691,37 @@ if (typeof window !== 'undefined') {
   }
 }
 
+let lastPersistedCvJson: string | null = null;
+let settingsSaveQueue: Promise<boolean> = Promise.resolve(true);
+
+function buildCanonicalCvPayload(source: {
+  cvRole?: string;
+  cvPdfFile?: string;
+  cvSections?: any[];
+}): { cvRole: string; cvPdfFile: string; cvSections: Array<{ title: string; content: string; images: string[] }> } {
+  const sectionsRaw = Array.isArray(source?.cvSections)
+    ? source.cvSections
+    : Array.isArray(memorySettings.cvSections)
+    ? memorySettings.cvSections
+    : defaultCvSections;
+
+  return {
+    cvRole: String(source?.cvRole ?? memorySettings.cvRole ?? 'Desainer Grafis'),
+    cvPdfFile: sanitizeMediaUrl(String(source?.cvPdfFile ?? memorySettings.cvPdfFile ?? '')),
+    cvSections: sectionsRaw.map((sec: any) => ({
+      title: String(sec?.title || ''),
+      content: String(sec?.content || ''),
+      images: Array.isArray(sec?.images)
+        ? sec.images
+            .map((img: any) => sanitizeMediaUrl(typeof img === 'string' ? img : ''))
+            .filter((u: string) => u.length > 0 && !u.startsWith('data:'))
+        : typeof sec?.image === 'string' && sec.image.trim()
+        ? [sanitizeMediaUrl(sec.image)].filter(Boolean)
+        : [],
+    })),
+  };
+}
+
 /**
  * Mengambil pengaturan situs dari Vercel Blob (data/site-settings.json)
  */
@@ -716,8 +750,10 @@ export async function fetchCvFromBlob(): Promise<{ cvRole?: string; cvPdfFile?: 
     res,
     'Gagal memuat data CV dari Vercel Blob'
   );
+  const cvData = data?.cv || {};
+  lastPersistedCvJson = JSON.stringify(buildCanonicalCvPayload(cvData));
   setContentBlobError('cv', null);
-  return data?.cv || {};
+  return cvData;
 }
 
 /**
@@ -825,11 +861,7 @@ export async function saveCvToBlob(payload: {
   cvPdfFile?: string;
   cvSections?: any[];
 }): Promise<any> {
-  const cleanPayload = {
-    cvRole: payload.cvRole ?? memorySettings.cvRole ?? 'Desainer Grafis',
-    cvPdfFile: payload.cvPdfFile ?? memorySettings.cvPdfFile ?? '',
-    cvSections: Array.isArray(payload.cvSections) ? payload.cvSections : memorySettings.cvSections || defaultCvSections,
-  };
+  const cleanPayload = buildCanonicalCvPayload(payload);
   assertNoBase64Payload(cleanPayload, 'cv');
 
   const res = await fetch('/api/cv', {
@@ -843,88 +875,106 @@ export async function saveCvToBlob(payload: {
   });
 
   const data = await parseApiJson<{ cv: any }>(res, 'Gagal menyimpan data CV ke Vercel Blob');
+  const savedCv = data?.cv || cleanPayload;
+  lastPersistedCvJson = JSON.stringify(buildCanonicalCvPayload(savedCv));
   setContentBlobError('cv', null);
-  return data?.cv || cleanPayload;
+  return savedCv;
 }
 
 /**
- * Menyimpan pengaturan situs ke Vercel Blob (data/site-settings.json dan data/cv.json)
+ * Menyimpan pengaturan situs ke Vercel Blob (data/site-settings.json dan hanya data/cv.json bila data CV berubah)
  */
-export async function saveStoredSettings(newSettings: SiteSettings): Promise<boolean> {
-  const isResetHero = (newSettings as any).heroImage === '__RESET_DEFAULT__';
-  const cleaned = cleanSettings(newSettings);
-  const timestamp = Date.now();
-  const heroImageVal = isResetHero ? '__RESET_DEFAULT__' : (cleaned.heroImage || defaultSettings.heroImage);
-  const merged: SiteSettings = { ...defaultSettings, ...cleaned, savedAt: timestamp };
+export async function saveStoredSettings(
+  newSettings: SiteSettings,
+  options?: { syncCv?: boolean }
+): Promise<boolean> {
+  const runSave = async (): Promise<boolean> => {
+    const isResetHero = (newSettings as any).heroImage === '__RESET_DEFAULT__';
+    const cleaned = cleanSettings(newSettings);
+    const timestamp = Date.now();
+    const heroImageVal = isResetHero ? '__RESET_DEFAULT__' : (cleaned.heroImage || defaultSettings.heroImage);
+    const merged: SiteSettings = { ...defaultSettings, ...cleaned, savedAt: timestamp };
 
-  const safePosters = Array.isArray(merged.promoPosters)
-    ? merged.promoPosters.map((p: any) => {
-        const { dataUrl: _drop, ...rest } = p;
-        return rest;
-      })
-    : [];
+    const safePosters = Array.isArray(merged.promoPosters)
+      ? merged.promoPosters.map((p: any) => {
+          const { dataUrl: _drop, ...rest } = p;
+          return rest;
+        })
+      : [];
 
-  const sitePayload: Record<string, any> = {
-    ...merged,
-    heroImage: heroImageVal,
-    promoPosters: safePosters,
-    savedAt: timestamp,
+    const sitePayload: Record<string, any> = {
+      ...merged,
+      heroImage: heroImageVal,
+      promoPosters: safePosters,
+      savedAt: timestamp,
+    };
+    delete sitePayload.cvRole;
+    delete sitePayload.cvPdfFile;
+    delete sitePayload.cvSections;
+    delete sitePayload.heroImageDataUrl;
+
+    assertNoBase64Payload(sitePayload, 'site-settings');
+
+    const hasCvPayload =
+      newSettings.cvSections !== undefined ||
+      newSettings.cvPdfFile !== undefined ||
+      newSettings.cvRole !== undefined;
+
+    const cvPayload = buildCanonicalCvPayload(merged);
+    const cvPayloadJson = JSON.stringify(cvPayload);
+    const baselineMemoryCvJson = JSON.stringify(buildCanonicalCvPayload(memorySettings));
+    const cvChanged =
+      hasHydratedCv && lastPersistedCvJson !== null
+        ? cvPayloadJson !== lastPersistedCvJson
+        : cvPayloadJson !== baselineMemoryCvJson;
+
+    const shouldSyncCv =
+      options?.syncCv !== undefined
+        ? options.syncCv
+        : hasCvPayload && cvChanged;
+
+    if (shouldSyncCv) {
+      assertNoBase64Payload(cvPayload, 'cv');
+    }
+
+    const tasks: Promise<any>[] = [
+      fetch('/api/site-settings', {
+        method: 'PUT',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-token': ADMIN_AUTH_TOKEN,
+        },
+        body: JSON.stringify({ settings: sitePayload }),
+      }).then((r) => parseApiJson<{ settings?: Partial<SiteSettings> }>(r, 'Gagal menyimpan pengaturan situs ke Vercel Blob')),
+    ];
+
+    if (shouldSyncCv) {
+      tasks.push(saveCvToBlob(cvPayload));
+    }
+
+    const [savedSiteResp, savedCvResp] = await Promise.all(tasks);
+    const finalSettings: SiteSettings = {
+      ...merged,
+      ...(savedSiteResp?.settings || {}),
+      ...(savedCvResp || {}),
+      heroImage: savedSiteResp?.settings?.heroImage || (isResetHero ? defaultSettings.heroImage : merged.heroImage),
+      savedAt: timestamp,
+    };
+
+    setContentBlobError('settings', null);
+    if (shouldSyncCv) setContentBlobError('cv', null);
+
+    hasHydratedSettings = true;
+    if (shouldSyncCv) hasHydratedCv = true;
+    const updated = setLocalSettings(finalSettings);
+    notifySettingsCallbacks(updated);
+    return true;
   };
-  delete sitePayload.cvRole;
-  delete sitePayload.cvPdfFile;
-  delete sitePayload.cvSections;
-  delete sitePayload.heroImageDataUrl;
 
-  assertNoBase64Payload(sitePayload, 'site-settings');
-
-  const hasCvPayload =
-    newSettings.cvSections !== undefined ||
-    newSettings.cvPdfFile !== undefined ||
-    newSettings.cvRole !== undefined;
-
-  const cvPayload = {
-    cvRole: merged.cvRole || 'Desainer Grafis',
-    cvPdfFile: merged.cvPdfFile || '',
-    cvSections: merged.cvSections || defaultCvSections,
-  };
-
-  if (hasCvPayload) {
-    assertNoBase64Payload(cvPayload, 'cv');
-  }
-
-  const tasks: Promise<any>[] = [
-    fetch('/api/site-settings', {
-      method: 'PUT',
-      cache: 'no-store',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-admin-token': ADMIN_AUTH_TOKEN,
-      },
-      body: JSON.stringify({ settings: sitePayload }),
-    }).then((r) => parseApiJson<{ settings?: Partial<SiteSettings> }>(r, 'Gagal menyimpan pengaturan situs ke Vercel Blob')),
-  ];
-
-  if (hasCvPayload) {
-    tasks.push(saveCvToBlob(cvPayload));
-  }
-
-  const [savedSiteResp, savedCvResp] = await Promise.all(tasks);
-  const finalSettings: SiteSettings = {
-    ...merged,
-    ...(savedSiteResp?.settings || {}),
-    ...(savedCvResp || {}),
-    heroImage: savedSiteResp?.settings?.heroImage || (isResetHero ? defaultSettings.heroImage : merged.heroImage),
-    savedAt: timestamp,
-  };
-
-  setContentBlobError('settings', null);
-  if (hasCvPayload) setContentBlobError('cv', null);
-
-  hasHydratedSettings = true;
-  if (hasCvPayload) hasHydratedCv = true;
-  const updated = setLocalSettings(finalSettings);
-  notifySettingsCallbacks(updated);
-  return true;
+  const nextSave = settingsSaveQueue.catch(() => true).then(runSave);
+  settingsSaveQueue = nextSave;
+  return nextSave;
 }
 
 // 2. PROJECTS (In-memory cache hydrated from Vercel Blob data/portfolio.json)

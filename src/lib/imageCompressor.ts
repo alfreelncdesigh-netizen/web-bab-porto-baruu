@@ -13,17 +13,20 @@ export async function compressImageToWebP(
   quality = 0.75
 ): Promise<{ dataUrl: string; blob: Blob; file: File }> {
   return new Promise((resolve) => {
-    // Fungsi bantuan membuat objek File dari Blob dengan menjaga ekstensi PNG untuk transparansi
-    const isOriginalPng = (typeof source === 'object' && 'type' in source && (source as any).type === 'image/png') ||
-      (typeof source === 'object' && 'name' in source && (source as any).name?.toLowerCase().endsWith('.png')) ||
-      (typeof source === 'string' && (source.includes('data:image/png') || source.toLowerCase().endsWith('.png')));
-
     const makeFile = (b: Blob, originalName = 'compressed.webp'): File => {
       const cleanName = originalName.replace(/\.[^/.]+$/, '') + '.webp';
       return new File([b], cleanName, { type: 'image/webp', lastModified: Date.now() });
     };
 
-    const processImage = (img: HTMLImageElement, originalName: string) => {
+    const processImage = (img: HTMLImageElement, originalName: string, revokeUrl?: string) => {
+      const cleanup = () => {
+        if (revokeUrl) {
+          try {
+            URL.revokeObjectURL(revokeUrl);
+          } catch {}
+        }
+      };
+
       let width = img.naturalWidth || img.width || 1200;
       let height = img.naturalHeight || img.height || 800;
 
@@ -42,39 +45,30 @@ export async function compressImageToWebP(
       canvas.width = Math.max(1, width);
       canvas.height = Math.max(1, height);
       const ctx = canvas.getContext('2d');
-
       const targetMime = 'image/webp';
 
       if (!ctx) {
-        // Fallback jika canvas context tidak tersedia
-        const fallbackBlob = new Blob([], { type: targetMime });
+        cleanup();
+        const fallbackBlob = source instanceof Blob ? source : new Blob([], { type: targetMime });
         resolve({
-          dataUrl: img.src,
+          dataUrl: '',
           blob: fallbackBlob,
           file: makeFile(fallbackBlob, originalName)
         });
         return;
       }
 
-      // Pastikan canvas bersih dan transparan (WebP mendukung alpha channel penuh)
       ctx.clearRect(0, 0, width, height);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, 0, 0, width, height);
 
-      // WebP berukuran jauh lebih kecil (75-90% lebih ramping) dan mempertahankan transparansi penuh
       canvas.toBlob(
         (blob) => {
-          const finalBlob = blob || new Blob([], { type: targetMime });
-          let dataUrl = '';
-          try {
-            dataUrl = canvas.toDataURL(targetMime, quality);
-          } catch {
-            dataUrl = img.src;
-          }
-
+          cleanup();
+          const finalBlob = blob || (source instanceof Blob ? source : new Blob([], { type: targetMime }));
           resolve({
-            dataUrl,
+            dataUrl: '',
             blob: finalBlob,
             file: makeFile(finalBlob, originalName)
           });
@@ -84,42 +78,33 @@ export async function compressImageToWebP(
       );
     };
 
-    // 1. Jika sumber adalah string (dataUrl atau URL)
     if (typeof source === 'string') {
       const img = new Image();
       img.crossOrigin = 'anonymous';
       img.onload = () => processImage(img, 'image.webp');
       img.onerror = () => {
         const fallback = new Blob([], { type: 'image/webp' });
-        resolve({ dataUrl: source, blob: fallback, file: makeFile(fallback) });
+        resolve({ dataUrl: '', blob: fallback, file: makeFile(fallback) });
       };
       img.src = source;
       return;
     }
 
-    // 2. Jika sumber adalah File / Blob
     const originalName = (source as File).name || 'image.webp';
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onload = () => processImage(img, originalName);
-      img.onerror = () => {
-        resolve({
-          dataUrl: (e.target?.result as string) || '',
-          blob: source,
-          file: makeFile(source, originalName)
-        });
-      };
-      img.src = (e.target?.result as string) || '';
-    };
-    reader.onerror = () => {
+    const objectUrl = URL.createObjectURL(source);
+    const img = new Image();
+    img.onload = () => processImage(img, originalName, objectUrl);
+    img.onerror = () => {
+      try {
+        URL.revokeObjectURL(objectUrl);
+      } catch {}
       resolve({
         dataUrl: '',
         blob: source,
         file: makeFile(source, originalName)
       });
     };
-    reader.readAsDataURL(source);
+    img.src = objectUrl;
   });
 }
 
