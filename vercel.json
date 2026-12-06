@@ -10,6 +10,18 @@
   },
   "rewrites": [
     {
+      "source": "/api/blog-comments",
+      "destination": "/api/blogs?resource=comments"
+    },
+    {
+      "source": "/api/blog-comments/:blogId",
+      "destination": "/api/blogs?resource=comments&blogId=:blogId"
+    },
+    {
+      "source": "/api/cv",
+      "destination": "/api/site-settings?resource=cv"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/$1"
     },

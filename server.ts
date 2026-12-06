@@ -11,11 +11,9 @@ import statsHandler from './api/stats';
 import portfolioHandler from './api/portfolio';
 import experienceHandler from './api/experience';
 import siteSettingsHandler from './api/site-settings';
-import cvHandler from './api/cv';
 import blogsHandler from './api/blogs';
 import messagesHandler from './api/messages';
 import quickFilterHandler from './api/quick-filter';
-import blogCommentsHandler from './api/blog-comments';
 import ordersHandler from './api/orders';
 import mediaCacheHandler from './api/media-cache';
 import ogImageHandler from './api/og-image';
@@ -1168,7 +1166,8 @@ app.all('/api/site-settings', (req: Request, res: Response): void => {
 });
 
 app.all('/api/cv', (req: Request, res: Response): void => {
-  void cvHandler(req as any, res);
+  req.query = { ...(req.query || {}), resource: 'cv' };
+  void siteSettingsHandler(req as any, res);
 });
 
 app.all('/api/blogs', (req: Request, res: Response): void => {
@@ -1184,12 +1183,13 @@ app.all('/api/quick-filter', (req: Request, res: Response): void => {
 });
 
 app.all('/api/blog-comments', (req: Request, res: Response): void => {
-  void blogCommentsHandler(req as any, res);
+  req.query = { ...(req.query || {}), resource: 'comments' };
+  void blogsHandler(req as any, res);
 });
 
 app.all('/api/blog-comments/:blogId', (req: Request, res: Response): void => {
-  req.query = { ...(req.query || {}), blogId: req.params.blogId };
-  void blogCommentsHandler(req as any, res);
+  req.query = { ...(req.query || {}), resource: 'comments', blogId: req.params.blogId };
+  void blogsHandler(req as any, res);
 });
 
 app.all('/api/orders', (req: Request, res: Response): void => {
