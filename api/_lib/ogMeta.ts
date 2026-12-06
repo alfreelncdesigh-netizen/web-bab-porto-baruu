@@ -14,13 +14,13 @@ import {
 } from './seedDefaults.js';
 
 export const DEFAULT_PUBLIC_ORIGIN = 'https://alfreelncdesign.vercel.app';
-export const DEFAULT_HERO_OG_IMAGE_PATH = '/assets/thumbnail/website-thumbnail.jpg';
+export const DEFAULT_HERO_OG_IMAGE_PATH = '/og-image.jpg';
 export const DEFAULT_SITE_TITLE =
   'Alfreelnc Design Portofolio – Jasa Desain Grafis & Poster Kreatif';
 export const DEFAULT_SITE_DESC =
-  'Alfreelnc Design Portofolio karya Albian (Muhammad Albiansyah) – Jasa desain grafis profesional, portofolio design graphic, jasa buat poster, jasa mengedit poster, jasa tugas, agensi desain grafis, agensi joki tugas, dan freelance desain grafis.';
+  'Portofolio resmi Alfreelnc Design karya Muhammad Albiansyah. Layanan jasa desain grafis profesional, pembuatan poster kreatif, branding visual, dan UI/UX.';
 export const DEFAULT_HERO_ALT =
-  'Muhammad Albiansyah - Graphic Designer & UI/UX Specialist Portfolio';
+  'Alfreelnc Design – Portofolio Desain Grafis & Identitas Visual';
 
 const SHORT_CACHE_TTL_MS = 20_000;
 const GLOBAL_OG_CACHE_KEY = '__alfreelncOgMetaCache_v1';
@@ -288,7 +288,7 @@ export async function buildOgMetadata(req: ApiRequest): Promise<OgPageMetadata> 
       const encodedId = encodeURIComponent(String(project.id));
       const ogImageUrl = imageUrl
         ? `${origin}/og/project/${encodedId}/${version}.jpg`
-        : `${origin}${DEFAULT_HERO_OG_IMAGE_PATH}?v=2`;
+        : `${origin}${DEFAULT_HERO_OG_IMAGE_PATH}`;
       const scaledDims = imageUrl
         ? computeScaledOgDimensions(project.imageWidth, project.imageHeight, 1200)
         : { width: 1200, height: 630 };
@@ -317,7 +317,7 @@ export async function buildOgMetadata(req: ApiRequest): Promise<OgPageMetadata> 
   const pageUrl = `${origin}${cleanPath.startsWith('/') ? cleanPath : `/${cleanPath}`}`;
 
   const heroOgImageUrl = hero.isDefaultHero
-    ? `${origin}${DEFAULT_HERO_OG_IMAGE_PATH}?v=2`
+    ? `${origin}${DEFAULT_HERO_OG_IMAGE_PATH}`
     : `${origin}/og/hero/${hero.version}.jpg`;
 
   return {

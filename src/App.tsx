@@ -354,7 +354,7 @@ export default function App() {
       }
     }
 
-    const heroImage = '/assets/thumbnail/website-thumbnail.jpg?v=2';
+    const heroImage = 'https://alfreelncdesign.vercel.app/og-image.jpg';
 
     const metaMap: Record<string, { title: string; description: string; image: string; hash: string }> = {
       home: {

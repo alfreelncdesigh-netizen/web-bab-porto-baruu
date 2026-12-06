@@ -29,6 +29,7 @@ const PRECACHE_ASSETS = [
   '/assets/aistudio/image_4bb6ce73.png',
   '/assets/aistudio/gmail-2026-32px_934236e5.webp',
   '/assets/aistudio/instagram-32px_403fbab4.webp',
+  '/og-image.jpg',
   '/assets/thumbnail/website-thumbnail.jpg',
   '/assets/aistudio/thumbnail_website_e8eac4a4.png',
   '/images/hero-albi.png',

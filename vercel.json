@@ -5,7 +5,7 @@
       "includeFiles": "{dist/_app.html,*-storage.json,firebase-applet-config.json}"
     },
     "api/og-image.ts": {
-      "includeFiles": "{public/images/**,public/assets/thumbnail/**,*-storage.json,firebase-applet-config.json}"
+      "includeFiles": "{public/og-image.jpg,public/images/**,public/assets/thumbnail/**,*-storage.json,firebase-applet-config.json}"
     },
     "api/portfolio.ts": {
       "includeFiles": "{projects-storage.json,firebase-applet-config.json}"
@@ -66,7 +66,7 @@
       "destination": "/api/og-html"
     },
     {
-      "source": "/((?!api/|og/|assets/|images/|uploads/|src/|index\\.html$|_app\\.html$|favicon|sw\\.js$|manifest\\.json$|robots\\.txt$|sitemap\\.xml$|pwa-|logo|apple-touch-icon|google).*)",
+      "source": "/((?!api/|og/|assets/|images/|uploads/|src/|og-image\\.jpg$|index\\.html$|_app\\.html$|favicon|sw\\.js$|manifest\\.json$|robots\\.txt$|sitemap\\.xml$|pwa-|logo|apple-touch-icon|google).*)",
       "destination": "/api/og-html"
     }
   ],
@@ -117,6 +117,19 @@
         {
           "key": "Cache-Control",
           "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/og-image.jpg",
+      "headers": [
+        {
+          "key": "Access-Control-Allow-Origin",
+          "value": "*"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=86400"
         }
       ]
     },
