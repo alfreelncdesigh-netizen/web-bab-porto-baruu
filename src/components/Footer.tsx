@@ -20,6 +20,10 @@ export default function Footer() {
 
   return (
     <footer className="bg-zinc-50 dark:bg-[#0c0c0d] py-8 md:py-12 border-t border-zinc-200/80 dark:border-zinc-800/80 relative overflow-hidden transition-colors">
+      {/* Thin blue-purple-green gradient light at bottom edge, fading smoothly upward to top footer border */}
+      <span className="footer-bottom-fade-glow" aria-hidden="true" />
+      <span className="footer-bottom-horizon-glow" aria-hidden="true" />
+      <span className="footer-bottom-edge-line" aria-hidden="true" />
       <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-8 md:px-10 lg:px-14 xl:px-18 relative z-10">
         
         {/* Top Section: Balanced 12-Column Grid on Desktop */}
@@ -122,7 +126,7 @@ export default function Footer() {
                 aria-label="WhatsApp"
               >
                 <img
-                  src="/assets/aistudio/image_fb6b8b8a.png"
+                  src="/assets/aistudio/image_4bb6ce73.png"
                   alt="WhatsApp"
                   className="w-6 h-6 object-contain rounded-md select-none"
                   loading="lazy"

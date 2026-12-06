@@ -353,7 +353,7 @@ export default function App() {
       }
     }
 
-    const heroImage = '/assets/thumbnail/website-thumbnail.jpg';
+    const heroImage = '/assets/thumbnail/website-thumbnail.jpg?v=2';
 
     const metaMap: Record<string, { title: string; description: string; image: string; hash: string }> = {
       home: {

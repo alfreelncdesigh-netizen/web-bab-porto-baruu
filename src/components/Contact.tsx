@@ -206,29 +206,24 @@ export default function Contact() {
   {
     id: 'whatsapp',
     label: 'WhatsApp',
-    badge: '0823-9454-9268 · Lebih Cepat',
     title: 'Ngobrol Langsung di WhatsApp',
-    desc: 'Konsultasi santai seputar konsep, referensi visual, biaya, hingga jadwal.',
     href: waLink,
     external: true,
-    iconSrc: '/assets/aistudio/image_fb6b8b8a.png',
+    iconSrc: '/assets/aistudio/image_4bb6ce73.png',
     iconAlt: 'Logo WhatsApp',
     cta: 'Chat di WhatsApp',
     gradientClass: 'contact-gradient-wa',
     delayClass: 'contact-orbit-delay-1',
     glowClass:
-      'shadow-[0_4px_24px_-4px_rgba(37,211,102,0.34)] hover:shadow-[0_8px_32px_-2px_rgba(37,211,102,0.48)] dark:shadow-[0_4px_26px_-4px_rgba(37,211,102,0.28)] dark:hover:shadow-[0_8px_34px_-2px_rgba(74,222,128,0.42)]',
-    auraBgClass: 'bg-emerald-400/20 dark:bg-emerald-500/18',
-    iconBoxClass: 'border-emerald-200/80 dark:border-emerald-500/30 shadow-[0_0_16px_-4px_rgba(37,211,102,0.35)]',
-    innerTintClass: 'bg-gradient-to-br from-emerald-50/70 via-white to-white dark:from-emerald-950/20 dark:via-[#121214] dark:to-[#121214]',
-    accentTextClass: 'text-emerald-700 dark:text-emerald-400',
+      'shadow-[0_4px_20px_-4px_rgba(37,211,102,0.17)] hover:shadow-[0_8px_28px_-2px_rgba(37,211,102,0.24)] dark:shadow-[0_4px_22px_-4px_rgba(37,211,102,0.14)] dark:hover:shadow-[0_8px_30px_-2px_rgba(74,222,128,0.21)]',
+    auraBgClass: 'bg-emerald-400/10 dark:bg-emerald-500/10',
+    iconBoxClass: 'border-emerald-200/60 dark:border-emerald-500/20 shadow-[0_0_14px_-4px_rgba(37,211,102,0.18)]',
+    innerTintClass: 'contact-inner-wa',
   },
   {
     id: 'instagram',
     label: 'Instagram',
-    badge: '@albianfreelnc_design',
     title: 'Kunjungi Instagram Resmi',
-    desc: 'Lihat eksplorasi desain terbaru, highlight proses kreatif, atau kirim DM.',
     href: instagramLink,
     external: true,
     iconSrc: '/assets/aistudio/instagram-32px_403fbab4.webp',
@@ -237,18 +232,15 @@ export default function Contact() {
     gradientClass: 'contact-gradient-ig',
     delayClass: 'contact-orbit-delay-2',
     glowClass:
-      'shadow-[0_4px_24px_-4px_rgba(221,42,123,0.32)] hover:shadow-[0_8px_32px_-2px_rgba(221,42,123,0.46)] dark:shadow-[0_4px_26px_-4px_rgba(221,42,123,0.28)] dark:hover:shadow-[0_8px_34px_-2px_rgba(221,42,123,0.42)]',
-    auraBgClass: 'bg-pink-500/18 dark:bg-fuchsia-500/18',
-    iconBoxClass: 'border-pink-200/80 dark:border-pink-500/30 shadow-[0_0_16px_-4px_rgba(221,42,123,0.35)]',
-    innerTintClass: 'bg-gradient-to-br from-pink-50/70 via-white to-white dark:from-fuchsia-950/20 dark:via-[#121214] dark:to-[#121214]',
-    accentTextClass: 'text-pink-700 dark:text-pink-400',
+      'shadow-[0_4px_20px_-4px_rgba(221,42,123,0.16)] hover:shadow-[0_8px_28px_-2px_rgba(221,42,123,0.23)] dark:shadow-[0_4px_22px_-4px_rgba(221,42,123,0.14)] dark:hover:shadow-[0_8px_30px_-2px_rgba(221,42,123,0.21)]',
+    auraBgClass: 'bg-pink-500/10 dark:bg-fuchsia-500/10',
+    iconBoxClass: 'border-pink-200/60 dark:border-pink-500/20 shadow-[0_0_14px_-4px_rgba(221,42,123,0.18)]',
+    innerTintClass: 'contact-inner-ig',
   },
   {
     id: 'email',
     label: 'Email',
-    badge: 'alfreelnc.desigh@gmail.com',
     title: 'Hubungi Lewat Email',
-    desc: 'Kirim brief formal, penawaran proyek, atau dokumen lampiran secara detail.',
     href: emailLink,
     external: false,
     iconSrc: '/assets/aistudio/gmail-2026-32px_934236e5.webp',
@@ -257,11 +249,10 @@ export default function Contact() {
     gradientClass: 'contact-gradient-mail',
     delayClass: 'contact-orbit-delay-3',
     glowClass:
-      'shadow-[0_4px_24px_-4px_rgba(234,67,53,0.28)] hover:shadow-[0_8px_32px_-2px_rgba(66,133,244,0.42)] dark:shadow-[0_4px_26px_-4px_rgba(66,133,244,0.26)] dark:hover:shadow-[0_8px_34px_-2px_rgba(234,67,53,0.40)]',
-    auraBgClass: 'bg-blue-500/16 dark:bg-sky-500/16',
-    iconBoxClass: 'border-blue-200/80 dark:border-blue-500/30 shadow-[0_0_16px_-4px_rgba(66,133,244,0.32)]',
-    innerTintClass: 'bg-gradient-to-br from-blue-50/65 via-white to-white dark:from-blue-950/20 dark:via-[#121214] dark:to-[#121214]',
-    accentTextClass: 'text-blue-700 dark:text-blue-400',
+      'shadow-[0_4px_20px_-4px_rgba(234,67,53,0.14)] hover:shadow-[0_8px_28px_-2px_rgba(66,133,244,0.21)] dark:shadow-[0_4px_22px_-4px_rgba(66,133,244,0.13)] dark:hover:shadow-[0_8px_30px_-2px_rgba(234,67,53,0.20)]',
+    auraBgClass: 'bg-blue-500/8 dark:bg-sky-500/8',
+    iconBoxClass: 'border-blue-200/60 dark:border-blue-500/20 shadow-[0_0_14px_-4px_rgba(66,133,244,0.16)]',
+    innerTintClass: 'contact-inner-mail',
   },
  ];
 
@@ -301,17 +292,17 @@ export default function Contact() {
        variants={childGridCardItem}
        className="relative group/shape h-full"
       >
-       {/* Subtle ambient colored glow halo matched to icon */}
+       {/* Subtle ambient colored glow halo matched to icon (50% softer) */}
        <div
         aria-hidden="true"
-        className={`pointer-events-none absolute -inset-[2px] rounded-2xl sm:rounded-3xl blur-md opacity-70 group-hover/shape:opacity-100 transition-opacity duration-200 ${channel.auraBgClass}`}
+        className={`pointer-events-none absolute -inset-[2px] rounded-2xl sm:rounded-3xl blur-md opacity-45 group-hover/shape:opacity-70 transition-opacity duration-200 ${channel.auraBgClass}`}
        />
 
        {/* Outer rounded frame clipping the rotating gradient rim */}
        <div
-        className={`relative h-full rounded-2xl sm:rounded-3xl p-[1.75px] overflow-hidden transition-[transform,box-shadow] duration-200 group-hover/shape:-translate-y-0.5 active:scale-[0.99] ${channel.glowClass}`}
+        className={`relative h-full rounded-2xl sm:rounded-3xl p-[1.5px] bg-zinc-200/50 dark:bg-zinc-800/55 overflow-hidden transition-[transform,box-shadow] duration-200 group-hover/shape:-translate-y-0.5 active:scale-[0.99] ${channel.glowClass}`}
        >
-        {/* Rotating GPU-composited icon-colored gradient ring */}
+        {/* Rotating GPU-composited icon-colored gradient ring (50% more transparent) */}
         <span
          aria-hidden="true"
          className={`pointer-events-none absolute left-1/2 top-1/2 contact-orbit-spinner ${channel.gradientClass} ${channel.delayClass}`}
@@ -321,32 +312,30 @@ export default function Contact() {
          href={channel.href}
          target={channel.external ? '_blank' : undefined}
          rel={channel.external ? 'noopener noreferrer' : undefined}
-         className={`relative z-10 h-full w-full rounded-[calc(1rem-1.75px)] sm:rounded-[calc(1.5rem-1.75px)] p-5 sm:p-6 flex flex-col justify-between gap-4 text-left ${channel.innerTintClass}`}
+         className="relative z-10 h-full w-full rounded-[calc(1rem-1.5px)] sm:rounded-[calc(1.5rem-1.5px)] px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col justify-between gap-3 text-left bg-white dark:bg-[#121214] overflow-hidden"
         >
-         <div className="flex items-start gap-4">
-          <div className={`w-12 h-12 sm:w-13 sm:h-13 rounded-2xl bg-white dark:bg-[#0A0A0C] border flex items-center justify-center shrink-0 transition-transform duration-200 group-hover/shape:scale-105 ${channel.iconBoxClass}`}>
+         <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute -inset-[35%] ${channel.innerTintClass}`}
+         />
+         <div className="relative z-10 flex items-center gap-3.5">
+          <div className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white dark:bg-[#0A0A0C] border flex items-center justify-center shrink-0 transition-transform duration-200 group-hover/shape:scale-105 ${channel.iconBoxClass}`}>
            <img
             src={channel.iconSrc}
             alt={channel.iconAlt}
-            className="w-7 h-7 sm:w-8 sm:h-8 object-contain rounded-md select-none"
+            className="w-6 h-6 sm:w-6.5 sm:h-6.5 object-contain rounded-md select-none"
             loading="lazy"
             decoding="async"
            />
           </div>
           <div className="min-w-0 flex-1">
-           <span className={`block text-[11px] font-semibold uppercase tracking-[0.12em] truncate mb-1 ${channel.accentTextClass}`}>
-            {channel.badge}
-           </span>
-           <h3 className="text-base sm:text-lg font-bold text-zinc-950 dark:text-white tracking-tight leading-snug">
+           <h3 className="text-sm sm:text-base font-bold text-zinc-950 dark:text-white tracking-tight leading-snug">
             {channel.title}
            </h3>
-           <p className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 mt-1.5 leading-[1.7]">
-            {channel.desc}
-           </p>
           </div>
          </div>
 
-         <div className="pt-3 border-t border-zinc-200/70 dark:border-zinc-800/70 flex items-center justify-between text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+         <div className="relative z-10 pt-2.5 border-t border-zinc-200/60 dark:border-zinc-800/60 flex items-center justify-between text-xs font-semibold text-zinc-900 dark:text-zinc-100">
           <span>{channel.cta}</span>
           <ArrowUpRight className="w-4 h-4 text-zinc-500 group-hover/shape:text-black dark:group-hover/shape:text-white group-hover/shape:translate-x-0.5 group-hover/shape:-translate-y-0.5 transition-transform duration-200" />
          </div>

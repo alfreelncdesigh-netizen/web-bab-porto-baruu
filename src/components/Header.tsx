@@ -287,30 +287,22 @@ export default function Header({ setView, currentView }: HeaderProps) {
       initial={{ y: -100, opacity: 0 }}
       animate={{ y: 0, opacity: 1 }}
       transition={{ type: 'spring', stiffness: 200, damping: 20 }}
-      className={`pointer-events-auto relative flex items-center justify-start w-full rounded-full px-5 py-2.5 sm:px-6 sm:py-3 md:px-7 md:py-3.5 transition-all duration-300 ${
-       isScrolled
-        ? 'bg-white/92 dark:bg-[#111111]/92 backdrop-blur-xl shadow-md'
-        : 'bg-white/80 dark:bg-[#0A0A0A]/80 backdrop-blur-md shadow-sm'
-      }`}
+      className="pointer-events-auto relative w-full rounded-full"
      >
-      <span className="header-orbit-glow-wrap" aria-hidden="true">
-       <span className="header-orbit-glow">
-        <span className="header-orbit-ellipse">
-         <span className="header-orbit-beam" />
-        </span>
-       </span>
-      </span>
-      <span className="header-orbit-rim" aria-hidden="true">
-       <span className="header-orbit-ellipse">
-        <span className="header-orbit-beam" />
-       </span>
-      </span>
       <div
-       className="relative z-10 flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-black dark:text-white shadow-2xs select-none"
-       title="Mode Admin Aktif — Klik Keluar dari Admin untuk kembali ke website"
-       aria-label="Mode Admin Aktif"
+       className={`relative z-10 flex items-center justify-start w-full rounded-full px-5 py-2.5 sm:px-6 sm:py-3 md:px-7 md:py-3.5 border border-zinc-200/75 dark:border-zinc-800/80 transition-all duration-300 ${
+        isScrolled
+         ? 'bg-white/95 dark:bg-[#111111]/95 backdrop-blur-xl shadow-md'
+         : 'bg-white/90 dark:bg-[#0A0A0A]/90 backdrop-blur-md shadow-sm'
+       }`}
       >
-       <Lock className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+       <div
+        className="flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-black dark:text-white shadow-2xs select-none"
+        title="Mode Admin Aktif — Klik Keluar dari Admin untuk kembali ke website"
+        aria-label="Mode Admin Aktif"
+       >
+        <Lock className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+       </div>
       </div>
      </motion.div>
     </header>
@@ -348,25 +340,15 @@ export default function Header({ setView, currentView }: HeaderProps) {
      initial={{ y: -100, opacity: 0 }}
      animate={{ y: 0, opacity: 1 }}
      transition={{ type: 'spring', stiffness: 220, damping: 24 }}
-     className={`pointer-events-auto relative flex items-center justify-between w-full rounded-2xl sm:rounded-full px-4 py-2 sm:px-6 sm:py-2.5 md:px-7 md:py-3 transition-all duration-300 ${
-      isScrolled 
-       ? 'bg-white/95 dark:bg-[#111113]/95 backdrop-blur-xl shadow-[0_6px_28px_-4px_rgba(79,70,229,0.34)] dark:shadow-[0_6px_32px_-4px_rgba(124,58,237,0.4)]' 
-       : 'bg-white/88 dark:bg-[#0A0A0C]/88 backdrop-blur-md shadow-[0_4px_24px_-4px_rgba(79,70,229,0.28)] dark:shadow-[0_4px_28px_-4px_rgba(124,58,237,0.34)]'
-     }`}
+     className="pointer-events-auto relative w-full rounded-2xl sm:rounded-full"
     >
-     {/* Thin dark-blue-to-purple smoothly moving perimeter light (masked so dropdowns never clip) */}
-     <span className="header-orbit-glow-wrap" aria-hidden="true">
-       <span className="header-orbit-glow">
-         <span className="header-orbit-ellipse">
-           <span className="header-orbit-beam" />
-         </span>
-       </span>
-     </span>
-     <span className="header-orbit-rim" aria-hidden="true">
-       <span className="header-orbit-ellipse">
-         <span className="header-orbit-beam" />
-       </span>
-     </span>
+     <div
+      className={`relative z-10 flex items-center justify-between w-full rounded-2xl sm:rounded-full px-4 py-2 sm:px-6 sm:py-2.5 md:px-7 md:py-3 border border-zinc-200/70 dark:border-zinc-800/80 transition-all duration-300 ${
+       isScrolled 
+        ? 'bg-white/95 dark:bg-[#111113]/95 backdrop-blur-xl shadow-md' 
+        : 'bg-white/92 dark:bg-[#0A0A0C]/92 backdrop-blur-md shadow-sm'
+      }`}
+     >
      {/* Logo ALFREELNC & Logo Kolaborasi (jika aktif) */}
      <div className="relative z-10 flex items-center gap-2 sm:gap-2.5 md:gap-3 shrink-0">
       <button 
@@ -426,11 +408,10 @@ export default function Header({ setView, currentView }: HeaderProps) {
             : 'bg-zinc-100/80 hover:bg-zinc-200/80 dark:bg-zinc-900/80 dark:hover:bg-zinc-800 border-zinc-200/70 dark:border-zinc-800 text-zinc-700 dark:text-zinc-200'
         }`}
         aria-label="Cari Insight & Q&A"
-        title="Buka Pencarian Cepat Insight (⌘K atau /)"
+        title="Buka Pencarian Cepat Insight"
       >
         <GoogleGIcon className="w-3.5 h-3.5 shrink-0" />
         <span className={`text-xs font-medium ${isSearchSlideOpen ? 'text-white dark:text-black' : 'text-zinc-700 dark:text-zinc-200'}`}>Cari Insight</span>
-        <kbd className={`hidden 2xl:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono rounded ${isSearchSlideOpen ? 'bg-white/20 text-white dark:bg-black/15 dark:text-black' : 'bg-white dark:bg-zinc-950 text-zinc-400 border border-zinc-200/80 dark:border-zinc-800'}`}>/</kbd>
       </button>
 
       {navLinks.map((link) => {
@@ -666,6 +647,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
       >
        {isMobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
       </button>
+     </div>
      </div>
     </motion.div>
 

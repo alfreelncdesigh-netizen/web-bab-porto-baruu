@@ -257,106 +257,98 @@ html[data-theme="dark"] .logo-text-alfreelnc {
 }
 
 /* =========================================================================
-   HEADER SHAPE THIN DARK-BLUE TO PURPLE ORBITING EDGE LIGHT (NO CLIP)
+   FOOTER BOTTOM-TO-TOP VERY THIN BLUE-PURPLE-GREEN GRADIENT LIGHT
    ========================================================================= */
-@keyframes headerOrbitSpin {
-  0% {
-    transform: rotate(0deg);
-  }
-  100% {
-    transform: rotate(360deg);
-  }
-}
-
-.header-orbit-rim {
+.footer-bottom-fade-glow {
   position: absolute;
   inset: 0;
-  padding: 1.75px;
-  border-radius: inherit;
   pointer-events: none;
-  overflow: hidden;
-  z-index: 2;
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  mask-composite: exclude;
+  z-index: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 80, 164, 0.9) 0%,
+    rgba(37, 99, 235, 0.85) 20%,
+    rgba(110, 37, 148, 0.9) 52%,
+    rgba(16, 185, 129, 0.88) 82%,
+    rgba(34, 197, 94, 0.85) 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 1) 0%,
+    rgba(0, 0, 0, 0.54) 24%,
+    rgba(0, 0, 0, 0.22) 52%,
+    rgba(0, 0, 0, 0.06) 78%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  mask-image: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 1) 0%,
+    rgba(0, 0, 0, 0.54) 24%,
+    rgba(0, 0, 0, 0.22) 52%,
+    rgba(0, 0, 0, 0.06) 78%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  opacity: 0.085;
 }
 
-.header-orbit-glow-wrap {
+.dark .footer-bottom-fade-glow {
+  opacity: 0.145;
+}
+
+.footer-bottom-horizon-glow {
   position: absolute;
-  inset: -2.5px;
-  border-radius: inherit;
+  left: 0;
+  right: 0;
+  bottom: -6px;
+  height: 22px;
   pointer-events: none;
   z-index: 1;
-  filter: blur(7px);
-  opacity: 0.68;
-}
-
-.dark .header-orbit-glow-wrap {
-  opacity: 0.9;
-}
-
-.header-orbit-glow {
-  position: absolute;
-  inset: 0;
-  padding: 3.5px;
-  border-radius: inherit;
-  pointer-events: none;
-  overflow: hidden;
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  mask-composite: exclude;
-}
-
-.header-orbit-ellipse {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: max(165%, 420px);
-  aspect-ratio: 1 / 1;
-  transform: translate(-50%, -50%) scaleY(0.25);
-  pointer-events: none;
-}
-
-.header-orbit-beam {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  background: conic-gradient(
-    from 0deg,
-    #1e40af 0deg,
-    #2563eb 24deg,
-    #3b82f6 44deg,
-    #6366f1 64deg,
-    #7c3aed 84deg,
-    #a855f7 102deg,
-    #4338ca 114deg,
-    #1e40af 120deg,
-    #2563eb 144deg,
-    #3b82f6 164deg,
-    #6366f1 184deg,
-    #7c3aed 204deg,
-    #a855f7 222deg,
-    #4338ca 234deg,
-    #1e40af 240deg,
-    #2563eb 264deg,
-    #3b82f6 284deg,
-    #6366f1 304deg,
-    #7c3aed 324deg,
-    #a855f7 342deg,
-    #4338ca 354deg,
-    #1e40af 360deg
+  background: linear-gradient(
+    90deg,
+    rgba(0, 80, 164, 0.15) 0%,
+    rgba(37, 99, 235, 0.85) 20%,
+    rgba(110, 37, 148, 0.9) 52%,
+    rgba(16, 185, 129, 0.88) 82%,
+    rgba(34, 197, 94, 0.15) 100%
   );
-  animation: headerOrbitSpin 10s linear infinite;
-  will-change: transform;
+  filter: blur(14px);
+  opacity: 0.2;
+}
+
+.dark .footer-bottom-horizon-glow {
+  opacity: 0.34;
+}
+
+.footer-bottom-edge-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.5px;
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 80, 164, 0.12) 0%,
+    rgba(37, 99, 235, 0.78) 20%,
+    rgba(110, 37, 148, 0.88) 52%,
+    rgba(16, 185, 129, 0.82) 82%,
+    rgba(34, 197, 94, 0.12) 100%
+  );
+  opacity: 0.42;
+}
+
+.dark .footer-bottom-edge-line {
+  opacity: 0.62;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .pl-orbit-beam-1,
   .pl-orbit-beam-2,
-  .header-orbit-beam,
-  .contact-orbit-spinner {
+  .contact-orbit-spinner,
+  .contact-inner-wa,
+  .contact-inner-ig,
+  .contact-inner-mail {
     animation: none;
   }
 }
@@ -376,6 +368,7 @@ html[data-theme="dark"] .logo-text-alfreelnc {
 .contact-orbit-spinner {
   width: max(220%, 760px);
   height: max(220%, 760px);
+  opacity: 0.5;
   animation: contactOrbitSpin 6.5s linear infinite;
   will-change: transform;
 }
@@ -429,4 +422,121 @@ html[data-theme="dark"] .logo-text-alfreelnc {
     #fbbc05 335deg,
     #ea4335 360deg
   );
+}
+
+/* Distinct inner gradient shapes & directions at 50% lower opacity, animated smoothly */
+@keyframes contactInnerWaMove {
+  0% {
+    transform: translate3d(10%, 10%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-14%, -12%, 0) scale(1.12);
+  }
+  100% {
+    transform: translate3d(10%, 10%, 0) scale(1);
+  }
+}
+
+@keyframes contactInnerIgMove {
+  0% {
+    transform: translate3d(14%, -14%, 0) scale(1.04);
+  }
+  50% {
+    transform: translate3d(-14%, 14%, 0) scale(1.08);
+  }
+  100% {
+    transform: translate3d(14%, -14%, 0) scale(1.04);
+  }
+}
+
+@keyframes contactInnerMailMove {
+  0% {
+    transform: translate3d(-15%, -4%, 0) scale(1.02);
+  }
+  50% {
+    transform: translate3d(15%, 6%, 0) scale(1.1);
+  }
+  100% {
+    transform: translate3d(-15%, -4%, 0) scale(1.02);
+  }
+}
+
+.contact-inner-wa {
+  background-image: radial-gradient(
+    85% 75% at 72% 72%,
+    rgba(37, 211, 102, 0.065) 0%,
+    rgba(16, 185, 129, 0.028) 45%,
+    transparent 76%
+  );
+  animation: contactInnerWaMove 3.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.dark .contact-inner-wa {
+  background-image: radial-gradient(
+    85% 75% at 72% 72%,
+    rgba(37, 211, 102, 0.07) 0%,
+    rgba(16, 185, 129, 0.025) 45%,
+    transparent 76%
+  );
+}
+
+.contact-inner-ig {
+  background-image: linear-gradient(
+    225deg,
+    transparent 12%,
+    rgba(245, 133, 41, 0.05) 28%,
+    rgba(221, 42, 123, 0.052) 52%,
+    rgba(129, 52, 175, 0.028) 72%,
+    transparent 88%
+  );
+  animation: contactInnerIgMove 3.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.dark .contact-inner-ig {
+  background-image: linear-gradient(
+    225deg,
+    transparent 12%,
+    rgba(245, 133, 41, 0.055) 28%,
+    rgba(221, 42, 123, 0.06) 52%,
+    rgba(129, 52, 175, 0.032) 72%,
+    transparent 88%
+  );
+}
+
+.contact-inner-mail {
+  background-image:
+    radial-gradient(
+      ellipse 78% 58% at 38% 34%,
+      rgba(66, 133, 244, 0.06) 0%,
+      rgba(234, 67, 53, 0.032) 48%,
+      transparent 78%
+    ),
+    linear-gradient(
+      95deg,
+      transparent 15%,
+      rgba(234, 67, 53, 0.028) 42%,
+      rgba(251, 188, 5, 0.015) 65%,
+      transparent 86%
+    );
+  animation: contactInnerMailMove 3.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.dark .contact-inner-mail {
+  background-image:
+    radial-gradient(
+      ellipse 78% 58% at 38% 34%,
+      rgba(66, 133, 244, 0.065) 0%,
+      rgba(234, 67, 53, 0.038) 48%,
+      transparent 78%
+    ),
+    linear-gradient(
+      95deg,
+      transparent 15%,
+      rgba(234, 67, 53, 0.03) 42%,
+      rgba(251, 188, 5, 0.018) 65%,
+      transparent 86%
+    );
 }

@@ -696,7 +696,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
         }
         if ((window as any).__updateSocialMeta) {
           (window as any).__updateSocialMeta({
-            image: `${window.location.origin}/api/og-image?type=hero`,
+            image: `${window.location.origin}/api/og-image?type=hero&v=website_thumb_v2`,
           });
         }
       } catch (e) {}

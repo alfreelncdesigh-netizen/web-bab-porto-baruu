@@ -205,7 +205,7 @@ export async function resolveHeroOgSource(): Promise<HeroOgSource> {
   return {
     imageUrl: DEFAULT_HERO_OG_IMAGE_PATH,
     isDefaultHero: true,
-    version: 'website_thumb_v1',
+    version: 'website_thumb_v2',
   };
 }
 
@@ -288,7 +288,7 @@ export async function buildOgMetadata(req: ApiRequest): Promise<OgPageMetadata> 
       const encodedId = encodeURIComponent(String(project.id));
       const ogImageUrl = imageUrl
         ? `${origin}/og/project/${encodedId}/${version}.jpg`
-        : `${origin}${DEFAULT_HERO_OG_IMAGE_PATH}`;
+        : `${origin}${DEFAULT_HERO_OG_IMAGE_PATH}?v=2`;
       const scaledDims = imageUrl
         ? computeScaledOgDimensions(project.imageWidth, project.imageHeight, 1200)
         : { width: 1200, height: 630 };
@@ -317,7 +317,7 @@ export async function buildOgMetadata(req: ApiRequest): Promise<OgPageMetadata> 
   const pageUrl = `${origin}${cleanPath.startsWith('/') ? cleanPath : `/${cleanPath}`}`;
 
   const heroOgImageUrl = hero.isDefaultHero
-    ? `${origin}${DEFAULT_HERO_OG_IMAGE_PATH}`
+    ? `${origin}${DEFAULT_HERO_OG_IMAGE_PATH}?v=2`
     : `${origin}/og/hero/${hero.version}.jpg`;
 
   return {

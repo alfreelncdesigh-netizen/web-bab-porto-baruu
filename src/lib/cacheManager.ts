@@ -15,16 +15,17 @@ import {
 import { resolveImageUrl, getServerMediaCacheUrl, FALLBACK_IMAGE } from './imageResolver';
 
 export const IMAGE_CACHE_NAME = 'portfolio-images-v1';
-export const STATIC_CACHE_NAME = 'portfolio-static-v8';
+export const STATIC_CACHE_NAME = 'portfolio-static-v10';
 const CACHED_META_STORAGE_KEY = 'alfreelnc_images_cached_meta_v1';
 
 export const STATIC_BRAND_AND_UI_IMAGES: string[] = [
   '/assets/aistudio/logo_text_hitam_b7dab56d.png',
   '/assets/aistudio/logo_text_putih_60d2d29e.png',
-  '/assets/aistudio/image_fb6b8b8a.png',
+  '/assets/aistudio/image_4bb6ce73.png',
   '/assets/aistudio/gmail-2026-32px_934236e5.webp',
   '/assets/aistudio/instagram-32px_403fbab4.webp',
   '/assets/thumbnail/website-thumbnail.jpg',
+  '/assets/aistudio/thumbnail_website_e8eac4a4.png',
   '/images/hero-albi.png',
   '/images/hero-albi-og.jpg',
   '/images/banner_promo_bca_1788696791480.jpg',
