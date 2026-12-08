@@ -15,6 +15,15 @@ import ImageWithSkeleton from './ImageWithSkeleton';
 import ShareProjectModal from './ShareProjectModal';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useHideHeaderWhileOpen } from '../lib/overlayVisibility';
+import {
+  extractDominantGradient,
+  extractDominantGradientFromElement,
+  getCachedDominantGradient,
+  getFallbackDominantPalette,
+  prewarmDominantGradients,
+  subscribeDominantGradient,
+  type DominantGradientPalette,
+} from '../lib/dominantColor';
 import { 
   sectionStaggerContainer, 
   sectionHeaderItem, 
@@ -263,6 +272,12 @@ function PortfolioLazyImage({
               markImageLoaded(src, nw, nh);
               setNaturalSize((prev) => (prev?.width === nw && prev?.height === nh ? prev : { width: nw, height: nh }));
             }
+            if (src && !getCachedDominantGradient(src)) {
+              const directPalette = extractDominantGradientFromElement(e.currentTarget, src);
+              if (!directPalette) {
+                void extractDominantGradient(src);
+              }
+            }
             setIsReady(true);
             onLoad?.(e);
           }}
@@ -297,6 +312,9 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
   const [imageFitMode, setImageFitMode] = useState<'cover' | 'contain'>('contain');
   const [imageAspectRatio, setImageAspectRatio] = useState<number | null>(null);
   const [isModalImageLoaded, setIsModalImageLoaded] = useState(false);
+  const [dominantPalette, setDominantPalette] = useState<DominantGradientPalette>(
+    () => getFallbackDominantPalette()
+  );
 
   useEffect(() => {
     setImageAspectRatio(null);
@@ -377,6 +395,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
     const urls = getProjectGalleryUrls(proj);
     if (urls.length > 0) {
       preloadPortfolioImagesFast(urls, 4);
+      void prewarmDominantGradients(urls, 4);
     }
   };
 
@@ -464,6 +483,23 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
       window.removeEventListener('user_projects_updated', handleUpdate);
     };
   }, []);
+
+  // Siapkan seluruh palet warna dominan karya (gambar utama + galeri) sebelum karya diklik
+  useEffect(() => {
+    if (projects.length === 0) return;
+    const publicProjects = projects.filter((p) => !p.draft);
+    const primaryUrls = publicProjects
+      .map((p) => p.image)
+      .filter((img): img is string => typeof img === 'string' && img.trim().length > 0);
+    const galleryUrls = publicProjects.flatMap((p) =>
+      Array.isArray(p.images) ? p.images : []
+    ).filter((img): img is string => typeof img === 'string' && img.trim().length > 0);
+
+    const allUniqueUrls = Array.from(new Set([...primaryUrls, ...galleryUrls]));
+    if (allUniqueUrls.length > 0) {
+      void prewarmDominantGradients(allUniqueUrls, 4);
+    }
+  }, [projects]);
 
   // Listen to skill filter clicks from About section & keyboard shortcuts for Project modal
   useEffect(() => {
@@ -646,6 +682,8 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
   const handleOpenArticle = (projectToOpen: Project) => {
     markAsRead(projectToOpen.id);
     preloadProjectGallery(projectToOpen);
+    const initialCachedPalette = getCachedDominantGradient(projectToOpen.image);
+    setDominantPalette(initialCachedPalette || getFallbackDominantPalette());
     setIsModalImageLoaded(isImageAlreadyLoaded(projectToOpen.image));
     setSelectedProject(projectToOpen);
     setActiveImageIndex(0);
@@ -730,14 +768,52 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
   const uniqueGalleryImages = Array.from(new Set(projectGalleryImages));
   const activeImage = uniqueGalleryImages[activeImageIndex] || selectedProject?.image || '';
 
+  // Ambil palet warna dominan secara sinkron (0ms delay) jika sudah disiapkan
+  const effectiveDominantPalette = useMemo(() => {
+    if (!activeImage) return getFallbackDominantPalette();
+    return getCachedDominantGradient(activeImage) || dominantPalette;
+  }, [activeImage, dominantPalette]);
+
   useEffect(() => {
     if (!activeImage) return;
     setIsModalImageLoaded(isImageAlreadyLoaded(activeImage));
     if (uniqueGalleryImages.length > 1) {
       const nextIdx = (activeImageIndex + 1) % uniqueGalleryImages.length;
       const prevIdx = (activeImageIndex - 1 + uniqueGalleryImages.length) % uniqueGalleryImages.length;
-      preloadPortfolioImagesFast([uniqueGalleryImages[nextIdx], uniqueGalleryImages[prevIdx]], 2);
+      const adjacentUrls = [uniqueGalleryImages[nextIdx], uniqueGalleryImages[prevIdx]];
+      preloadPortfolioImagesFast(adjacentUrls, 2);
+      void prewarmDominantGradients(adjacentUrls, 2);
     }
+
+    const lower = activeImage.toLowerCase();
+    if (lower.includes('.pdf') || lower.includes('.ai') || lower.includes('.eps')) {
+      setDominantPalette(getFallbackDominantPalette());
+      return;
+    }
+
+    const cached = getCachedDominantGradient(activeImage);
+    if (cached) {
+      setDominantPalette(cached);
+      return;
+    }
+
+    let cancelled = false;
+    const unsub = subscribeDominantGradient(activeImage, (palette) => {
+      if (!cancelled) {
+        setDominantPalette(palette);
+      }
+    });
+
+    extractDominantGradient(activeImage).then((palette) => {
+      if (!cancelled) {
+        setDominantPalette(palette);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   }, [activeImage, activeImageIndex, uniqueGalleryImages.length]);
 
   return (
@@ -1158,33 +1234,61 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
               <div ref={modalTopRef} id="portfolio-modal-top" className="w-full h-0 opacity-0 pointer-events-none absolute top-0 left-0" />
 
               {/* AREA GAMBAR & GALERI:
-                  - Pada mobile: Rasio full kanan dan kiri serta atas layar (edge-to-edge flush ke atas tanpa margin/padding)
-                  - Pada desktop: Rasio gambar sesuai dengan bingkai gambar, bingkai polos putih dan mengikuti rasio asli gambar
-                  - Transisi super halus dan cepat
+                  - Latar belakang & bingkai menggunakan warna gradasi dominan gambar karya dengan efek buram 20%
                   - Carousel galeri jika memiliki lebih dari 1 gambar
               */}
-              <div className="w-full md:w-[64%] lg:w-[66%] xl:w-[68%] relative border-b md:border-b-0 md:border-r flex flex-col items-center justify-between h-auto md:h-full shrink-0 bg-white dark:bg-white border-zinc-200/80 dark:border-zinc-800/80 p-0 overflow-hidden select-none">
-                <div className="w-full h-full flex-1 flex items-start md:items-center justify-center relative overflow-hidden bg-white p-0 md:p-3 lg:p-4">
+              <div
+                className="w-full md:w-[64%] lg:w-[66%] xl:w-[68%] relative border-b md:border-b-0 md:border-r flex flex-col items-center justify-between h-auto md:h-full shrink-0 border-zinc-200/40 dark:border-zinc-800/70 p-0 overflow-hidden select-none"
+                style={{ background: effectiveDominantPalette.backgroundGradient }}
+              >
+                {/* Efek buram 20% & pendar warna gradasi sesuai warna dominan karya */}
+                {activeImage &&
+                  !activeImage.includes('.pdf') &&
+                  !activeImage.includes('.ai') &&
+                  !activeImage.includes('.eps') && (
+                    <img
+                      src={resolveImageUrl(activeImage)}
+                      alt=""
+                      aria-hidden="true"
+                      className="absolute inset-0 w-full h-full object-cover scale-110 opacity-35 blur-[20px] pointer-events-none select-none z-0"
+                    />
+                  )}
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 pointer-events-none z-0"
+                  style={{
+                    background: `radial-gradient(circle at 22% 24%, ${effectiveDominantPalette.glowPrimary} 0%, transparent 62%), radial-gradient(circle at 78% 76%, ${effectiveDominantPalette.glowSecondary} 0%, transparent 62%), ${effectiveDominantPalette.backgroundGradient}`,
+                    opacity: 0.8,
+                    backdropFilter: 'blur(20px)',
+                    WebkitBackdropFilter: 'blur(20px)',
+                  }}
+                />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 pointer-events-none z-0 bg-black/15"
+                />
+
+                <div className="w-full h-full flex-1 flex items-start md:items-center justify-center relative z-10 overflow-hidden bg-transparent p-0 md:p-3 lg:p-4">
                   {activeImage ? (
                     activeImage.includes('.pdf') || activeImage.includes('.ai') || activeImage.includes('.eps') ? (
-                      <div className="text-center p-8 bg-white rounded-2xl border border-zinc-200 shadow-xs my-auto">
-                        <p className="text-xs md:text-sm font-semibold mb-6 text-zinc-800">
+                      <div className="text-center p-8 bg-black/45 backdrop-blur-md rounded-2xl border border-white/20 shadow-xl my-auto">
+                        <p className="text-xs md:text-sm font-semibold mb-6 text-white">
                           File ini adalah Dokumen / Vektor ({activeImage.split('.').pop()?.toUpperCase()})
                         </p>
                         <a 
                           href={resolveImageUrl(activeImage)} 
                           target="_blank" 
                           rel="noopener noreferrer" 
-                          className="px-6 py-3 text-xs font-semibold inline-flex items-center justify-center gap-2 rounded-full hover:opacity-90 active:scale-95 shadow-md bg-black text-white transition-all cursor-pointer"
+                          className="px-6 py-3 text-xs font-semibold inline-flex items-center justify-center gap-2 rounded-full hover:opacity-90 active:scale-95 shadow-md bg-white text-black transition-all cursor-pointer"
                         >
                           <ExternalLink size={14} /> Buka / Unduh File
                         </a>
                       </div>
                     ) : (
-                      /* Bingkai Gambar: Polos Berwarna Putih, Full Kanan & Kiri Serta Atas Layar di Mobile, Mengikuti Rasio Asli Gambar di Desktop */
-                      <div className="w-full h-full flex items-start md:items-center justify-center relative overflow-hidden bg-white p-0">
+                      /* Bingkai Gambar: Gradasi Warna Dominan + Efek Buram 20%, Mengikuti Rasio Asli Gambar */
+                      <div className="w-full h-full flex items-start md:items-center justify-center relative overflow-hidden bg-transparent p-0">
                         <div 
-                          className="relative flex items-center justify-center bg-white rounded-none md:rounded-3xl p-0 border-0 md:border md:border-zinc-200/70 shadow-none md:shadow-xs w-full md:w-auto max-w-full max-h-full overflow-hidden"
+                          className="relative flex items-center justify-center bg-transparent rounded-none md:rounded-3xl p-0 border-0 md:border md:border-white/20 shadow-none md:shadow-2xl w-full md:w-auto max-w-full max-h-full overflow-hidden"
                           style={{
                             aspectRatio: imageAspectRatio
                               ? `${imageAspectRatio}`
@@ -1196,7 +1300,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                           }}
                         >
                           {!isModalImageLoaded && (
-                            <div className="absolute inset-0 bg-zinc-100 rounded-none md:rounded-2xl pointer-events-none z-0" />
+                            <div className="absolute inset-0 bg-white/10 backdrop-blur-md rounded-none md:rounded-2xl pointer-events-none z-0" />
                           )}
                           <img 
                             src={resolveImageUrl(activeImage)} 
@@ -1213,10 +1317,16 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                                 setImageAspectRatio(el.naturalWidth / el.naturalHeight);
                                 markImageLoaded(activeImage, el.naturalWidth, el.naturalHeight);
                               }
+                              if (activeImage && !getCachedDominantGradient(activeImage)) {
+                                const directPalette = extractDominantGradientFromElement(el, activeImage);
+                                if (directPalette) {
+                                  setDominantPalette(directPalette);
+                                }
+                              }
                               setIsModalImageLoaded(true);
                             }}
                             onClick={() => setIsFullscreenLightbox(true)}
-                            className={`w-full md:w-auto h-auto max-w-full max-h-none md:max-h-[88vh] object-contain block mx-auto rounded-none md:rounded-2xl relative z-10 bg-white cursor-zoom-in transition-opacity duration-150 ${
+                            className={`w-full md:w-auto h-auto max-w-full max-h-none md:max-h-[88vh] object-contain block mx-auto rounded-none md:rounded-2xl relative z-10 bg-transparent cursor-zoom-in transition-opacity duration-150 ${
                               isModalImageLoaded ? 'opacity-100' : 'opacity-0'
                             }`}
                             onError={(e) => {
@@ -1280,23 +1390,23 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                       </div>
                     )
                   ) : (
-                    <div className="w-full h-48 md:h-full bg-zinc-100 animate-pulse rounded-none md:rounded-2xl" />
+                    <div className="w-full h-48 md:h-full bg-white/10 backdrop-blur-md animate-pulse rounded-none md:rounded-2xl" />
                   )}
                 </div>
 
                 {/* Thumbnail Galeri (Jika terdapat lebih dari 1 gambar) */}
                 {uniqueGalleryImages.length > 1 && (
-                  <div className="w-full px-4 py-2.5 bg-white border-t border-zinc-200/80 shrink-0 flex items-center justify-between gap-3">
+                  <div className="w-full px-4 py-2.5 bg-black/25 backdrop-blur-md border-t border-white/15 relative z-10 shrink-0 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                       {uniqueGalleryImages.map((img, idx) => (
                         <button
                           key={idx}
                           type="button"
                           onClick={() => setActiveImageIndex(idx)}
-                          className={`relative h-11 sm:h-12 w-auto shrink-0 rounded-lg overflow-hidden border-2 bg-zinc-100 transition-all duration-150 cursor-pointer flex items-center justify-center ${
+                          className={`relative h-11 sm:h-12 w-auto shrink-0 rounded-lg overflow-hidden border-2 bg-black/30 transition-all duration-150 cursor-pointer flex items-center justify-center ${
                             activeImageIndex === idx 
-                              ? 'border-black ring-2 ring-black/20 scale-105 opacity-100' 
-                              : 'border-zinc-200 opacity-60 hover:opacity-100'
+                              ? 'border-white ring-2 ring-white/40 scale-105 opacity-100' 
+                              : 'border-white/25 opacity-70 hover:opacity-100'
                           }`}
                         >
                           <img
@@ -1310,7 +1420,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                         </button>
                       ))}
                     </div>
-                    <span className="text-[10px] text-zinc-600 font-semibold shrink-0 whitespace-nowrap hidden sm:inline">
+                    <span className="text-[10px] text-white/85 font-semibold shrink-0 whitespace-nowrap hidden sm:inline">
                       {activeImageIndex + 1} / {uniqueGalleryImages.length}
                     </span>
                   </div>
