@@ -561,9 +561,6 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
           <h2 className="text-2xl md:text-5xl font-black text-black dark:text-white tracking-tight mb-2 md:mb-3 leading-[1.15]">
             {t('store.title')}
           </h2>
-          <p className="text-xs md:text-base text-zinc-500 dark:text-zinc-400 max-w-2xl mx-auto leading-[1.75]">
-            {t('store.subtitle')}
-          </p>
           <div className="mt-3 sm:mt-4 flex justify-center">
             <a
               href={`https://api.whatsapp.com/send?phone=${getCleanPhone(whatsappNumber)}`}

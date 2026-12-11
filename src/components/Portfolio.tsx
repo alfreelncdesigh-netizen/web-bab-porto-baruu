@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence, type Variants } from 'framer-motion';
-import { ExternalLink, X, Check, Calendar, User, Share2, Copy, Layers, ArrowRight, Search, MessageCircle, Eye, Maximize2, Minimize2, Handshake, AlertTriangle, RefreshCw, Lock, Download } from 'lucide-react';
+import { ExternalLink, X, Check, Calendar, User, Share2, Copy, Layers, ArrowRight, Search, MessageCircle, Maximize2, Minimize2, Handshake, AlertTriangle, RefreshCw, Lock, Download } from 'lucide-react';
 import { Project } from '../types/project';
 import { getStoredProjects, cleanProjects, sortProjectsByRecency, subscribeProjectsRealtime, subscribeContentBlobErrors, fetchProjectsFromBlob } from '../lib/contentStorage';
 import { resolveImageUrl, resolveProtectedArtworkUrl, handleImageError, FALLBACK_IMAGE } from '../lib/imageResolver';
@@ -915,9 +915,6 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
               <h2 className="text-3xl sm:text-4xl md:text-5xl font-semibold tracking-tight text-black dark:text-white">
                 {t('portfolio.title')}
               </h2>
-              <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-2 leading-relaxed max-w-xl">
-                {t('portfolio.subtitle')}
-              </p>
             </div>
 
             {/* Fitur Pencarian Proyek (Search Bar) */}
@@ -968,14 +965,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
           </motion.div>
 
           {/* Bar Kontrol Pilihan Kisi Layout Karya */}
-          <div className="flex items-center justify-between pt-2.5 pb-2">
-            <span className="text-xs text-zinc-500 dark:text-zinc-400 font-medium tabular-nums select-none">
-              {(loading && filteredProjects.length === 0 && manifest?.publicCount
-                ? manifest.publicCount
-                : filteredProjects.length)}{' '}
-              {translateDynamic('karya ditemukan')}
-            </span>
-
+          <div className="flex items-center justify-end pt-2.5 pb-2">
             {/* Pilihan Kisi di Sebelah Kanan */}
             <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-100/90 dark:bg-[#141414] border border-zinc-200/80 dark:border-zinc-800 shadow-2xs">
               {/* Tombol 1: Tampilan Kisi 3 Kolom */}
@@ -1150,52 +1140,6 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                             containerClassName="relative w-full overflow-hidden bg-zinc-100 dark:bg-zinc-900 rounded-xl sm:rounded-2xl"
                           />
                         )}
-                        
-                        {/* Gradien gelap halus di bagian bawah gambar agar teks judul selalu kontras & terbaca jelas */}
-                        <div className={`absolute inset-x-0 bottom-0 ${layoutMode === 'grid-2' ? 'h-24 sm:h-32 md:h-36' : 'h-32 sm:h-36'} opacity-85 group-hover:opacity-95 transition-opacity duration-200 bg-gradient-to-t from-[#0A0A0A]/95 via-[#0A0A0A]/50 to-transparent pointer-events-none`}></div>
-                        
-                        <div className={`absolute inset-x-0 bottom-0 ${layoutMode === 'grid-2' ? 'p-2.5 sm:p-4 md:p-6' : 'p-4 sm:p-5 md:p-6'} flex flex-col justify-end items-start text-white pointer-events-none z-10`}>
-                          <div className="transform translate-y-2 group-hover:translate-y-0 transition-transform duration-200 ease-out w-full">
-                            <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 mb-1 sm:mb-1.5">
-                              <span className={`inline-block ${layoutMode === 'grid-2' ? 'px-2 py-0.5 text-[8.5px] sm:text-[10px]' : 'px-2.5 py-0.5 text-[9px] md:text-[10px]'} bg-black/55 rounded-full font-bold tracking-wider uppercase border border-white/15 shadow-sm`}>
-                                {translateDynamic(project.category)}
-                              </span>
-                              {Boolean(project.isCollaboration) && (
-                                <span className={`inline-flex items-center gap-1 sm:gap-1.5 ${layoutMode === 'grid-2' ? 'px-2 py-0.5 text-[8.5px] sm:text-[10px]' : 'px-2.5 py-0.5 text-[9px] md:text-[10px]'} bg-indigo-600/95 rounded-full font-bold tracking-wider uppercase border border-indigo-400/35 text-white shadow-sm`}>
-                                  {project.collaborationLogo ? (
-                                    <img 
-                                      src={resolveImageUrl(project.collaborationLogo)} 
-                                      alt={project.collaborationPartner || "Mitra Kolaborasi"} 
-                                      className="h-3 sm:h-3.5 w-auto max-w-[24px] sm:max-w-[28px] object-contain rounded-xs bg-white/20 p-0.5"
-                                      loading="lazy"
-                                      decoding="async"
-                                      onError={handleImageError}
-                                    />
-                                  ) : (
-                                    <Handshake size={layoutMode === 'grid-2' ? 10 : 12} />
-                                  )}
-                                  <span>{translateDynamic(project.collaborationPartner || 'Kolaborasi')}</span>
-                                </span>
-                              )}
-                            </div>
-                            <h3 className={`${layoutMode === 'grid-2' ? 'text-xs sm:text-base md:text-xl leading-[1.25]' : 'text-base sm:text-lg md:text-xl leading-[1.25]'} font-bold tracking-tight mb-0 line-clamp-2`}>
-                              {translateDynamic(project.title)}
-                            </h3>
-                            <div className="mt-2 sm:mt-2.5 opacity-0 group-hover:opacity-100 transition-opacity duration-150 flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
-                              <div className={`flex items-center ${layoutMode === 'grid-2' ? 'text-[9.5px] sm:text-xs px-2.5 sm:px-3.5 py-1 sm:py-1.5' : 'text-[10px] md:text-xs px-3.5 py-1.5'} font-semibold gap-1 sm:gap-1.5 bg-white text-black rounded-full w-fit shadow-xl shadow-black/20`}>
-                                <Eye size={layoutMode === 'grid-2' ? 12 : 14} /> {t('portfolio.quickView') || 'Quick View'}
-                              </div>
-                              <button
-                                type="button"
-                                onClick={(e) => handleShareProject(project, e)}
-                                className={`flex items-center ${layoutMode === 'grid-2' ? 'text-[9.5px] sm:text-xs px-2.5 sm:px-3.5 py-1 sm:py-1.5' : 'text-[10px] md:text-xs px-3.5 py-1.5'} font-semibold gap-1 bg-black/65 hover:bg-black/85 text-white rounded-full border border-white/25 shadow-xl transition-transform duration-150 active:scale-95 cursor-pointer`}
-                                title={translateDynamic('Bagikan Karya')}
-                              >
-                                <Share2 size={layoutMode === 'grid-2' ? 11 : 13} /> {t('portfolio.share') || translateDynamic('Bagikan')}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
                       </motion.div>
                     );
                   })}
@@ -1526,27 +1470,33 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                 {uniqueGalleryImages.length > 1 && (
                   <div className="w-full px-4 py-2.5 bg-black/25 backdrop-blur-md border-t border-white/15 relative z-10 shrink-0 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                      {uniqueGalleryImages.map((img, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => setActiveImageIndex(idx)}
-                          className={`relative h-11 sm:h-12 w-auto shrink-0 rounded-lg overflow-hidden border-2 bg-black/30 transition-all duration-150 cursor-pointer flex items-center justify-center ${
-                            activeImageIndex === idx 
-                              ? 'border-white ring-2 ring-white/40 scale-105 opacity-100' 
-                              : 'border-white/25 opacity-70 hover:opacity-100'
-                          }`}
-                        >
-                          <img
-                            src={resolveProtectedArtworkUrl(img)}
-                            alt={`Preview ${idx + 1}`}
-                            loading="lazy"
-                            decoding="async"
-                            className="h-full w-auto max-w-[96px] object-contain block"
-                            onError={handleImageError}
-                          />
-                        </button>
-                      ))}
+                      {uniqueGalleryImages.map((img, idx) => {
+                        const protectedThumbSrc = resolveProtectedArtworkUrl(img);
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            data-protected-media="true"
+                            onClick={() => setActiveImageIndex(idx)}
+                            className={`relative h-11 sm:h-12 w-auto shrink-0 rounded-lg overflow-hidden border-2 bg-black/30 transition-all duration-150 cursor-pointer flex items-center justify-center ${
+                              activeImageIndex === idx 
+                                ? 'border-white ring-2 ring-white/40 scale-105 opacity-100' 
+                                : 'border-white/25 opacity-70 hover:opacity-100'
+                            }`}
+                          >
+                            <img
+                              src={protectedThumbSrc}
+                              alt={`Preview ${idx + 1}`}
+                              loading="lazy"
+                              decoding="async"
+                              draggable={false}
+                              className="h-full w-auto max-w-[96px] object-contain block"
+                              onError={handleImageError}
+                            />
+                            <ArtworkWatermark src={protectedThumbSrc} variant="thumb" />
+                          </button>
+                        );
+                      })}
                     </div>
                     <span className="text-[10px] text-white/85 font-semibold shrink-0 whitespace-nowrap tabular-nums">
                       {activeImageIndex + 1} / {uniqueGalleryImages.length}
@@ -1708,7 +1658,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                               height={item.imageHeight}
                               className="w-full h-auto block transition-transform duration-300 ease-out group-hover:scale-[1.03]" 
                               containerClassName="relative w-full overflow-hidden"
-                              skeletonClassName="rounded-t-lg sm:rounded-t-xl"
+                              skeletonClassName="rounded-lg sm:rounded-xl"
                               aspectClass="min-h-[100px]"
                             />
                           ) : (
@@ -1716,14 +1666,6 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                               Karya
                             </div>
                           )}
-                          <div className="p-2 bg-white dark:bg-[#111111] border-t border-zinc-200/50 dark:border-zinc-800/50">
-                            <span className="text-[8px] font-bold text-blue-600 dark:text-blue-400 uppercase tracking-wider block mb-0.5">
-                              {item.category}
-                            </span>
-                            <h5 className="text-[10px] font-bold text-black dark:text-white line-clamp-1 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
-                              {item.title}
-                            </h5>
-                          </div>
                         </div>
                       );
                     })}

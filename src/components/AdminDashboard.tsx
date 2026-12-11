@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { 
   Menu, X, Lock, LogOut, Image as ImageIcon, FileText, Settings, 
   ShoppingCart, Briefcase, BarChart3, User, Mail, Archive, Tag, 
-  Eye, EyeOff, ShieldCheck, Search, Upload, Check, Copy, Loader2, AlertCircle, Download, FolderLock
+  Eye, EyeOff, ShieldCheck, Search, Upload, Check, Copy, Loader2, AlertCircle, Download
 } from 'lucide-react';
 import { doc, getDoc, setDoc, getDocs, query, collection, where, orderBy, limit } from 'firebase/firestore';
 
@@ -23,7 +23,6 @@ import ArchiveAdmin from './ArchiveAdmin';
 import PromoAdmin from './PromoAdmin';
 import AdminAccessAdmin from './AdminAccessAdmin';
 import CollaborationAdmin from './CollaborationAdmin';
-import PrivateGalleryAdmin from './PrivateGalleryAdmin';
 import { recordCollaboratorActivity } from '../lib/collaboratorLogger';
 import { Handshake } from 'lucide-react';
 import {
@@ -48,7 +47,7 @@ export const MASTER_ADMINS = [
 export default function AdminDashboard() {
   const [isAuth, setIsAuth] = useState(false);
   const [adminRole, setAdminRole] = useState<'master' | 'admin' | 'collaborator'>('master');
-  const [activeTab, setActiveTab] = useState<'portfolio' | 'quickSearch' | 'blog' | 'experience' | 'about' | 'cv' | 'stats' | 'settings' | 'store' | 'messages' | 'archive' | 'promo' | 'access' | 'collaboration' | 'privateGallery'>('portfolio');
+  const [activeTab, setActiveTab] = useState<'portfolio' | 'quickSearch' | 'blog' | 'experience' | 'about' | 'cv' | 'stats' | 'settings' | 'store' | 'messages' | 'archive' | 'promo' | 'access' | 'collaboration'>('portfolio');
   const [isChecking, setIsChecking] = useState(true);
   const [error, setError] = useState('');
   
@@ -673,7 +672,6 @@ export default function AdminDashboard() {
                   { id: 'cv', icon: FileText },
                   { id: 'archive', icon: Archive },
                   { id: 'promo', icon: Tag },
-                  { id: 'privateGallery', icon: FolderLock },
                   { id: 'settings', icon: Settings },
                   { id: 'access', icon: Lock },
                 ].find(t => t.id === activeTab);
@@ -698,7 +696,6 @@ export default function AdminDashboard() {
                     cv: 'Curriculum Vitae (CV)',
                     archive: 'Arsip Konten',
                     promo: 'Widget Poster Promo',
-                    privateGallery: 'Galeri Privat (Password)',
                     settings: 'Pengaturan Situs',
                     access: 'Akses Admin'
                   };
@@ -787,8 +784,7 @@ export default function AdminDashboard() {
                 ...(adminRole !== 'collaborator' ? [
                   { id: 'about', label: 'Tentang Saya', icon: User },
                   { id: 'cv', label: 'CV Lengkap', icon: FileText },
-                  { id: 'archive', label: 'Arsip Konten', icon: Archive },
-                  { id: 'privateGallery', label: 'Galeri Privat', icon: FolderLock }
+                  { id: 'archive', label: 'Arsip Konten', icon: Archive }
                 ] : [])
               ].map((tab) => {
                 const Icon = tab.icon;
@@ -1090,7 +1086,6 @@ export default function AdminDashboard() {
                   {activeTab === 'messages' && <MessagesAdmin />}
                   {activeTab === 'archive' && <ArchiveAdmin />}
                   {activeTab === 'stats' && <Stats isAdmin={true} />}
-                  {activeTab === 'privateGallery' && <PrivateGalleryAdmin />}
                   {activeTab === 'access' && <AdminAccessAdmin />}
                 </>
               )}

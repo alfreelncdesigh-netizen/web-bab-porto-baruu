@@ -1,10 +1,14 @@
 import { FALLBACK_IMAGE, getServerMediaCacheUrl, resolveImageUrl, unwrapOriginalMediaUrl } from './imageResolver';
+import { clearProtectionOverlay, installProtectionDetectors } from './protection';
 
 const ADMIN_MODE_ATTR = 'data-admin-mode';
 
 export function setAdminModeAttribute(isActive: boolean): void {
   if (typeof document === 'undefined') return;
   document.documentElement.setAttribute(ADMIN_MODE_ATTR, isActive ? 'true' : 'false');
+  if (isActive) {
+    clearProtectionOverlay();
+  }
 }
 
 export function isAdminModeActive(): boolean {
@@ -38,13 +42,23 @@ function isMediaOrProtectedTarget(target: EventTarget | null): boolean {
 
 /**
  * Mengunci seluruh gambar & karya pada tampilan publik agar tidak dapat diunduh
- * lewat menu klik lama (long-press mobile), klik kanan desktop, drag-out, maupun Ctrl/Cmd+S.
+ * lewat menu klik lama (long-press mobile), klik kanan desktop, drag-out, maupun Ctrl/Cmd+S,
+ * serta memasang detektor perlindungan modular terpisah (hanya aktif saat event capture didukung browser).
  * Otomatis nonaktif ketika pengguna berada di dalam Mode Admin terautentikasi.
  */
 export function installContentProtection(): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return () => {};
   }
+
+  // Preload aset watermark terpisah agar siap dirender cepat bila event capture didukung browser terjadi
+  try {
+    const wmPreload = new Image();
+    wmPreload.decoding = 'sync';
+    wmPreload.src = '/assets/aistudio/logo_text_putih_60d2d29e.png';
+  } catch {}
+
+  const uninstallDetectors = installProtectionDetectors();
 
   const handleContextMenu = (e: MouseEvent) => {
     if (isAdminModeActive()) return;
@@ -93,6 +107,7 @@ export function installContentProtection(): () => void {
   window.addEventListener('keydown', handleKeyDown, true);
 
   return () => {
+    uninstallDetectors();
     document.removeEventListener('contextmenu', handleContextMenu, true);
     document.removeEventListener('dragstart', handleDragStart, true);
     document.removeEventListener('selectstart', handleSelectStart, true);

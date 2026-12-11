@@ -126,9 +126,9 @@ export default function ImageWithSkeleton({
         />
       )}
 
-      {/* Optional Overlay Children (e.g. gradient badges, buttons) */}
+      {/* Optional Overlay Children (e.g. watermark, gradient badges, buttons) */}
       {children && (
-        <div className="relative z-[2] w-full h-full pointer-events-none [&>*]:pointer-events-auto">
+        <div className="absolute inset-0 z-[2] w-full h-full pointer-events-none [&>*]:pointer-events-auto">
           {children}
         </div>
       )}

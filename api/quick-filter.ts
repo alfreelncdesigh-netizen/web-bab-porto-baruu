@@ -18,6 +18,12 @@ import {
   createInitialQuickFilterSeed,
   type ItemsJsonData,
 } from './_lib/seedDefaults.js';
+import {
+  getPantoneColorOfTheYearList,
+  lookupPantoneLiveDetail,
+  searchPantoneColors,
+} from './_lib/pantoneService.js';
+import { searchPinterestPins } from './_lib/pinterestService.js';
 
 function normalizeQuickFilterRecord(raw: any, existing?: any): any {
   const id = String(raw?.id ?? existing?.id ?? `qfa_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`).trim();
@@ -52,8 +58,67 @@ function normalizeQuickFilterRecord(raw: any, existing?: any): any {
 
 export default async function handler(req: ApiRequest, res: ServerResponse): Promise<void> {
   const method = (req.method || 'GET').toUpperCase();
+  const resource = getQueryParam(req, 'resource');
 
   try {
+    if (resource === 'pantone') {
+      if (method !== 'GET') {
+        sendJson(res, 405, { error: 'Method tidak diizinkan untuk resource Pantone.' });
+        return;
+      }
+      const mode = (getQueryParam(req, 'mode') || 'overview').toLowerCase();
+      if (mode === 'lookup') {
+        const slug = getQueryParam(req, 'code') || getQueryParam(req, 'slug') || '';
+        if (!slug.trim()) {
+          sendJson(res, 400, { error: 'Kode atau slug Pantone wajib diisi.' });
+          return;
+        }
+        const detail = await lookupPantoneLiveDetail(slug);
+        sendJson(res, 200, detail, 'public, s-maxage=1800, stale-while-revalidate=3600');
+        return;
+      }
+
+      if (mode === 'finder') {
+        const q = getQueryParam(req, 'q') || '';
+        const family = getQueryParam(req, 'family') || 'All';
+        const system = getQueryParam(req, 'system') || 'All';
+        const hex = getQueryParam(req, 'hex') || '';
+        const found = searchPantoneColors({ q, family, system, hex });
+        sendJson(res, 200, found, 'public, s-maxage=1800, stale-while-revalidate=3600');
+        return;
+      }
+
+      // Default overview: both live COTY list + initial Finder index
+      const [coty, finder] = await Promise.all([
+        getPantoneColorOfTheYearList(),
+        Promise.resolve(searchPantoneColors({})),
+      ]);
+      sendJson(
+        res,
+        200,
+        {
+          coty: coty.items,
+          liveSyncedCount: coty.liveSyncedCount,
+          source: coty.source,
+          finder,
+        },
+        'public, s-maxage=1800, stale-while-revalidate=3600'
+      );
+      return;
+    }
+
+    if (resource === 'pinterest') {
+      if (method !== 'GET') {
+        sendJson(res, 405, { error: 'Method tidak diizinkan untuk resource Pinterest.' });
+        return;
+      }
+      const q = getQueryParam(req, 'q') || 'poster graphic design';
+      const bookmark = getQueryParam(req, 'bookmark') || '';
+      const result = await searchPinterestPins({ query: q, bookmark });
+      sendJson(res, 200, result, 'public, s-maxage=300, stale-while-revalidate=600');
+      return;
+    }
+
     if (method === 'GET') {
       const { data } = await readJsonFromBlob<ItemsJsonData>(
         BLOB_PATHS.QUICK_FILTER,

@@ -32,7 +32,7 @@
       "includeFiles": "{firebase-applet-config.json}"
     },
     "api/media-cache.ts": {
-      "includeFiles": "{public/assets/aistudio/logo_text_putih_60d2d29e.png,public/assets/aistudio/logo_text_hitam_b7dab56d.png,firebase-applet-config.json}"
+      "includeFiles": "{firebase-applet-config.json}"
     }
   },
   "rewrites": [
@@ -49,8 +49,12 @@
       "destination": "/api/site-settings?resource=cv"
     },
     {
-      "source": "/api/private-gallery",
-      "destination": "/api/site-settings?resource=private-gallery"
+      "source": "/api/pantone",
+      "destination": "/api/quick-filter?resource=pantone"
+    },
+    {
+      "source": "/api/pinterest",
+      "destination": "/api/quick-filter?resource=pinterest"
     },
     {
       "source": "/api/(.*)",

@@ -273,12 +273,9 @@ export default function Contact() {
      variants={sectionHeaderItem}
      className="text-left md:text-center mb-6 md:mb-8"
     >
-     <h2 className="text-2xl sm:text-4xl md:text-5xl font-semibold tracking-tight text-black dark:text-white leading-[1.15] mb-2.5">
+     <h2 className="text-2xl sm:text-4xl md:text-5xl font-semibold tracking-tight text-black dark:text-white leading-[1.15]">
       {t('contact.title')}
      </h2>
-     <p className="text-xs sm:text-sm md:text-base text-zinc-600 dark:text-zinc-400 max-w-2xl mx-auto leading-[1.75]">
-      {t('contact.subtitle')}
-     </p>
     </motion.div>
 
     {/* 1. Contact Channels (WhatsApp, Instagram, Email) — Animated Icon-Matched Gradient Borders & Glow */}
@@ -434,9 +431,6 @@ export default function Contact() {
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-5 border-b border-zinc-200/70 dark:border-zinc-800/70">
         <div>
-          <span className="block text-[11px] font-mono font-semibold uppercase tracking-[0.14em] text-zinc-500 dark:text-zinc-400 mb-1">
-            Ulasan Pengunjung
-          </span>
           <h3 className="text-base sm:text-xl font-bold text-zinc-950 dark:text-white tracking-tight flex items-center gap-2.5">
             <MessageSquare className="w-5 h-5 text-zinc-500 dark:text-zinc-400" />
             <span>Semua Komentar &amp; Pesan</span>

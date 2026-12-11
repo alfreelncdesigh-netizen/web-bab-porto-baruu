@@ -1178,11 +1178,6 @@ app.all('/api/cv', (req: Request, res: Response): void => {
   void siteSettingsHandler(req as any, res);
 });
 
-app.all('/api/private-gallery', (req: Request, res: Response): void => {
-  req.query = { ...(req.query || {}), resource: 'private-gallery' };
-  void siteSettingsHandler(req as any, res);
-});
-
 app.all('/api/blogs', (req: Request, res: Response): void => {
   void blogsHandler(req as any, res);
 });
@@ -1192,6 +1187,16 @@ app.all('/api/messages', (req: Request, res: Response): void => {
 });
 
 app.all('/api/quick-filter', (req: Request, res: Response): void => {
+  void quickFilterHandler(req as any, res);
+});
+
+app.all('/api/pantone', (req: Request, res: Response): void => {
+  req.query = { ...(req.query || {}), resource: 'pantone' };
+  void quickFilterHandler(req as any, res);
+});
+
+app.all('/api/pinterest', (req: Request, res: Response): void => {
+  req.query = { ...(req.query || {}), resource: 'pinterest' };
   void quickFilterHandler(req as any, res);
 });
 

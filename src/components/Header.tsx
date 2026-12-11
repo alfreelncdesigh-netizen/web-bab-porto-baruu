@@ -227,8 +227,9 @@ export default function Header({ setView, currentView }: HeaderProps) {
   { name: t('nav.portfolio'), id: 'portfolio', view: 'portfolio' },
   { name: t('nav.experience'), id: 'experience', view: 'experience' },
   { name: t('nav.order'), id: 'store', view: 'store' },
+  { name: t('nav.pantone'), id: 'pantone', view: 'pantone' },
+  { name: t('nav.pinterest'), id: 'pinterest', view: 'pinterest' },
   { name: t('nav.stats'), id: 'stats', view: 'stats' },
-  { name: t('nav.privateGallery'), id: 'private-gallery', view: 'privateGallery', isPrivate: true },
  ];
 
  const handleNavClick = (e: React.MouseEvent<HTMLButtonElement>, link: any) => {
@@ -400,7 +401,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
 
 
      {/* Desktop Nav */}
-     <nav className="relative z-20 hidden md:flex gap-2.5 lg:gap-4 xl:gap-5 text-[13px] lg:text-[14px] items-center">
+     <nav className="relative z-20 hidden md:flex gap-2 lg:gap-3 xl:gap-4 text-[12.5px] lg:text-[13.5px] items-center">
       {/* Tombol Cari Insight */}
       <button
         ref={desktopSearchTriggerRef}
@@ -430,7 +431,6 @@ export default function Header({ setView, currentView }: HeaderProps) {
          onClick={(e) => handleNavClick(e, link)} 
          className={`inline-flex items-center gap-1 transition-colors relative py-1.5 cursor-pointer whitespace-nowrap shrink-0 ${isActive ? 'text-zinc-950 dark:text-white font-semibold' : 'text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white font-medium'}`}
         >
-         {(link as any).isPrivate && <Lock className="w-3.5 h-3.5 shrink-0 opacity-75" />}
          <span>{link.name}</span>
         </button>
        )
@@ -684,7 +684,6 @@ export default function Header({ setView, currentView }: HeaderProps) {
           }`}
          >
           <span className="inline-flex items-center gap-2">
-           {(link as any).isPrivate && <Lock className="w-3.5 h-3.5 shrink-0 opacity-75" />}
            <span>{link.name}</span>
           </span>
           {isActive && <ChevronRight className="w-4 h-4 text-zinc-950 dark:text-white shrink-0" />}

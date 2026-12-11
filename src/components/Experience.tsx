@@ -283,9 +283,6 @@ export default function Experience() {
         <h2 className="text-3xl md:text-5xl font-semibold tracking-tight text-black dark:text-white leading-[1.1] max-w-2xl">
           {t('experience.title')}
         </h2>
-        <p className="mt-2.5 md:mt-3 text-sm md:text-base text-zinc-600 dark:text-zinc-400 max-w-2xl leading-relaxed">
-          {t('experience.subtitle')}
-        </p>
       </motion.div>
 
       {expError && (

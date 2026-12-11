@@ -34,7 +34,6 @@ export const BLOB_PATHS = {
   BLOG_COMMENTS: 'data/blog-comments.json',
   ORDERS: 'data/orders.json',
   COLLAB_LOGS: 'data/collab-logs.json',
-  PRIVATE_GALLERY: 'data/private-gallery.json',
 } as const;
 
 export const STATS_CACHE_TTL_MS = 5 * 60 * 1000; // 5 menit

@@ -63,19 +63,6 @@ export default function Hero() {
 
   const { t, language } = useLanguage();
 
-  const rawHeroBadge = (settings.heroBadge || '').trim();
-  const isStalePartnerBadge =
-    rawHeroBadge.includes('|') &&
-    (!settings.collaboration?.enabled || !(settings.collaboration?.partnerName || '').trim());
-  const isDefaultBadge =
-    !rawHeroBadge ||
-    rawHeroBadge === 'PORTFOLIO DESIGN' ||
-    rawHeroBadge === 'DESAINER GRAFIS & UI/UX' ||
-    isStalePartnerBadge;
-  const badgeText = (!isDefaultBadge && language === 'id')
-    ? sanitizeTypography(rawHeroBadge, t('hero.badge'))
-    : t('hero.badge');
-
   const isDefaultTitle1 = !settings.heroTitle1 || settings.heroTitle1 === 'WELCOME' || settings.heroTitle1 === 'SELAMAT DATANG';
   const title1Text = (!isDefaultTitle1 && language === 'id')
     ? settings.heroTitle1
@@ -98,13 +85,6 @@ export default function Hero() {
           transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
           className="w-full px-6 sm:px-8 flex flex-col items-start text-left bg-transparent"
         >
-          {/* Subtitle Mobile */}
-          <div className="flex items-center mt-2 mb-2.5 select-none">
-            <p className="text-[11px] sm:text-xs font-semibold tracking-[0.2em] uppercase text-zinc-500 dark:text-zinc-400 leading-normal">
-              {badgeText}
-            </p>
-          </div>
-
           {/* Headline Mobile */}
           <h1 className="font-bold text-[38px] sm:text-[46px] text-zinc-950 dark:text-white tracking-[-0.03em] leading-[1.06] mt-1 mb-1 select-none w-full">
             <span className="block text-zinc-950 dark:text-white font-extrabold">{title1Text}</span>
@@ -167,13 +147,6 @@ export default function Hero() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
           >
-            {/* Sub-Judul Desktop */}
-            <div className="flex items-center mb-5 select-none">
-              <p className="text-xs sm:text-[13px] font-semibold tracking-[0.22em] uppercase text-zinc-500 dark:text-zinc-400 leading-normal">
-                {badgeText}
-              </p>
-            </div>
-
             {/* Judul Utama Desktop */}
             <h1 className="font-extrabold text-zinc-950 dark:text-white tracking-[-0.03em] select-none w-full">
               <span className="block text-[clamp(56px,5.4vw,84px)] 2xl:text-[92px] leading-[1.03] text-zinc-950 dark:text-white font-extrabold tracking-[-0.035em] whitespace-nowrap">

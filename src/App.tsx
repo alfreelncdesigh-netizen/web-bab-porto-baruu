@@ -13,9 +13,11 @@ import Blog from './components/Blog';
 import SectionInsight from './components/SectionInsight';
 import Stats from './components/Stats';
 import Experience from './components/Experience';
-import PrivateGallery from './components/PrivateGallery';
 import AdminDashboard from './components/AdminDashboard';
 import PromoPosterWidget from './components/PromoPosterWidget';
+import PantonePage from './components/PantonePage';
+import PinterestPage from './components/PinterestPage';
+import { GlobalScreenshotWatermark } from './components/ArtworkWatermark';
 import CookieBanner from './components/CookieBanner';
 declare global { interface Window { hasRecordedView?: boolean; } }
 import { ThemeProvider } from './contexts/ThemeContext';
@@ -242,7 +244,7 @@ const SectionDivider = () => (
 );
 
 export default function App() {
-  const [view, setView] = useState<'home' | 'about' | 'portfolio' | 'store' | 'contact' | 'blog' | 'insight' | 'admin' | 'cv' | 'stats' | 'experience' | 'privateGallery'>('home');
+  const [view, setView] = useState<'home' | 'about' | 'portfolio' | 'store' | 'contact' | 'blog' | 'insight' | 'admin' | 'cv' | 'stats' | 'experience' | 'pantone' | 'pinterest'>('home');
   const [isAppLoading, setIsAppLoading] = useState(true);
   const [showIntro, setShowIntro] = useState<boolean>(true);
   const [introThreeSecondsElapsed, setIntroThreeSecondsElapsed] = useState<boolean>(false);
@@ -337,11 +339,8 @@ export default function App() {
   useEffect(() => {
     const handleHash = () => {
       const rawHash = window.location.hash.replace('#', '').trim();
-      const validViews = ['about', 'portfolio', 'store', 'contact', 'blog', 'insight', 'admin', 'cv', 'stats', 'experience', 'privateGallery'];
-      if (rawHash === 'private-gallery') {
-        setIsSecondHalfLoaded(true);
-        setView('privateGallery');
-      } else if (validViews.includes(rawHash)) {
+      const validViews = ['about', 'portfolio', 'store', 'contact', 'blog', 'insight', 'admin', 'cv', 'stats', 'experience', 'pantone', 'pinterest'];
+      if (validViews.includes(rawHash)) {
         setIsSecondHalfLoaded(true);
         setView(rawHash as any);
       }
@@ -429,11 +428,17 @@ export default function App() {
         image: heroImage,
         hash: '#stats',
       },
-      privateGallery: {
-        title: 'Galeri Privat Berpassword – Alfreelnc Design',
-        description: 'Akses privat terenkripsi untuk link Google Drive dan gambar langsung dengan proteksi password.',
+      pantone: {
+        title: 'Pantone Color Studio – Color of the Year & Find Pantone Colours',
+        description: 'Eksplorasi Pantone Color of the Year dan pencari warna Pantone PMS/TCX lengkap dengan HEX, RGB, CMYK, dan harmoni warna resmi.',
         image: heroImage,
-        hash: '#private-gallery',
+        hash: '#pantone',
+      },
+      pinterest: {
+        title: 'Pinterest Visual Explore – Pencarian Referensi Desain',
+        description: 'Cari dan telusuri inspirasi poster, tipografi, branding, dan desain visual langsung dari Pinterest di dalam situs.',
+        image: heroImage,
+        hash: '#pinterest',
       },
       admin: {
         title: 'Admin Dashboard – Portofolio Desain Minimalis',
@@ -687,6 +692,7 @@ export default function App() {
         }`}
       >
         <RightEdgeScrollGlow />
+        <GlobalScreenshotWatermark />
         <Header currentView={view} setView={handleSetView} />
         <BackToTop />
         {!isLockedInAdmin && (
@@ -877,17 +883,27 @@ export default function App() {
               </motion.div>
             )}
 
-            {view === 'privateGallery' && (
+            {view === 'pantone' && (
               <motion.div
-                key="privateGallery"
+                key="pantone"
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}
               >
-                <div className="min-h-screen">
-                  <PrivateGallery />
-                </div>
+                <div className="min-h-screen"><PantonePage /></div>
+              </motion.div>
+            )}
+
+            {view === 'pinterest' && (
+              <motion.div
+                key="pinterest"
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}
+              >
+                <div className="min-h-screen"><PinterestPage /></div>
               </motion.div>
             )}
 

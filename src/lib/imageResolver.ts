@@ -225,8 +225,8 @@ export function isWatermarkProxiedUrl(url?: string | null): boolean {
 }
 
 /**
- * Mengarahkan URL gambar karya publik melalui /api/media-cache?url=...&wm=1
- * agar dilindungi oleh hotlink protection dan otomatis tersemat watermark logo 20% di sisi server.
+ * Mengarahkan URL gambar karya publik melalui /api/media-cache?url=...
+ * dengan proteksi hotlink & cache server tanpa memodifikasi atau menambahkan watermark ke file gambar asli.
  */
 export function resolveProtectedArtworkUrl(url?: string | null): string {
   const resolved = resolveImageUrl(url);
@@ -264,13 +264,10 @@ export function resolveProtectedArtworkUrl(url?: string | null): string {
     try {
       const originBase = typeof window !== 'undefined' ? window.location.origin : 'https://alfreelncdesign.vercel.app';
       const parsed = new URL(resolved, originBase);
-      if (parsed.searchParams.has('privateId') || parsed.searchParams.get('raw') === '1') {
-        return resolved;
-      }
-      parsed.searchParams.set('wm', '1');
+      parsed.searchParams.delete('wm');
       return `${parsed.pathname}${parsed.search}`;
     } catch {
-      return resolved.includes('wm=1') ? resolved : `${resolved}&wm=1`;
+      return resolved.replace(/[?&]wm=1(?=&|$)/g, '');
     }
   }
 
@@ -280,7 +277,7 @@ export function resolveProtectedArtworkUrl(url?: string | null): string {
     resolved.startsWith('/images/') ||
     resolved.startsWith('/assets/experiences/')
   ) {
-    return `/api/media-cache?url=${encodeURIComponent(resolved)}&wm=1`;
+    return `/api/media-cache?url=${encodeURIComponent(resolved)}`;
   }
 
   return resolved;
