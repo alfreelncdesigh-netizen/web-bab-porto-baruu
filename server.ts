@@ -17,8 +17,6 @@ import quickFilterHandler from './api/quick-filter';
 import ordersHandler from './api/orders';
 import mediaCacheHandler from './api/media-cache';
 import ogImageHandler from './api/og-image';
-import fontsHandler from './api/fonts';
-import cosmosHandler from './api/cosmos';
 import {
   applyHotlinkProtectionHeaders,
   evaluateHotlinkRequest,
@@ -1203,11 +1201,13 @@ app.all('/api/pinterest', (req: Request, res: Response): void => {
 });
 
 app.all('/api/fonts', (req: Request, res: Response): void => {
-  void fontsHandler(req as any, res);
+  req.query = { ...(req.query || {}), resource: 'fonts' };
+  void quickFilterHandler(req as any, res);
 });
 
 app.all('/api/cosmos', (req: Request, res: Response): void => {
-  void cosmosHandler(req as any, res);
+  req.query = { ...(req.query || {}), resource: 'cosmos' };
+  void quickFilterHandler(req as any, res);
 });
 
 app.all('/api/blog-comments', (req: Request, res: Response): void => {

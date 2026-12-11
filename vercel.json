@@ -57,6 +57,14 @@
       "destination": "/api/quick-filter?resource=pinterest"
     },
     {
+      "source": "/api/fonts",
+      "destination": "/api/quick-filter?resource=fonts"
+    },
+    {
+      "source": "/api/cosmos",
+      "destination": "/api/quick-filter?resource=cosmos"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/$1"
     },
