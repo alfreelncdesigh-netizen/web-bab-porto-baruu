@@ -7,15 +7,17 @@ import {
   fetchProjectsFromBlob,
   fetchExperiencesFromBlob,
   fetchBlogsFromBlob,
+  isContentRecentlyFetched,
 } from './contentStorage';
 import {
   getStoredQuickFilterItems,
   fetchQuickFilterFromBlob,
 } from './quickFilterStorage';
 import { resolveImageUrl, getServerMediaCacheUrl, FALLBACK_IMAGE } from './imageResolver';
+import { getOptimalImageConcurrency } from './devicePerformance';
 
 export const IMAGE_CACHE_NAME = 'portfolio-images-v1';
-export const STATIC_CACHE_NAME = 'portfolio-static-v10';
+export const STATIC_CACHE_NAME = 'portfolio-static-v11';
 const CACHED_META_STORAGE_KEY = 'alfreelnc_images_cached_meta_v1';
 
 export const STATIC_BRAND_AND_UI_IMAGES: string[] = [
@@ -382,15 +384,19 @@ export async function cacheAllWebsiteContent(
 
       let allMenusHydratedCleanly = false;
       if (includeAllMenus) {
-        const menuTasks = [
-          fetchSettingsFromBlob(),
-          fetchProjectsFromBlob(),
-          fetchExperiencesFromBlob(),
-          fetchBlogsFromBlob(),
-          fetchQuickFilterFromBlob(),
-        ];
-        const results = await Promise.allSettled(menuTasks);
-        allMenusHydratedCleanly = results.every((r) => r.status === 'fulfilled');
+        const menuTasks: Promise<any>[] = [];
+        if (!isContentRecentlyFetched('settings')) menuTasks.push(fetchSettingsFromBlob());
+        if (!isContentRecentlyFetched('projects')) menuTasks.push(fetchProjectsFromBlob());
+        if (!isContentRecentlyFetched('experiences')) menuTasks.push(fetchExperiencesFromBlob());
+        if (!isContentRecentlyFetched('blogs')) menuTasks.push(fetchBlogsFromBlob());
+        if (getStoredQuickFilterItems().length === 0) menuTasks.push(fetchQuickFilterFromBlob());
+
+        if (menuTasks.length > 0) {
+          const results = await Promise.allSettled(menuTasks);
+          allMenusHydratedCleanly = results.every((r) => r.status === 'fulfilled');
+        } else {
+          allMenusHydratedCleanly = true;
+        }
       }
 
       const allUrls = collectAllWebsiteImageUrls(extraUrls);
@@ -445,7 +451,7 @@ export async function cacheAllWebsiteContent(
       }
 
       if (missingUrls.length > 0) {
-        const concurrency = 4;
+        const concurrency = getOptimalImageConcurrency(4);
         let cursor = 0;
 
         const worker = async () => {

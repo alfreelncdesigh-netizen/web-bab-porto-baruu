@@ -24,6 +24,7 @@ import {
   subscribeDominantGradient,
   type DominantGradientPalette,
 } from '../lib/dominantColor';
+import { getOptimalImageConcurrency } from '../lib/devicePerformance';
 import { 
   sectionStaggerContainer, 
   sectionHeaderItem, 
@@ -394,8 +395,9 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
   const preloadProjectGallery = (proj?: Project | null) => {
     const urls = getProjectGalleryUrls(proj);
     if (urls.length > 0) {
-      preloadPortfolioImagesFast(urls, 4);
-      void prewarmDominantGradients(urls, 4);
+      const conc = getOptimalImageConcurrency(4);
+      preloadPortfolioImagesFast(urls, conc);
+      void prewarmDominantGradients(urls, conc);
     }
   };
 
@@ -422,45 +424,52 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
     });
   };
 
+  const lastProjectsSignatureRef = useRef<string>('');
+
   useEffect(() => {
     let isMounted = true;
+
+    const getProjectsSignature = (items: Project[]) =>
+      items.map((p) => `${p.id}:${p.updatedAt || ''}:${p.image || ''}:${p.draft ? 1 : 0}`).join('|');
 
     const fastLoadProjectImages = (items: Array<{ image?: string; draft?: boolean }>) => {
       const publicUrls = items
         .filter((p) => !p.draft && typeof p.image === 'string' && p.image.trim().length > 0)
         .map((p) => p.image!);
       if (publicUrls.length > 0) {
-        preloadPortfolioImagesFast(publicUrls, 6);
+        preloadPortfolioImagesFast(publicUrls, getOptimalImageConcurrency(5));
       }
+    };
+
+    const applyProjectsIfChanged = (incoming: Project[]) => {
+      if (!isMounted) return;
+      const sig = getProjectsSignature(incoming);
+      if (sig === lastProjectsSignatureRef.current) {
+        setLoading(false);
+        return;
+      }
+      lastProjectsSignatureRef.current = sig;
+      setProjects(incoming);
+      setManifest(buildManifestFromProjects(incoming));
+      setLoading(false);
+      fastLoadProjectImages(incoming);
     };
 
     const initialProjects = getStoredProjects();
     if (initialProjects.length > 0) {
-      setProjects(initialProjects);
-      setLoading(false);
-      setManifest(buildManifestFromProjects(initialProjects));
-      fastLoadProjectImages(initialProjects);
+      applyProjectsIfChanged(initialProjects);
     }
 
     const handleUpdate = (e: any) => {
       if (e.detail && isMounted) {
         const sorted = sortProjectsByRecency(cleanProjects(e.detail));
-        setProjects(sorted);
-        setManifest(buildManifestFromProjects(sorted));
-        setLoading(false);
-        fastLoadProjectImages(sorted);
+        applyProjectsIfChanged(sorted);
       }
     };
     window.addEventListener('user_projects_updated', handleUpdate);
 
-    // Real-time langsung dari Cloud Firestore melalui singleton shared subscription
     const unsubscribe = subscribeProjectsRealtime((sorted) => {
-      if (isMounted) {
-        setProjects(sorted);
-        setManifest(buildManifestFromProjects(sorted));
-        setLoading(false);
-        fastLoadProjectImages(sorted);
-      }
+      applyProjectsIfChanged(sorted);
     });
 
     const unsubscribeErrors = subscribeContentBlobErrors((errs) => {
@@ -497,7 +506,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
 
     const allUniqueUrls = Array.from(new Set([...primaryUrls, ...galleryUrls]));
     if (allUniqueUrls.length > 0) {
-      void prewarmDominantGradients(allUniqueUrls, 4);
+      void prewarmDominantGradients(allUniqueUrls, getOptimalImageConcurrency(4));
     }
   }, [projects]);
 
@@ -753,10 +762,8 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
     );
   }, [projects, selectedProject?.id]);
 
-  // Batasi hanya maksimal 8 karya rekomendasi di modal untuk menghemat konsumsi memori dan bandwidth browser
-  const displayedOtherProjects = useMemo(() => {
-    return otherProjects.slice(0, 8);
-  }, [otherProjects]);
+  // Tampilkan semua karya lainnya (selain karya yang sedang dibuka) tanpa pemotongan
+  const displayedOtherProjects = otherProjects;
 
   // Helper untuk mendapatkan semua gambar dalam proyek (gambar utama + galeri)
   const projectGalleryImages: string[] = selectedProject ? [
@@ -1025,7 +1032,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                       <motion.div 
                         variants={cardItemVariants}
                         key={project.id ? `project-${project.id}-${index}` : `project-idx-${index}`} 
-                        className={`group relative w-full ${layoutMode === 'grid-2' ? 'break-inside-avoid mb-3 sm:mb-4 md:mb-6' : 'break-inside-avoid mb-6 md:mb-7 lg:mb-8'} rounded-xl sm:rounded-2xl overflow-hidden cursor-pointer border hover:shadow-xl transition-shadow duration-200 ${cinematicCardClass}`} 
+                        className={`cv-auto group relative w-full ${layoutMode === 'grid-2' ? 'break-inside-avoid mb-3 sm:mb-4 md:mb-6' : 'break-inside-avoid mb-6 md:mb-7 lg:mb-8'} rounded-xl sm:rounded-2xl overflow-hidden cursor-pointer border hover:shadow-xl transition-shadow duration-200 ${cinematicCardClass}`} 
                         onMouseEnter={() => preloadProjectGallery(project)}
                         onTouchStart={() => preloadProjectGallery(project)}
                         onClick={() => handleOpenArticle(project)}
@@ -1225,7 +1232,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
               transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
               ref={modalRootRef}
               id="portfolio-modal-root" 
-              className="w-full h-[100dvh] md:w-[98vw] lg:w-[98vw] xl:w-[98vw] 2xl:w-[98vw] md:max-w-none md:h-[94vh] md:max-h-[96vh] overflow-y-auto md:overflow-hidden rounded-none md:rounded-3xl flex flex-col md:flex-row shadow-2xl relative bg-white dark:bg-[#0A0A0A] border-0 md:border md:border-zinc-200/60 dark:md:border-zinc-800/60"
+              className="w-full h-[100dvh] md:w-[98vw] lg:w-[98vw] xl:w-[98vw] 2xl:w-[98vw] md:max-w-none md:h-[94vh] md:max-h-[96vh] overflow-y-auto overscroll-contain md:overflow-hidden rounded-none md:rounded-3xl flex flex-col md:flex-row shadow-2xl relative bg-white dark:bg-[#0A0A0A] border-0 md:border md:border-zinc-200/60 dark:md:border-zinc-800/60"
               onClick={e => { e.stopPropagation(); resetCloseButtonTimer(); }}
               onTouchStart={() => resetCloseButtonTimer()}
               onScroll={() => resetCloseButtonTimer()}
@@ -1241,7 +1248,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                 className="w-full md:w-[64%] lg:w-[66%] xl:w-[68%] relative border-b md:border-b-0 md:border-r flex flex-col items-center justify-between h-auto md:h-full shrink-0 border-zinc-200/40 dark:border-zinc-800/70 p-0 overflow-hidden select-none"
                 style={{ background: effectiveDominantPalette.backgroundGradient }}
               >
-                {/* Efek buram 20% & pendar warna gradasi sesuai warna dominan karya */}
+                {/* Efek buram 20% & pendar warna gradasi sesuai warna dominan karya (1 layer GPU-composited agar ringan di device spek rendah) */}
                 {activeImage &&
                   !activeImage.includes('.pdf') &&
                   !activeImage.includes('.ai') &&
@@ -1250,7 +1257,8 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                       src={resolveImageUrl(activeImage)}
                       alt=""
                       aria-hidden="true"
-                      className="absolute inset-0 w-full h-full object-cover scale-110 opacity-35 blur-[20px] pointer-events-none select-none z-0"
+                      decoding="async"
+                      className="absolute inset-0 w-full h-full object-cover scale-110 opacity-35 blur-[20px] transform-gpu pointer-events-none select-none z-0"
                     />
                   )}
                 <div
@@ -1258,9 +1266,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                   className="absolute inset-0 pointer-events-none z-0"
                   style={{
                     background: `radial-gradient(circle at 22% 24%, ${effectiveDominantPalette.glowPrimary} 0%, transparent 62%), radial-gradient(circle at 78% 76%, ${effectiveDominantPalette.glowSecondary} 0%, transparent 62%), ${effectiveDominantPalette.backgroundGradient}`,
-                    opacity: 0.8,
-                    backdropFilter: 'blur(20px)',
-                    WebkitBackdropFilter: 'blur(20px)',
+                    opacity: 0.78,
                   }}
                 />
                 <div
@@ -1548,7 +1554,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                       Karya Lainnya
                     </h4>
                     <span className="text-[10px] font-medium px-2.5 py-0.5 rounded-md bg-zinc-100 dark:bg-[#18181b] text-zinc-600 dark:text-zinc-400 border border-zinc-200/50 dark:border-zinc-800/50">
-                      {displayedOtherProjects.length} dari {otherProjects.length} karya
+                      {otherProjects.length} karya
                     </span>
                   </div>
 
@@ -1557,8 +1563,9 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                       return (
                         <div 
                           key={item.id ? `other-${item.id}-${oIdx}` : `other-idx-${oIdx}`} 
+                          onMouseEnter={() => preloadProjectGallery(item)}
                           onClick={() => handleOpenArticle(item)}
-                          className="break-inside-avoid mb-2 group cursor-pointer relative rounded-lg sm:rounded-xl overflow-hidden border border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-100 dark:bg-zinc-900 shadow-2xs hover:border-zinc-400 dark:hover:border-zinc-600 transition-all duration-200 active:scale-[0.97]"
+                          className="cv-auto-compact break-inside-avoid mb-2 group cursor-pointer relative rounded-lg sm:rounded-xl overflow-hidden border border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-100 dark:bg-zinc-900 shadow-2xs hover:border-zinc-400 dark:hover:border-zinc-600 transition-all duration-200 active:scale-[0.97]"
                         >
                           {item.image ? (
                             <PortfolioLazyImage 

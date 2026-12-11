@@ -7,7 +7,7 @@
 // - Never caches dynamic /api/* JSON payloads or Firestore requests so data stays live.
 // ============================================================================
 
-const STATIC_CACHE_NAME = 'portfolio-static-v10';
+const STATIC_CACHE_NAME = 'portfolio-static-v11';
 const IMAGE_CACHE_NAME = 'portfolio-images-v1';
 const FONT_CACHE_NAME = 'portfolio-fonts-v8';
 
@@ -22,29 +22,12 @@ const PRECACHE_ASSETS = [
   '/favicon.ico',
   '/apple-touch-icon.png',
   '/pwa-192x192.png',
-  '/pwa-512x512.png',
-  '/pwa-maskable-512x512.png',
   '/assets/aistudio/logo_text_hitam_b7dab56d.png',
   '/assets/aistudio/logo_text_putih_60d2d29e.png',
   '/assets/aistudio/image_4bb6ce73.png',
   '/assets/aistudio/gmail-2026-32px_934236e5.webp',
   '/assets/aistudio/instagram-32px_403fbab4.webp',
-  '/og-image.jpg',
-  '/assets/thumbnail/website-thumbnail.jpg',
-  '/assets/aistudio/thumbnail_website_e8eac4a4.png',
-  '/images/hero-albi.png',
-  '/images/hero-albi-og.jpg',
-  '/images/banner_promo_bca_1788696791480.jpg',
-  '/images/banner_promo_crea_1788696808849.jpg',
-  '/images/promo_poster_1789471291192.jpg',
-  '/images/minimalist_3d_illustration_1787122966121.jpg',
-  '/images/editing_tools_3d_1787123977793.jpg',
-  '/images/logo-text-hitam.png',
-  '/images/logo-text-putih.png',
-  '/logo-text-hitam.png',
-  '/logo-text-putih.png',
-  '/logo-text-hitam.svg',
-  '/logo-text-putih.svg'
+  '/og-image.jpg'
 ];
 
 const IMAGE_EXT_REGEX = /\.(?:png|jpe?g|webp|svg|gif|avif|ico|bmp)$/i;
@@ -241,7 +224,7 @@ async function precacheImageUrls(urls) {
     )
   );
 
-  const concurrency = 4;
+  const concurrency = 3;
   let cursor = 0;
 
   const worker = async () => {

@@ -27,6 +27,7 @@ import {
 import { resolveImageUrl } from './lib/imageResolver';
 import { preloadPortfolioImagesFast, markImageLoaded } from './lib/imageLoadCache';
 import { cacheAllWebsiteContent } from './lib/cacheManager';
+import { getOptimalImageConcurrency } from './lib/devicePerformance';
 import heroAlbiImg from './assets/images/hero-albi.png';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import IntroVideoSplash from './components/IntroVideoSplash';
@@ -574,7 +575,7 @@ export default function App() {
             unsub();
             preloadPortfolioImagesFast(
               sorted.filter(p => !p.draft).map(p => p.image),
-              6
+              getOptimalImageConcurrency(5)
             );
             await Promise.all(sorted.slice(0, 2).map(p => p.image ? preloadImage(p.image) : Promise.resolve()));
             resolve();
@@ -611,9 +612,9 @@ export default function App() {
         }).catch(() => {});
       };
       if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-        (window as any).requestIdleCallback(runCache, { timeout: 4000 });
+        (window as any).requestIdleCallback(runCache, { timeout: 2500 });
       } else {
-        setTimeout(runCache, 2200);
+        setTimeout(runCache, 1200);
       }
     };
 

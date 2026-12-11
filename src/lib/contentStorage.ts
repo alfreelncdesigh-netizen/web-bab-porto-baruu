@@ -65,24 +65,41 @@ const ID_MONTH_MAP: Record<string, number> = {
 };
 
 const JSON_SNAPSHOT_PREFIX = 'alfreelnc_json_cache_v1_';
+const lastSnapshotJsonMap = new Map<string, string>();
+const lastContentFetchMap = new Map<string, number>();
+
+export function isContentRecentlyFetched(
+  key: 'settings' | 'projects' | 'blogs' | 'experiences',
+  maxAgeMs = 120000
+): boolean {
+  const last = lastContentFetchMap.get(key) || 0;
+  return last > 0 && Date.now() - last < maxAgeMs;
+}
 
 function readLocalJsonSnapshot<T>(key: string): T | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(`${JSON_SNAPSHOT_PREFIX}${key}`);
     if (!raw) return null;
+    lastSnapshotJsonMap.set(key, raw);
     return JSON.parse(raw) as T;
   } catch {
     return null;
   }
 }
 
-function writeLocalJsonSnapshot(key: string, value: unknown): void {
-  if (typeof window === 'undefined') return;
+function writeLocalJsonSnapshot(key: string, value: unknown): boolean {
+  if (typeof window === 'undefined') return true;
   try {
-    window.localStorage.setItem(`${JSON_SNAPSHOT_PREFIX}${key}`, JSON.stringify(value));
+    const serialized = JSON.stringify(value);
+    if (lastSnapshotJsonMap.get(key) === serialized) {
+      return false;
+    }
+    lastSnapshotJsonMap.set(key, serialized);
+    window.localStorage.setItem(`${JSON_SNAPSHOT_PREFIX}${key}`, serialized);
+    return true;
   } catch {
-    // Ignore storage quota errors
+    return true;
   }
 }
 
@@ -815,6 +832,7 @@ export async function fetchSettingsFromBlob(): Promise<SiteSettings> {
       } as SiteSettings;
 
       hasHydratedSettings = true;
+      lastContentFetchMap.set('settings', Date.now());
       if (cvRes.status === 'fulfilled') {
         hasHydratedCv = true;
       }
@@ -846,8 +864,8 @@ export function setLocalSettings(newSettings: Partial<SiteSettings>): SiteSettin
   const timestamp = newSettings.savedAt || Date.now();
   const merged: SiteSettings = { ...defaultSettings, ...cleaned, savedAt: timestamp };
   memorySettings = merged;
-  writeLocalJsonSnapshot('settings', merged);
-  if (typeof window !== 'undefined') {
+  const changed = writeLocalJsonSnapshot('settings', merged);
+  if (changed && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('app_settings_updated', { detail: merged }));
   }
   return merged;
@@ -985,8 +1003,8 @@ export function getStoredProjects(): Project[] {
 export async function saveStoredProjects(newProjects: Project[]): Promise<void> {
   const clean = sortProjectsByRecency(cleanProjects(newProjects || []));
   memoryProjects = clean;
-  writeLocalJsonSnapshot('projects', clean);
-  if (typeof window !== 'undefined') {
+  const changed = writeLocalJsonSnapshot('projects', clean);
+  if (changed && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('user_projects_updated', { detail: clean }));
   }
 }
@@ -1012,6 +1030,7 @@ export async function fetchProjectsFromBlob(options?: { includeArchived?: boolea
       }
       const sorted = sortProjectsByRecency(cleanProjects(rawItems));
       hasHydratedProjects = true;
+      lastContentFetchMap.set('projects', Date.now());
       await saveStoredProjects(sorted);
       projectCallbacks.forEach((fn) => {
         try {
@@ -1140,8 +1159,8 @@ export function getStoredBlogs(): BlogPost[] {
 export async function saveStoredBlogs(newBlogs: BlogPost[]): Promise<void> {
   const clean = sortBlogsByRecency(cleanBlogs(newBlogs || []));
   memoryBlogs = clean;
-  writeLocalJsonSnapshot('blogs', clean);
-  if (typeof window !== 'undefined') {
+  const changed = writeLocalJsonSnapshot('blogs', clean);
+  if (changed && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('blog_posts_updated', { detail: clean }));
   }
 }
@@ -1167,6 +1186,7 @@ export async function fetchBlogsFromBlob(options?: { includeArchived?: boolean }
       }
       const sorted = sortBlogsByRecency(cleanBlogs(rawItems));
       hasHydratedBlogs = true;
+      lastContentFetchMap.set('blogs', Date.now());
       await saveStoredBlogs(sorted);
       blogCallbacks.forEach((fn) => {
         try {
@@ -1285,8 +1305,8 @@ export function getStoredExperiences(): any[] {
 export async function saveStoredExperiences(newExps: any[]): Promise<void> {
   const clean = sortExperiencesByRecency(cleanExperiences(newExps || []));
   memoryExperiences = clean;
-  writeLocalJsonSnapshot('experiences', clean);
-  if (typeof window !== 'undefined') {
+  const changed = writeLocalJsonSnapshot('experiences', clean);
+  if (changed && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('user_experiences_updated', { detail: clean }));
   }
 }
@@ -1312,6 +1332,7 @@ export async function fetchExperiencesFromBlob(options?: { includeArchived?: boo
       }
       const sorted = sortExperiencesByRecency(cleanExperiences(rawItems));
       hasHydratedExperiences = true;
+      lastContentFetchMap.set('experiences', Date.now());
       await saveStoredExperiences(sorted);
       experienceCallbacks.forEach((fn) => {
         try {
@@ -1466,7 +1487,7 @@ function registerCrossDeviceFocusSync(): void {
   const maybeRefresh = () => {
     if (document.visibilityState && document.visibilityState !== 'visible') return;
     const now = Date.now();
-    if (now - lastFocusSyncAt < 20000) return;
+    if (now - lastFocusSyncAt < 180000) return;
     lastFocusSyncAt = now;
 
     if (settingsCallbacks.size > 0 || cvCallbacks.size > 0) {

@@ -1,4 +1,5 @@
 import { resolveImageUrl } from './imageResolver';
+import { getOptimalImageConcurrency } from './devicePerformance';
 
 interface CachedDims {
   width: number;
@@ -9,12 +10,15 @@ const loadedUrls = new Set<string>();
 const cachedDimensions = new Map<string, CachedDims>();
 const listeners = new Map<string, Set<(dims?: CachedDims) => void>>();
 
-const DIMS_STORAGE_KEY = 'portfolio_image_dims_cache';
+const DIMS_STORAGE_KEY = 'portfolio_image_dims_cache_v1';
 
-// Hydrate known dimensions once from sessionStorage
+// Hydrate known dimensions once from localStorage (fallback sessionStorage)
 if (typeof window !== 'undefined') {
   try {
-    const raw = sessionStorage.getItem(DIMS_STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(DIMS_STORAGE_KEY) ||
+      window.sessionStorage.getItem(DIMS_STORAGE_KEY) ||
+      window.sessionStorage.getItem('portfolio_image_dims_cache');
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
@@ -36,18 +40,26 @@ if (typeof window !== 'undefined') {
   } catch {}
 }
 
+let persistDimsTimer: ReturnType<typeof setTimeout> | null = null;
 function persistDimsCache(): void {
   if (typeof window === 'undefined') return;
-  try {
-    const obj: Record<string, CachedDims> = {};
-    let count = 0;
-    for (const [k, v] of cachedDimensions.entries()) {
-      obj[k] = v;
-      count++;
-      if (count >= 120) break;
-    }
-    sessionStorage.setItem(DIMS_STORAGE_KEY, JSON.stringify(obj));
-  } catch {}
+  if (persistDimsTimer) return;
+  persistDimsTimer = setTimeout(() => {
+    persistDimsTimer = null;
+    try {
+      const entries = Array.from(cachedDimensions.entries()).slice(-180);
+      const obj: Record<string, CachedDims> = {};
+      for (const [k, v] of entries) {
+        obj[k] = v;
+      }
+      const serialized = JSON.stringify(obj);
+      try {
+        window.localStorage.setItem(DIMS_STORAGE_KEY, serialized);
+      } catch {
+        window.sessionStorage.setItem(DIMS_STORAGE_KEY, serialized);
+      }
+    } catch {}
+  }, 150);
 }
 
 export function normalizeCacheKey(url?: string | null): string {
@@ -138,6 +150,7 @@ export async function preloadPortfolioImagesFast(
 ): Promise<void> {
   if (typeof window === 'undefined') return;
 
+  const effectiveConcurrency = getOptimalImageConcurrency(concurrency);
   const queue: string[] = [];
   const seen = new Set<string>();
 
@@ -192,6 +205,6 @@ export async function preloadPortfolioImagesFast(
     }
   };
 
-  const workers = Array.from({ length: Math.min(concurrency, queue.length) }, () => worker());
+  const workers = Array.from({ length: Math.min(effectiveConcurrency, queue.length) }, () => worker());
   await Promise.all(workers);
 }

@@ -37,10 +37,12 @@ function isValidPaletteObject(val: unknown): val is DominantGradientPalette {
   );
 }
 
-// Hydrate precomputed palettes from sessionStorage once on module load
+// Hydrate precomputed palettes from localStorage (fallback sessionStorage) once on module load
 if (typeof window !== 'undefined') {
   try {
-    const raw = sessionStorage.getItem(PALETTE_STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(PALETTE_STORAGE_KEY) ||
+      window.sessionStorage.getItem(PALETTE_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
@@ -61,14 +63,17 @@ function schedulePersistPalettes(): void {
   persistTimer = setTimeout(() => {
     persistTimer = null;
     try {
+      const entries = Array.from(paletteCache.entries()).slice(-160);
       const obj: Record<string, DominantGradientPalette> = {};
-      let count = 0;
-      for (const [k, v] of paletteCache.entries()) {
+      for (const [k, v] of entries) {
         obj[k] = v;
-        count++;
-        if (count >= 160) break;
       }
-      sessionStorage.setItem(PALETTE_STORAGE_KEY, JSON.stringify(obj));
+      const serialized = JSON.stringify(obj);
+      try {
+        window.localStorage.setItem(PALETTE_STORAGE_KEY, serialized);
+      } catch {
+        window.sessionStorage.setItem(PALETTE_STORAGE_KEY, serialized);
+      }
     } catch {}
   }, 150);
 }

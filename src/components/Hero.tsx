@@ -147,6 +147,7 @@ export default function Hero() {
               className="w-full h-full object-contain object-bottom select-none bg-transparent border-0 shadow-none outline-none filter drop-shadow-md"
               fetchPriority="high"
               loading="eager"
+              decoding="async"
               onError={handleHeroImgError}
             />
           </div>
@@ -220,6 +221,7 @@ export default function Hero() {
                 className="w-full h-full object-contain object-bottom select-none bg-transparent border-0 shadow-none outline-none filter drop-shadow-xl transition-transform duration-500 hover:scale-[1.01]"
                 fetchPriority="high"
                 loading="eager"
+                decoding="async"
                 onError={handleHeroImgError}
               />
             </div>
