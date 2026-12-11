@@ -692,3 +692,27 @@ html[data-low-spec="true"] .animate-shimmer {
       transparent 86%
     );
 }
+
+/* =========================================================================
+   PUBLIC CONTENT PROTECTION (LOCK BROWSER IMAGE DOWNLOAD OUTSIDE ADMIN MODE)
+   ========================================================================= */
+html:not([data-admin-mode="true"]) img,
+html:not([data-admin-mode="true"]) picture,
+html:not([data-admin-mode="true"]) video,
+html:not([data-admin-mode="true"]) canvas,
+html:not([data-admin-mode="true"]) object {
+  pointer-events: none !important;
+  -webkit-touch-callout: none !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-user-drag: none !important;
+  user-drag: none !important;
+}
+
+html:not([data-admin-mode="true"]) [data-protected-media="true"] {
+  -webkit-touch-callout: none !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-user-drag: none !important;
+}
+

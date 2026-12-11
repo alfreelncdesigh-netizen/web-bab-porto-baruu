@@ -14,11 +14,12 @@ import {
   deleteExperienceFromBlob
 } from '../lib/contentStorage';
 import { SiteSettings } from '../types/site';
-import { Plus, Trash2, Edit2, Check, X, Image as ImageIcon, UploadCloud, Archive, Loader2, AlertCircle, Handshake, Upload, ChevronLeft, ChevronRight, Link as LinkIcon } from 'lucide-react';
+import { Plus, Trash2, Edit2, Check, X, Image as ImageIcon, UploadCloud, Archive, Loader2, AlertCircle, Handshake, Upload, ChevronLeft, ChevronRight, Link as LinkIcon, Download } from 'lucide-react';
 import { compressAndUpload, ensurePersistedAssetUrl } from '../lib/storageUploader';
 import { resolveImageUrl, handleImageError } from '../lib/imageResolver';
 import { recordCollaboratorActivity } from '../lib/collaboratorLogger';
 import { useAdminSaveState } from '../hooks/useAdminSaveState';
+import { downloadMediaInAdmin } from '../lib/contentProtection';
 
 export default function ExperienceAdmin() {
   const [experiences, setExperiences] = useState<any[]>(() => getStoredExperiences());
@@ -685,14 +686,31 @@ export default function ExperienceAdmin() {
                             )}
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => removeImage(idx)}
-                            className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 dark:bg-red-950/50 dark:hover:bg-red-900 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/50 transition-colors cursor-pointer"
-                            title="Hapus foto ini"
-                          >
-                            <Trash2 size={13} />
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await downloadMediaInAdmin(img, `${editingItem.header || 'pengalaman'}-${idx + 1}`);
+                                  showToast(`Foto ${idx + 1} berhasil diunduh.`);
+                                } catch (err: any) {
+                                  showToast(err?.message || 'Gagal mengunduh foto.', 'error');
+                                }
+                              }}
+                              className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900/50 transition-colors cursor-pointer"
+                              title="Unduh foto ini (Admin)"
+                            >
+                              <Download size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeImage(idx)}
+                              className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 dark:bg-red-950/50 dark:hover:bg-red-900 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/50 transition-colors cursor-pointer"
+                              title="Hapus foto ini"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );

@@ -18,6 +18,10 @@ import ordersHandler from './api/orders';
 import mediaCacheHandler from './api/media-cache';
 import ogImageHandler from './api/og-image';
 import {
+  applyHotlinkProtectionHeaders,
+  evaluateHotlinkRequest,
+} from './api/_lib/hotlinkGuard';
+import {
   DEFAULT_PUBLIC_ORIGIN,
   injectOgMetaIntoHtml,
 } from './api/_lib/ogMeta';
@@ -198,9 +202,22 @@ const getFirestoreRestDocUrl = (collection: string, docId: string): string => {
   return `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/${FIRESTORE_DATABASE_ID}/documents/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}?key=${FIREBASE_API_KEY}`;
 };
 
+const hotlinkProtectedStaticMiddleware = (req: Request, res: Response, next: NextFunction): void => {
+  const check = evaluateHotlinkRequest(req);
+  if (!check.allowed) {
+    res.status(403).json({
+      error: check.reason || 'Hotlink tidak diizinkan: Gambar ini hanya dapat ditampilkan di situs resmi.',
+      code: 'HOTLINK_BLOCKED',
+    });
+    return;
+  }
+  applyHotlinkProtectionHeaders(res, check.corsOrigin);
+  next();
+};
+
 // Auto-recovery & self-healing untuk file upload: jika file hilang dari disk lokal (misal setelah restart instance),
 // ambil dataUrl dari Firestore uploadedMedia atau uploads-registry.json, tulis kembali ke disk, dan sajikan langsung!
-app.get('/uploads/:filename', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+app.get('/uploads/:filename', hotlinkProtectedStaticMiddleware, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   const filename = path.basename(req.params.filename);
   const filePath = path.join(uploadsDir, filename);
 
@@ -262,7 +279,6 @@ app.get('/uploads/:filename', async (req: Request, res: Response, next: NextFunc
         try {
           const srcBuf = fs.readFileSync(path.join(uploadsDir, existingCover));
           fs.writeFileSync(filePath, srcBuf);
-          res.setHeader('Access-Control-Allow-Origin', '*');
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           res.setHeader('Content-Type', existingCover.endsWith('.png') ? 'image/png' : 'image/webp');
           res.status(200).send(srcBuf);
@@ -278,7 +294,6 @@ app.get('/uploads/:filename', async (req: Request, res: Response, next: NextFunc
         try {
           const pBuf = fs.readFileSync(fallbackPromo);
           fs.writeFileSync(filePath, pBuf);
-          res.setHeader('Access-Control-Allow-Origin', '*');
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           res.setHeader('Content-Type', 'image/jpeg');
           res.status(200).send(pBuf);
@@ -293,7 +308,6 @@ app.get('/uploads/:filename', async (req: Request, res: Response, next: NextFunc
       const buffer = Buffer.from(cleanBase64, 'base64');
       if (buffer.length > 0) {
         fs.writeFileSync(filePath, buffer);
-        res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         res.setHeader('Content-Type', mimeType);
         res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -359,7 +373,7 @@ async function recoverMediaFromRegistryOrFirestore(filename: string): Promise<{ 
 }
 
 // Auto-recovery & serving untuk aset gambar Pengalaman di /assets/experiences/:filename
-app.get('/assets/experiences/:filename', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+app.get('/assets/experiences/:filename', hotlinkProtectedStaticMiddleware, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   const filename = path.basename(req.params.filename);
   const assetPath = path.join(experienceAssetsDir, filename);
 
@@ -378,7 +392,6 @@ app.get('/assets/experiences/:filename', async (req: Request, res: Response, nex
       else if (filename.endsWith('.pdf')) mime = 'application/pdf';
       else if (filename.endsWith('.png')) mime = 'image/png';
       else if (filename.endsWith('.jpg') || filename.endsWith('.jpeg')) mime = 'image/jpeg';
-      res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       res.setHeader('Content-Type', mime);
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -393,7 +406,6 @@ app.get('/assets/experiences/:filename', async (req: Request, res: Response, nex
       const buffer = Buffer.from(cleanBase64, 'base64');
       if (buffer.length > 0) {
         fs.writeFileSync(assetPath, buffer);
-        res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         res.setHeader('Content-Type', recovered.mimeType);
         res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -408,11 +420,10 @@ app.get('/assets/experiences/:filename', async (req: Request, res: Response, nex
   next();
 });
 
-app.use('/assets/experiences', express.static(experienceAssetsDir, {
+app.use('/assets/experiences', hotlinkProtectedStaticMiddleware, express.static(experienceAssetsDir, {
   maxAge: '1y',
   immutable: true,
   setHeaders: (res, filePath) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     if (/\.svg$/i.test(filePath)) {
@@ -427,7 +438,6 @@ app.use('/assets', express.static(path.join(publicDir, 'assets'), {
   immutable: true,
   acceptRanges: true,
   setHeaders: (res, filePath) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     if (/\.mp4$/i.test(filePath)) {
@@ -438,12 +448,11 @@ app.use('/assets', express.static(path.join(publicDir, 'assets'), {
   }
 }));
 
-// Static serving for user uploads
-app.use('/uploads', express.static(uploadsDir, {
+// Static serving for user uploads (hotlink protected)
+app.use('/uploads', hotlinkProtectedStaticMiddleware, express.static(uploadsDir, {
   maxAge: '1y',
   immutable: true,
   setHeaders: (res, filePath) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     if (/\.svg$/i.test(filePath)) {
@@ -452,11 +461,10 @@ app.use('/uploads', express.static(uploadsDir, {
   }
 }));
 
-app.use('/images', express.static(path.join(publicDir, 'images'), {
+app.use('/images', hotlinkProtectedStaticMiddleware, express.static(path.join(publicDir, 'images'), {
   maxAge: '1y',
   immutable: true,
   setHeaders: (res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.setHeader('X-Content-Type-Options', 'nosniff');
   }
@@ -1167,6 +1175,11 @@ app.all('/api/site-settings', (req: Request, res: Response): void => {
 
 app.all('/api/cv', (req: Request, res: Response): void => {
   req.query = { ...(req.query || {}), resource: 'cv' };
+  void siteSettingsHandler(req as any, res);
+});
+
+app.all('/api/private-gallery', (req: Request, res: Response): void => {
+  req.query = { ...(req.query || {}), resource: 'private-gallery' };
   void siteSettingsHandler(req as any, res);
 });
 

@@ -3,7 +3,7 @@ import ArchiveMoveModal from './ArchiveMoveModal';
 import ConfirmModal from './ConfirmModal';
 import { motion } from 'motion/react';
 import { Project, categories } from '../types/project';
-import { Edit, Trash, EyeOff, Eye, Plus, X, Check, Upload, Loader2, Link as LinkIcon, Archive, AlertCircle, Handshake } from 'lucide-react';
+import { Edit, Trash, EyeOff, Eye, Plus, X, Check, Upload, Loader2, Link as LinkIcon, Archive, AlertCircle, Handshake, Download } from 'lucide-react';
 import { 
   getStoredProjects, 
   saveStoredProjects, 
@@ -21,6 +21,7 @@ import { resolveImageUrl, handleImageError } from '../lib/imageResolver';
 import { compressAndUpload, ensurePersistedAssetUrl, validatePortfolioImageFile, uploadPortfolioImageToVercelBlob } from '../lib/storageUploader';
 import { recordCollaboratorActivity } from '../lib/collaboratorLogger';
 import { useAdminSaveState } from '../hooks/useAdminSaveState';
+import { downloadMediaInAdmin, downloadGalleryInAdmin } from '../lib/contentProtection';
 
 export default function PortfolioAdmin() {
   const [projects, setProjects] = useState<Project[]>(() => getStoredProjects());
@@ -554,22 +555,40 @@ export default function PortfolioAdmin() {
                   Gambar Karya (Otomatis WebP &lt; 300 KB)
                 </label>
                 {editingProject.image && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUploadError(null);
-                      setEditingProject({
-                        ...editingProject,
-                        image: '',
-                        images: [],
-                        imageWidth: undefined,
-                        imageHeight: undefined
-                      });
-                    }}
-                    className="text-red-500 text-[10px] hover:underline"
-                  >
-                    Hapus Gambar
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const allUrls = [editingProject.image, ...(editingProject.images || [])];
+                          const count = await downloadGalleryInAdmin(editingProject.title || 'karya', allUrls);
+                          showToast(count > 1 ? `${count} gambar karya berhasil diunduh.` : 'Gambar karya berhasil diunduh.');
+                        } catch (err: any) {
+                          showToast(err?.message || 'Gagal mengunduh gambar karya.', 'error');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 text-[10px] font-semibold hover:underline cursor-pointer"
+                    >
+                      <Download size={12} />
+                      <span>{(editingProject.images?.length || 0) > 1 ? `Unduh Semua (${editingProject.images!.length})` : 'Unduh Gambar'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUploadError(null);
+                        setEditingProject({
+                          ...editingProject,
+                          image: '',
+                          images: [],
+                          imageWidth: undefined,
+                          imageHeight: undefined
+                        });
+                      }}
+                      className="text-red-500 text-[10px] hover:underline cursor-pointer"
+                    >
+                      Hapus Gambar
+                    </button>
+                  </div>
                 )}
               </div>
               <div
@@ -653,6 +672,43 @@ export default function PortfolioAdmin() {
                   className="w-full bg-transparent border-b border-zinc-300 dark:border-zinc-800/50 py-1.5 text-[10px] md:text-xs focus:border-black dark:focus:border-sky-400 outline-none transition-colors text-black dark:text-white placeholder-zinc-400"
                 />
               </div>
+              {editingProject.images && editingProject.images.length > 1 && (
+                <div className="mt-3 pt-3 border-t border-zinc-200/70 dark:border-zinc-800/70">
+                  <span className="text-[10px] font-semibold text-zinc-600 dark:text-zinc-400 block mb-2">
+                    Galeri Gambar Karya ({editingProject.images.length}) — Klik ikon unduh per gambar:
+                  </span>
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                    {editingProject.images.map((imgUrl, idx) => (
+                      <div
+                        key={`${imgUrl}-${idx}`}
+                        className="relative w-14 h-14 rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-900 shrink-0 group/gal"
+                      >
+                        <img
+                          src={resolveImageUrl(imgUrl)}
+                          alt={`Gambar ${idx + 1}`}
+                          className="w-full h-full object-cover"
+                          onError={handleImageError}
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await downloadMediaInAdmin(imgUrl, `${editingProject.title || 'karya'}-${idx + 1}`);
+                              showToast(`Gambar ${idx + 1} berhasil diunduh.`);
+                            } catch (err: any) {
+                              showToast(err?.message || 'Gagal mengunduh gambar.', 'error');
+                            }
+                          }}
+                          title={`Unduh Gambar ${idx + 1}`}
+                          className="absolute inset-0 bg-black/55 opacity-0 group-hover/gal:opacity-100 transition-opacity flex items-center justify-center text-white cursor-pointer"
+                        >
+                          <Download size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -903,7 +959,7 @@ export default function PortfolioAdmin() {
                 </div>
 
                 {/* Mobile Action Buttons Bar */}
-                <div className="pt-2.5 border-t border-zinc-100 dark:border-zinc-800/60 grid grid-cols-4 gap-2">
+                <div className="pt-2.5 border-t border-zinc-100 dark:border-zinc-800/60 grid grid-cols-5 gap-1.5">
                   <button
                     onClick={() => {
                       resetSaveState();
@@ -914,40 +970,56 @@ export default function PortfolioAdmin() {
                       setUploadError(null);
                       setEditingProject(project);
                     }}
-                    className="flex items-center justify-center gap-1.5 py-2.5 bg-zinc-100 dark:bg-zinc-800 hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black rounded-xl text-xs font-semibold text-black dark:text-white transition-all active:scale-95"
+                    className="flex items-center justify-center gap-1 py-2.5 bg-zinc-100 dark:bg-zinc-800 hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black rounded-xl text-xs font-semibold text-black dark:text-white transition-all active:scale-95"
                     title="Edit Karya"
                   >
-                    <Edit size={14} />
-                    <span className="text-[11px]">Edit</span>
+                    <Edit size={13} />
+                    <span className="text-[10px]">Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const count = await downloadGalleryInAdmin(project.title || 'karya', [project.image, ...(project.images || [])]);
+                        showToast(count > 1 ? `${count} gambar "${project.title}" berhasil diunduh.` : `Gambar "${project.title}" berhasil diunduh.`);
+                      } catch (err: any) {
+                        showToast(err?.message || 'Gagal mengunduh karya.', 'error');
+                      }
+                    }}
+                    className="flex items-center justify-center gap-1 py-2.5 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white rounded-xl text-xs font-semibold transition-all active:scale-95"
+                    title="Unduh Karya (Admin)"
+                  >
+                    <Download size={13} />
+                    <span className="text-[10px]">Unduh</span>
                   </button>
                   <button
                     onClick={() => setArchiveItemId(project.id.toString())}
-                    className="flex items-center justify-center gap-1.5 py-2.5 bg-zinc-100 dark:bg-zinc-800 hover:bg-blue-600 hover:text-white rounded-xl text-xs font-semibold text-zinc-700 dark:text-zinc-300 transition-all active:scale-95"
+                    className="flex items-center justify-center gap-1 py-2.5 bg-zinc-100 dark:bg-zinc-800 hover:bg-blue-600 hover:text-white rounded-xl text-xs font-semibold text-zinc-700 dark:text-zinc-300 transition-all active:scale-95"
                     title="Arsipkan"
                   >
-                    <Archive size={14} />
-                    <span className="text-[11px]">Arsip</span>
+                    <Archive size={13} />
+                    <span className="text-[10px]">Arsip</span>
                   </button>
                   <button
                     disabled={Boolean(togglingDraftIds[project.id.toString()])}
                     onClick={() => handleToggleDraft(project)}
-                    className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-semibold transition-all active:scale-95 disabled:opacity-50 ${
+                    className={`flex items-center justify-center gap-1 py-2.5 rounded-xl text-xs font-semibold transition-all active:scale-95 disabled:opacity-50 ${
                       project.draft
                         ? 'bg-zinc-800 text-white dark:bg-zinc-700'
                         : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300'
                     }`}
                     title={project.draft ? 'Publikasikan' : 'Jadikan Draft'}
                   >
-                    {project.draft ? <EyeOff size={14} /> : <Eye size={14} />}
-                    <span className="text-[11px]">{project.draft ? 'Publik' : 'Draft'}</span>
+                    {project.draft ? <EyeOff size={13} /> : <Eye size={13} />}
+                    <span className="text-[10px]">{project.draft ? 'Publik' : 'Draft'}</span>
                   </button>
                   <button
                     onClick={() => handleDelete(project)}
-                    className="flex items-center justify-center gap-1.5 py-2.5 bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 hover:bg-red-600 hover:text-white rounded-xl text-xs font-semibold transition-all active:scale-95"
+                    className="flex items-center justify-center gap-1 py-2.5 bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 hover:bg-red-600 hover:text-white rounded-xl text-xs font-semibold transition-all active:scale-95"
                     title="Hapus"
                   >
-                    <Trash size={14} />
-                    <span className="text-[11px]">Hapus</span>
+                    <Trash size={13} />
+                    <span className="text-[10px]">Hapus</span>
                   </button>
                 </div>
               </div>
@@ -1002,6 +1074,21 @@ export default function PortfolioAdmin() {
                     </td>
                     <td className="p-4 md:p-5 text-zinc-600 dark:text-zinc-400">{project.category}</td>
                     <td className="p-4 md:p-5 flex justify-end gap-2 items-center">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const count = await downloadGalleryInAdmin(project.title || 'karya', [project.image, ...(project.images || [])]);
+                            showToast(count > 1 ? `${count} gambar "${project.title}" berhasil diunduh.` : `Gambar "${project.title}" berhasil diunduh.`);
+                          } catch (err: any) {
+                            showToast(err?.message || 'Gagal mengunduh karya.', 'error');
+                          }
+                        }}
+                        className="w-9 h-9 flex items-center justify-center bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white rounded-xl transition-all active:scale-95 cursor-pointer shadow-2xs"
+                        title="Unduh Gambar Karya (Admin)"
+                      >
+                        <Download size={14} />
+                      </button>
                       <button
                         onClick={() => {
                           resetSaveState();

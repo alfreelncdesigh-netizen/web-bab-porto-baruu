@@ -12,7 +12,8 @@ import {
   RefreshCw, 
   AlertCircle,
   Trash2,
-  Link as LinkIcon
+  Link as LinkIcon,
+  Download
 } from 'lucide-react';
 import { SiteSettings, defaultSettings, PromoPosterItem } from '../types/site';
 import { getStoredSettings, saveStoredSettings, fetchSettingsFromBlob } from '../lib/contentStorage';
@@ -20,6 +21,7 @@ import { NAMA_COOKIE_RIWAYAT, setCookie, deleteCookie, getCookie } from './Promo
 import { uploadImageToStorage, base64ToBlob, recordMediaPermanently, ensurePersistedAssetUrl } from '../lib/storageUploader';
 import { resolveImageUrl, handleImageError } from '../lib/imageResolver';
 import { useAdminSaveState } from '../hooks/useAdminSaveState';
+import { downloadMediaInAdmin } from '../lib/contentProtection';
 
 const createDefaultSlots = (): PromoPosterItem[] => [
   { id: 'poster-1', title: 'Promo Diskon Desain Grafis', image: '', ctaText: 'Ambil Diskon', link: '#store', active: true },
@@ -490,9 +492,9 @@ export default function PromoAdmin() {
                     )}
                   </div>
 
-                  {/* Input URL Gambar Alternatif */}
-                  <div className="mt-2.5">
-                    <div className="relative flex items-center">
+                  {/* Input URL Gambar Alternatif & Tombol Unduh Admin */}
+                  <div className="mt-2.5 flex items-center gap-2">
+                    <div className="relative flex items-center flex-1">
                       <LinkIcon size={12} className="absolute left-2.5 text-zinc-400" />
                       <input
                         type="text"
@@ -502,6 +504,18 @@ export default function PromoAdmin() {
                         className="w-full bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-700/60 pl-7 pr-3 py-1.5 text-[11px] focus:border-black dark:focus:border-white outline-none rounded-xl text-black dark:text-white"
                       />
                     </div>
+                    {poster.image && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          downloadMediaInAdmin(poster.image, poster.title || `promo-poster-${slotNumber}`).catch(() => {});
+                        }}
+                        title="Unduh Gambar Poster (Admin)"
+                        className="p-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900/50 shrink-0 cursor-pointer transition-colors"
+                      >
+                        <Download size={14} />
+                      </button>
+                    )}
                   </div>
                 </div>
 

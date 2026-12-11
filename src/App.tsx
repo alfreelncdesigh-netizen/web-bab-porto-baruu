@@ -13,6 +13,7 @@ import Blog from './components/Blog';
 import SectionInsight from './components/SectionInsight';
 import Stats from './components/Stats';
 import Experience from './components/Experience';
+import PrivateGallery from './components/PrivateGallery';
 import AdminDashboard from './components/AdminDashboard';
 import PromoPosterWidget from './components/PromoPosterWidget';
 import CookieBanner from './components/CookieBanner';
@@ -32,6 +33,7 @@ import heroAlbiImg from './assets/images/hero-albi.png';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import IntroVideoSplash from './components/IntroVideoSplash';
 import { getStoredCookieConsent } from './lib/cookies';
+import { installContentProtection, setAdminModeAttribute } from './lib/contentProtection';
 
 const skeletonGradient = "animate-shimmer";
 const skeletonCard = "bg-white/80 dark:bg-zinc-900/60 border border-zinc-200/60 dark:border-zinc-800/60";
@@ -240,7 +242,7 @@ const SectionDivider = () => (
 );
 
 export default function App() {
-  const [view, setView] = useState<'home' | 'about' | 'portfolio' | 'store' | 'contact' | 'blog' | 'insight' | 'admin' | 'cv' | 'stats' | 'experience'>('home');
+  const [view, setView] = useState<'home' | 'about' | 'portfolio' | 'store' | 'contact' | 'blog' | 'insight' | 'admin' | 'cv' | 'stats' | 'experience' | 'privateGallery'>('home');
   const [isAppLoading, setIsAppLoading] = useState(true);
   const [showIntro, setShowIntro] = useState<boolean>(true);
   const [introThreeSecondsElapsed, setIntroThreeSecondsElapsed] = useState<boolean>(false);
@@ -305,7 +307,13 @@ export default function App() {
   const isLockedInAdminRef = useRef(isLockedInAdmin);
   useEffect(() => {
     isLockedInAdminRef.current = isLockedInAdmin;
+    setAdminModeAttribute(isLockedInAdmin);
   }, [isLockedInAdmin]);
+
+  useEffect(() => {
+    setAdminModeAttribute(isLockedInAdminRef.current);
+    return installContentProtection();
+  }, []);
 
   const handleSetView = (newView: any) => {
     // Saat sedang berada di dalam Mode Admin (terautentikasi), tetap kunci di halaman admin sampai klik "Keluar dari Admin"
@@ -329,8 +337,11 @@ export default function App() {
   useEffect(() => {
     const handleHash = () => {
       const rawHash = window.location.hash.replace('#', '').trim();
-      const validViews = ['about', 'portfolio', 'store', 'contact', 'blog', 'insight', 'admin', 'cv', 'stats', 'experience'];
-      if (validViews.includes(rawHash)) {
+      const validViews = ['about', 'portfolio', 'store', 'contact', 'blog', 'insight', 'admin', 'cv', 'stats', 'experience', 'privateGallery'];
+      if (rawHash === 'private-gallery') {
+        setIsSecondHalfLoaded(true);
+        setView('privateGallery');
+      } else if (validViews.includes(rawHash)) {
         setIsSecondHalfLoaded(true);
         setView(rawHash as any);
       }
@@ -417,6 +428,12 @@ export default function App() {
         description: 'Data statistik kunjungan dan ringkasan aktivitas portofolio desain minimalis.',
         image: heroImage,
         hash: '#stats',
+      },
+      privateGallery: {
+        title: 'Galeri Privat Berpassword – Alfreelnc Design',
+        description: 'Akses privat terenkripsi untuk link Google Drive dan gambar langsung dengan proteksi password.',
+        image: heroImage,
+        hash: '#private-gallery',
       },
       admin: {
         title: 'Admin Dashboard – Portofolio Desain Minimalis',
@@ -857,6 +874,20 @@ export default function App() {
                 transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}
               >
                 <CvDetail />
+              </motion.div>
+            )}
+
+            {view === 'privateGallery' && (
+              <motion.div
+                key="privateGallery"
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}
+              >
+                <div className="min-h-screen">
+                  <PrivateGallery />
+                </div>
               </motion.div>
             )}
 

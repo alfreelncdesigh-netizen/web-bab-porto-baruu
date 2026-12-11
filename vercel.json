@@ -30,6 +30,9 @@
     },
     "api/stats.ts": {
       "includeFiles": "{firebase-applet-config.json}"
+    },
+    "api/media-cache.ts": {
+      "includeFiles": "{public/assets/aistudio/logo_text_putih_60d2d29e.png,public/assets/aistudio/logo_text_hitam_b7dab56d.png,firebase-applet-config.json}"
     }
   },
   "rewrites": [
@@ -44,6 +47,10 @@
     {
       "source": "/api/cv",
       "destination": "/api/site-settings?resource=cv"
+    },
+    {
+      "source": "/api/private-gallery",
+      "destination": "/api/site-settings?resource=private-gallery"
     },
     {
       "source": "/api/(.*)",
@@ -90,6 +97,10 @@
         {
           "key": "Cache-Control",
           "value": "public, max-age=31536000, immutable"
+        },
+        {
+          "key": "Cross-Origin-Resource-Policy",
+          "value": "same-site"
         }
       ]
     },
@@ -99,6 +110,23 @@
         {
           "key": "Cache-Control",
           "value": "public, max-age=31536000, immutable"
+        },
+        {
+          "key": "Cross-Origin-Resource-Policy",
+          "value": "same-site"
+        }
+      ]
+    },
+    {
+      "source": "/assets/experiences/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        },
+        {
+          "key": "Cross-Origin-Resource-Policy",
+          "value": "same-site"
         }
       ]
     },
@@ -126,6 +154,10 @@
         {
           "key": "Access-Control-Allow-Origin",
           "value": "*"
+        },
+        {
+          "key": "Cross-Origin-Resource-Policy",
+          "value": "cross-origin"
         },
         {
           "key": "Cache-Control",

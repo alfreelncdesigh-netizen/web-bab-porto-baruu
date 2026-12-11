@@ -198,6 +198,94 @@ export function resolveImageUrl(url?: string | null): string {
   return sanitized;
 }
 
+export function unwrapOriginalMediaUrl(url?: string | null): string {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim().replace(/&amp;/g, '&');
+  if (!trimmed) return '';
+
+  if (trimmed.startsWith('/api/media-cache?') || trimmed.includes('/api/media-cache?')) {
+    try {
+      const originBase = typeof window !== 'undefined' ? window.location.origin : 'https://alfreelncdesign.vercel.app';
+      const parsed = new URL(trimmed, originBase);
+      if (parsed.pathname === '/api/media-cache') {
+        const innerUrl = parsed.searchParams.get('url');
+        if (innerUrl) {
+          return sanitizeMediaUrl(innerUrl) || innerUrl;
+        }
+      }
+    } catch {}
+  }
+
+  return sanitizeMediaUrl(trimmed) || trimmed;
+}
+
+export function isWatermarkProxiedUrl(url?: string | null): boolean {
+  if (!url || typeof url !== 'string') return false;
+  return url.includes('/api/media-cache?') && /(?:^|[?&])wm=1(?:&|$)/.test(url);
+}
+
+/**
+ * Mengarahkan URL gambar karya publik melalui /api/media-cache?url=...&wm=1
+ * agar dilindungi oleh hotlink protection dan otomatis tersemat watermark logo 20% di sisi server.
+ */
+export function resolveProtectedArtworkUrl(url?: string | null): string {
+  const resolved = resolveImageUrl(url);
+  if (
+    !resolved ||
+    resolved === FALLBACK_IMAGE ||
+    resolved === LOADING_IMAGE ||
+    resolved.startsWith('data:') ||
+    resolved.startsWith('blob:')
+  ) {
+    return resolved;
+  }
+
+  // Biarkan aset UI internal (logo navbar, ikon medsos, favicon) tetap langsung
+  if (
+    resolved.startsWith('/assets/aistudio/') ||
+    resolved.startsWith('/pwa-') ||
+    resolved.startsWith('/favicon') ||
+    resolved.startsWith('/og-image')
+  ) {
+    return resolved;
+  }
+
+  const lowerPath = resolved.split('?')[0].toLowerCase();
+  if (
+    lowerPath.endsWith('.pdf') ||
+    lowerPath.endsWith('.ai') ||
+    lowerPath.endsWith('.eps') ||
+    lowerPath.endsWith('.svg')
+  ) {
+    return resolved;
+  }
+
+  if (resolved.startsWith('/api/media-cache?')) {
+    try {
+      const originBase = typeof window !== 'undefined' ? window.location.origin : 'https://alfreelncdesign.vercel.app';
+      const parsed = new URL(resolved, originBase);
+      if (parsed.searchParams.has('privateId') || parsed.searchParams.get('raw') === '1') {
+        return resolved;
+      }
+      parsed.searchParams.set('wm', '1');
+      return `${parsed.pathname}${parsed.search}`;
+    } catch {
+      return resolved.includes('wm=1') ? resolved : `${resolved}&wm=1`;
+    }
+  }
+
+  if (
+    /^https?:\/\//i.test(resolved) ||
+    resolved.startsWith('/uploads/') ||
+    resolved.startsWith('/images/') ||
+    resolved.startsWith('/assets/experiences/')
+  ) {
+    return `/api/media-cache?url=${encodeURIComponent(resolved)}&wm=1`;
+  }
+
+  return resolved;
+}
+
 export function handleImageError(
   e?: React.SyntheticEvent<HTMLImageElement, Event> | Event | HTMLElement | any
 ) {

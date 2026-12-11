@@ -4,9 +4,10 @@ import { SiteSettings, defaultSettings, HeroBanner } from '../types/site';
 import { getStoredSettings, saveStoredSettings, fetchSettingsFromBlob } from '../lib/contentStorage';
 import { compressAndUpload, ensurePersistedAssetUrl } from '../lib/storageUploader';
 import { renderPdfFirstPageToImage } from '../lib/pdfHelper';
-import { Loader2, Check, Upload, Plus, Trash2, ArrowUp, ArrowDown, Eye, EyeOff, Tag, Image as ImageIcon } from 'lucide-react';
+import { Loader2, Check, Upload, Plus, Trash2, ArrowUp, ArrowDown, Eye, EyeOff, Tag, Image as ImageIcon, Download } from 'lucide-react';
 import { resolveImageUrl } from '../lib/imageResolver';
 import { useAdminSaveState } from '../hooks/useAdminSaveState';
+import { downloadMediaInAdmin } from '../lib/contentProtection';
 
 export default function SettingsAdmin() {
  const [settings, setSettings] = useState<SiteSettings>(() => getStoredSettings());
@@ -445,25 +446,42 @@ export default function SettingsAdmin() {
          <span>Terapkan</span>
         </button>
         {settings.heroImage && (
-         <button
-          type="button"
-          onClick={async () => {
-            const updated = { ...settings, heroImage: '__RESET_DEFAULT__', savedAt: Date.now() };
-            try {
-              await saveStoredSettings(updated);
-              const resetState = { ...settings, heroImage: defaultSettings.heroImage };
-              setSettings(resetState);
-              markSaved(resetState);
-              showToast('Foto utama beranda dikembalikan ke default bawaan.');
-            } catch (err: any) {
-              showToast(err?.message || 'Gagal mereset foto utama di Vercel Blob.', 'error');
-            }
-          }}
-          title="Reset gambar ke default bawaan"
-          className="p-2 text-xs text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-xl border border-red-200 dark:border-red-900/40 transition-colors shrink-0 cursor-pointer"
-         >
-          <Trash2 size={14} />
-         </button>
+         <>
+          <button
+           type="button"
+           onClick={async () => {
+             try {
+               await downloadMediaInAdmin(settings.heroImage, 'hero-beranda');
+               showToast('Foto utama beranda berhasil diunduh.');
+             } catch (err: any) {
+               showToast(err?.message || 'Gagal mengunduh gambar.', 'error');
+             }
+           }}
+           title="Unduh gambar utama (Admin)"
+           className="p-2 text-xs text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 rounded-xl border border-emerald-200 dark:border-emerald-900/40 transition-colors shrink-0 cursor-pointer"
+          >
+           <Download size={14} />
+          </button>
+          <button
+           type="button"
+           onClick={async () => {
+             const updated = { ...settings, heroImage: '__RESET_DEFAULT__', savedAt: Date.now() };
+             try {
+               await saveStoredSettings(updated);
+               const resetState = { ...settings, heroImage: defaultSettings.heroImage };
+               setSettings(resetState);
+               markSaved(resetState);
+               showToast('Foto utama beranda dikembalikan ke default bawaan.');
+             } catch (err: any) {
+               showToast(err?.message || 'Gagal mereset foto utama di Vercel Blob.', 'error');
+             }
+           }}
+           title="Reset gambar ke default bawaan"
+           className="p-2 text-xs text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-xl border border-red-200 dark:border-red-900/40 transition-colors shrink-0 cursor-pointer"
+          >
+           <Trash2 size={14} />
+          </button>
+         </>
         )}
        </div>
        <div className="flex items-center justify-between gap-2 mt-2">
@@ -575,6 +593,25 @@ export default function SettingsAdmin() {
             >
              {banner.active !== false ? <Eye size={14} /> : <EyeOff size={14} />}
             </button>
+
+            {/* Download Button */}
+            {banner.image && (
+             <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await downloadMediaInAdmin(banner.image, banner.title || `banner-${index + 1}`);
+                  showToast(`Banner #${index + 1} berhasil diunduh.`);
+                } catch (err: any) {
+                  showToast(err?.message || 'Gagal mengunduh gambar banner.', 'error');
+                }
+              }}
+              title="Unduh Gambar Banner (Admin)"
+              className="p-1.5 rounded-lg border border-emerald-200 dark:border-emerald-900/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 transition-colors cursor-pointer"
+             >
+              <Download size={14} />
+             </button>
+            )}
 
             {/* Delete Button */}
             <button
@@ -798,6 +835,25 @@ export default function SettingsAdmin() {
          </div>
         )}
        </div>
+       {settings.aboutImage && (
+        <div className="mt-2.5 flex justify-end">
+         <button
+          type="button"
+          onClick={async () => {
+            try {
+              await downloadMediaInAdmin(settings.aboutImage, 'profil-about');
+              showToast('Gambar profil berhasil diunduh.');
+            } catch (err: any) {
+              showToast(err?.message || 'Gagal mengunduh gambar profil.', 'error');
+            }
+          }}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 rounded-xl border border-emerald-200 dark:border-emerald-900/40 transition-colors cursor-pointer"
+         >
+          <Download size={13} />
+          <span>Unduh Gambar (Admin)</span>
+         </button>
+        </div>
+       )}
       </div>
      </div>
     </div>

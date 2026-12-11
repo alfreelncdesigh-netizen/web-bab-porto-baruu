@@ -17,12 +17,13 @@ import {
   AlertTriangle,
   RefreshCw
 } from 'lucide-react';
-import { resolveImageUrl, handleImageError } from '../lib/imageResolver';
+import { resolveImageUrl, resolveProtectedArtworkUrl, handleImageError } from '../lib/imageResolver';
 import {
   isImageAlreadyLoaded,
   markImageLoaded,
   preloadPortfolioImagesFast,
 } from '../lib/imageLoadCache';
+import ArtworkWatermark from './ArtworkWatermark';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useHideHeaderWhileOpen } from '../lib/overlayVisibility';
 import { 
@@ -86,14 +87,14 @@ export default function Experience() {
 
   const preloadExpImages = (urls: string[]) => {
     if (urls.length === 0) return;
-    preloadPortfolioImagesFast(urls, 4);
+    preloadPortfolioImagesFast(urls.map((u) => resolveProtectedArtworkUrl(u)), 4);
   };
 
   const handleOpenExp = (exp: any, initialImg?: string) => {
     const expImages = getExpImagesList(exp);
     preloadExpImages(expImages);
     const firstImg = initialImg || expImages[0] || '';
-    setIsModalPhotoLoaded(isImageAlreadyLoaded(firstImg));
+    setIsModalPhotoLoaded(isImageAlreadyLoaded(resolveProtectedArtworkUrl(firstImg)));
     setSelectedExp(exp);
     setImageAspectRatio(null);
     setActivePhotoUrl(firstImg);
@@ -169,12 +170,15 @@ export default function Experience() {
     if (!selectedExp || allExpImages.length <= 1) return;
     const prevIdx = (currentPhotoIndex - 1 + allExpImages.length) % allExpImages.length;
     const nextIdx = (currentPhotoIndex + 1) % allExpImages.length;
-    preloadPortfolioImagesFast([allExpImages[nextIdx], allExpImages[prevIdx]], 2);
+    preloadPortfolioImagesFast(
+      [resolveProtectedArtworkUrl(allExpImages[nextIdx]), resolveProtectedArtworkUrl(allExpImages[prevIdx])],
+      2
+    );
   }, [selectedExp, currentPhotoIndex, allExpImages]);
 
   useEffect(() => {
     if (!activePhotoUrl) return;
-    setIsModalPhotoLoaded(isImageAlreadyLoaded(activePhotoUrl));
+    setIsModalPhotoLoaded(isImageAlreadyLoaded(resolveProtectedArtworkUrl(activePhotoUrl)));
   }, [activePhotoUrl]);
 
   useEffect(() => {
@@ -436,7 +440,7 @@ export default function Experience() {
                                 title={`Foto ${thumbIdx + 1}`}
                               >
                                 <img
-                                  src={resolveImageUrl(thumbImg)}
+                                  src={resolveProtectedArtworkUrl(thumbImg)}
                                   alt=""
                                   className="w-full h-full object-cover"
                                   loading="lazy"
@@ -458,8 +462,11 @@ export default function Experience() {
 
                   {/* Image Gallery - Gambar Pertama */}
                   <div className="w-full md:w-1/2 flex items-center justify-center">
-                    {expImages.length > 0 && (
+                    {expImages.length > 0 && (() => {
+                      const mainCardSrc = resolveProtectedArtworkUrl(expImages[0]);
+                      return (
                       <div 
+                        data-protected-media="true"
                         onClick={(e) => {
                           e.stopPropagation();
                           handleOpenExp(exp, expImages[0]);
@@ -467,19 +474,21 @@ export default function Experience() {
                         className="relative rounded-xl md:rounded-2xl cursor-pointer group w-full max-w-md sm:max-w-lg md:max-w-none md:bg-transparent md:border-0 md:p-0 bg-zinc-100/90 dark:bg-zinc-900/90 border border-zinc-200/80 dark:border-zinc-800/80 p-1.5 sm:p-3 flex items-center justify-center overflow-hidden"
                       >
                         <img 
-                          src={resolveImageUrl(expImages[0])} 
+                          src={mainCardSrc} 
                           alt={exp.header} 
                           className="w-full h-auto max-h-[290px] sm:max-h-[380px] md:max-h-[460px] lg:max-h-[540px] xl:max-h-[600px] object-contain rounded-lg md:rounded-2xl shadow-xs md:shadow-md transition-transform duration-200 ease-out group-hover:scale-[1.02] block mx-auto" 
                           loading={idx < 2 ? 'eager' : 'lazy'}
                           decoding="async"
-                          referrerPolicy="no-referrer"
+                          referrerPolicy="strict-origin-when-cross-origin"
+                          draggable={false}
                           onLoad={(e) => {
                             if (e.currentTarget.naturalWidth > 0) {
-                              markImageLoaded(expImages[0], e.currentTarget.naturalWidth, e.currentTarget.naturalHeight);
+                              markImageLoaded(mainCardSrc, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight);
                             }
                           }}
                           onError={handleImageError}
                         />
+                        <ArtworkWatermark src={mainCardSrc} variant="card" />
                         {expImages.length > 1 && (
                           <div className="absolute top-2.5 right-2.5 z-10 px-2.5 py-1 rounded-full bg-black/80 text-white text-[10px] font-bold flex items-center gap-1.5 shadow-md border border-white/15">
                             <Camera className="w-3 h-3 text-white" />
@@ -493,7 +502,8 @@ export default function Experience() {
                           </div>
                         </div>
                       </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -561,7 +571,10 @@ export default function Experience() {
                   {activePhotoUrl ? (
                     <div className="w-full h-full flex-1 flex items-start md:items-center justify-center relative overflow-hidden bg-white dark:bg-[#080808] p-0">
                       <div 
-                        className="relative flex items-center justify-center bg-white dark:bg-[#080808] rounded-none md:rounded-3xl p-0 md:p-2 border-0 md:border md:border-zinc-200/70 dark:md:border-zinc-800/70 shadow-none md:shadow-xs w-full md:w-auto max-w-full max-h-full overflow-hidden"
+                        data-protected-media="true"
+                        onClick={() => setIsFullscreenLightbox(true)}
+                        title="Klik untuk melihat layar penuh"
+                        className="relative flex items-center justify-center bg-white dark:bg-[#080808] rounded-none md:rounded-3xl p-0 md:p-2 border-0 md:border md:border-zinc-200/70 dark:md:border-zinc-800/70 shadow-none md:shadow-xs w-full md:w-auto max-w-full max-h-full overflow-hidden cursor-zoom-in"
                         style={{
                           aspectRatio: imageAspectRatio ? `${imageAspectRatio}` : undefined,
                           maxWidth: '100%',
@@ -572,30 +585,31 @@ export default function Experience() {
                           <div className="absolute inset-0 bg-zinc-100 dark:bg-zinc-900 rounded-none md:rounded-2xl pointer-events-none z-0" />
                         )}
                         <img 
-                          src={resolveImageUrl(activePhotoUrl)} 
+                          src={resolveProtectedArtworkUrl(activePhotoUrl)} 
                           alt={selectedExp.header} 
                           loading="eager"
                           fetchPriority="high"
                           decoding="sync"
-                          referrerPolicy="no-referrer"
+                          referrerPolicy="strict-origin-when-cross-origin"
+                          draggable={false}
                           onLoad={(e) => {
                             const el = e.currentTarget;
+                            const protectedPhotoUrl = resolveProtectedArtworkUrl(activePhotoUrl);
                             if (el.naturalWidth && el.naturalHeight) {
                               setImageAspectRatio(el.naturalWidth / el.naturalHeight);
-                              markImageLoaded(activePhotoUrl, el.naturalWidth, el.naturalHeight);
+                              markImageLoaded(protectedPhotoUrl, el.naturalWidth, el.naturalHeight);
                             }
                             setIsModalPhotoLoaded(true);
                           }}
-                          onClick={() => setIsFullscreenLightbox(true)}
-                          className={`w-full md:w-auto h-auto max-w-full max-h-none md:max-h-[82vh] object-contain block mx-auto rounded-none md:rounded-2xl relative z-10 bg-white dark:bg-[#080808] cursor-zoom-in transition-opacity duration-150 ${
+                          className={`w-full md:w-auto h-auto max-w-full max-h-none md:max-h-[82vh] object-contain block mx-auto rounded-none md:rounded-2xl relative z-10 bg-white dark:bg-[#080808] transition-opacity duration-150 ${
                             isModalPhotoLoaded ? 'opacity-100' : 'opacity-0'
                           }`}
                           onError={(e) => {
                             setIsModalPhotoLoaded(true);
                             handleImageError(e);
                           }}
-                          title="Klik untuk melihat layar penuh"
                         />
+                        <ArtworkWatermark src={resolveProtectedArtworkUrl(activePhotoUrl)} variant="detail" />
                       </div>
 
                       {/* Tombol Navigasi Sebelumnya (<) jika ada > 1 gambar */}
@@ -685,7 +699,7 @@ export default function Experience() {
                           title={`Foto ${idx + 1}`}
                         >
                           <img
-                            src={resolveImageUrl(img)}
+                            src={resolveProtectedArtworkUrl(img)}
                             alt={`Dokumentasi ${idx + 1}`}
                             className="w-full h-full object-cover"
                             loading="lazy"
@@ -738,7 +752,7 @@ export default function Experience() {
                             title={`Pilih foto ${idx + 1}`}
                           >
                             <img
-                              src={resolveImageUrl(img)}
+                              src={resolveProtectedArtworkUrl(img)}
                               alt={`Pilihan foto ${idx + 1}`}
                               className="w-full h-full object-cover"
                               loading="lazy"
@@ -843,7 +857,7 @@ export default function Experience() {
                               title={`Foto ${idx + 1} - Klik untuk tampilkan`}
                             >
                               <img
-                                src={resolveImageUrl(img)}
+                                src={resolveProtectedArtworkUrl(img)}
                                 alt={`Foto ${idx + 1}`}
                                 className="w-full h-full object-cover group-hover/thumb:scale-105 transition-transform duration-200"
                                 loading="lazy"
@@ -903,7 +917,7 @@ export default function Experience() {
                             >
                               {item.images && item.images[0] ? (
                                 <img
-                                  src={resolveImageUrl(item.images[0])}
+                                  src={resolveProtectedArtworkUrl(item.images[0])}
                                   alt={item.header}
                                   className="w-12 h-12 object-cover rounded-lg shrink-0 group-hover:scale-105 transition-transform"
                                   loading="lazy"
@@ -1027,17 +1041,24 @@ export default function Experience() {
 
             {/* Area Gambar Tengah */}
             <div className="w-full flex-1 flex items-center justify-center p-2 sm:p-4 overflow-hidden">
-              <img
-                src={resolveImageUrl(activePhotoUrl)}
-                alt={selectedExp?.header || 'Foto Dokumentasi Pengalaman'}
-                loading="eager"
-                fetchPriority="high"
-                decoding="sync"
-                referrerPolicy="no-referrer"
-                onError={handleImageError}
-                className="w-auto h-auto max-w-full max-h-[82vh] md:max-h-[86vh] object-contain rounded-none md:rounded-lg shadow-2xl block mx-auto cursor-default"
+              <div
                 onClick={(e) => e.stopPropagation()}
-              />
+                data-protected-media="true"
+                className="relative inline-flex items-center justify-center"
+              >
+                <img
+                  src={resolveProtectedArtworkUrl(activePhotoUrl)}
+                  alt={selectedExp?.header || 'Foto Dokumentasi Pengalaman'}
+                  loading="eager"
+                  fetchPriority="high"
+                  decoding="sync"
+                  referrerPolicy="strict-origin-when-cross-origin"
+                  draggable={false}
+                  onError={handleImageError}
+                  className="w-auto h-auto max-w-full max-h-[82vh] md:max-h-[86vh] object-contain rounded-none md:rounded-lg shadow-2xl block mx-auto cursor-default"
+                />
+                <ArtworkWatermark src={resolveProtectedArtworkUrl(activePhotoUrl)} variant="lightbox" />
+              </div>
             </div>
 
             {/* Bottom Thumbnail Bar di Layar Penuh */}
@@ -1062,7 +1083,7 @@ export default function Experience() {
                     title={`Foto ${idx + 1}`}
                   >
                     <img
-                      src={resolveImageUrl(img)}
+                      src={resolveProtectedArtworkUrl(img)}
                       alt={`Foto ${idx + 1}`}
                       className="w-full h-full object-cover"
                       loading="lazy"

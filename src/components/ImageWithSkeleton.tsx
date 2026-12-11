@@ -72,7 +72,7 @@ export default function ImageWithSkeleton({
   const isPdf = typeof resolvedSrc === 'string' && (resolvedSrc.toLowerCase().includes('.pdf') || resolvedSrc.startsWith('data:application/pdf'));
 
   return (
-    <div className={`relative ${containerClassName}`} style={style}>
+    <div className={`relative ${containerClassName}`} style={style} data-protected-media="true">
       {/* Gradient Shimmer Silhouette Skeleton Placeholder */}
       <div 
         className={`absolute inset-0 z-0 pointer-events-none bg-zinc-200 dark:bg-zinc-800 animate-shimmer transition-opacity duration-200 ease-out ${
@@ -102,10 +102,11 @@ export default function ImageWithSkeleton({
           width={width}
           height={height}
           style={style}
+          draggable={false}
           loading={priority ? 'eager' : loading}
           fetchPriority={priority ? 'high' : 'auto'}
           decoding="async"
-          referrerPolicy="no-referrer"
+          referrerPolicy={resolvedSrc.startsWith('/') ? 'strict-origin-when-cross-origin' : 'no-referrer'}
           onLoad={(e) => {
             const nw = e.currentTarget.naturalWidth;
             const nh = e.currentTarget.naturalHeight;

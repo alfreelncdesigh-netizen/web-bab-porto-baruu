@@ -1,4 +1,4 @@
-import { FALLBACK_IMAGE, LOADING_IMAGE, resolveImageUrl } from './imageResolver';
+import { FALLBACK_IMAGE, LOADING_IMAGE, resolveImageUrl, unwrapOriginalMediaUrl } from './imageResolver';
 
 export interface DominantGradientPalette {
   primary: string;
@@ -82,7 +82,8 @@ export function normalizePaletteCacheKey(url?: string | null): string {
   if (!url || typeof url !== 'string') return '';
   const trimmed = url.trim();
   if (!trimmed) return '';
-  const resolved = resolveImageUrl(trimmed).trim();
+  const unwrapped = unwrapOriginalMediaUrl(trimmed);
+  const resolved = resolveImageUrl(unwrapped || trimmed).trim();
   if (
     !resolved ||
     resolved === FALLBACK_IMAGE ||

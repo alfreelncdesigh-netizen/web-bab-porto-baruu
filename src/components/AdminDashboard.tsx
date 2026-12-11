@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { 
   Menu, X, Lock, LogOut, Image as ImageIcon, FileText, Settings, 
   ShoppingCart, Briefcase, BarChart3, User, Mail, Archive, Tag, 
-  Eye, EyeOff, ShieldCheck, Search, Upload, Check, Copy, Loader2, AlertCircle
+  Eye, EyeOff, ShieldCheck, Search, Upload, Check, Copy, Loader2, AlertCircle, Download, FolderLock
 } from 'lucide-react';
 import { doc, getDoc, setDoc, getDocs, query, collection, where, orderBy, limit } from 'firebase/firestore';
 
@@ -23,6 +23,7 @@ import ArchiveAdmin from './ArchiveAdmin';
 import PromoAdmin from './PromoAdmin';
 import AdminAccessAdmin from './AdminAccessAdmin';
 import CollaborationAdmin from './CollaborationAdmin';
+import PrivateGalleryAdmin from './PrivateGalleryAdmin';
 import { recordCollaboratorActivity } from '../lib/collaboratorLogger';
 import { Handshake } from 'lucide-react';
 import {
@@ -33,6 +34,7 @@ import {
 } from '../lib/storageUploader';
 import { resolveImageUrl, handleImageError } from '../lib/imageResolver';
 import { fetchSettingsFromBlob, getStoredSettings } from '../lib/contentStorage';
+import { downloadMediaInAdmin } from '../lib/contentProtection';
 
 type AdminUploadFolder = 'works' | 'experiences' | 'blogs' | 'promos' | 'about' | 'cv' | 'settings';
 
@@ -46,7 +48,7 @@ export const MASTER_ADMINS = [
 export default function AdminDashboard() {
   const [isAuth, setIsAuth] = useState(false);
   const [adminRole, setAdminRole] = useState<'master' | 'admin' | 'collaborator'>('master');
-  const [activeTab, setActiveTab] = useState<'portfolio' | 'quickSearch' | 'blog' | 'experience' | 'about' | 'cv' | 'stats' | 'settings' | 'store' | 'messages' | 'archive' | 'promo' | 'access' | 'collaboration'>('portfolio');
+  const [activeTab, setActiveTab] = useState<'portfolio' | 'quickSearch' | 'blog' | 'experience' | 'about' | 'cv' | 'stats' | 'settings' | 'store' | 'messages' | 'archive' | 'promo' | 'access' | 'collaboration' | 'privateGallery'>('portfolio');
   const [isChecking, setIsChecking] = useState(true);
   const [error, setError] = useState('');
   
@@ -671,6 +673,7 @@ export default function AdminDashboard() {
                   { id: 'cv', icon: FileText },
                   { id: 'archive', icon: Archive },
                   { id: 'promo', icon: Tag },
+                  { id: 'privateGallery', icon: FolderLock },
                   { id: 'settings', icon: Settings },
                   { id: 'access', icon: Lock },
                 ].find(t => t.id === activeTab);
@@ -695,6 +698,7 @@ export default function AdminDashboard() {
                     cv: 'Curriculum Vitae (CV)',
                     archive: 'Arsip Konten',
                     promo: 'Widget Poster Promo',
+                    privateGallery: 'Galeri Privat (Password)',
                     settings: 'Pengaturan Situs',
                     access: 'Akses Admin'
                   };
@@ -783,7 +787,8 @@ export default function AdminDashboard() {
                 ...(adminRole !== 'collaborator' ? [
                   { id: 'about', label: 'Tentang Saya', icon: User },
                   { id: 'cv', label: 'CV Lengkap', icon: FileText },
-                  { id: 'archive', label: 'Arsip Konten', icon: Archive }
+                  { id: 'archive', label: 'Arsip Konten', icon: Archive },
+                  { id: 'privateGallery', label: 'Galeri Privat', icon: FolderLock }
                 ] : [])
               ].map((tab) => {
                 const Icon = tab.icon;
@@ -992,23 +997,36 @@ export default function AdminDashboard() {
                     {lastUploadedUrl}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleCopyAssetUrl(lastUploadedUrl)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 shrink-0 cursor-pointer transition-colors"
-                >
-                  {copiedAssetUrl === lastUploadedUrl ? (
-                    <>
-                      <Check size={12} className="text-emerald-500" />
-                      <span>Disalin</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy size={12} />
-                      <span>Salin URL</span>
-                    </>
-                  )}
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadMediaInAdmin(lastUploadedUrl, 'aset-alfreelnc').catch(() => {});
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 shrink-0 cursor-pointer transition-colors"
+                    title="Unduh Gambar Aset (Admin)"
+                  >
+                    <Download size={12} />
+                    <span>Unduh</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyAssetUrl(lastUploadedUrl)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 shrink-0 cursor-pointer transition-colors"
+                  >
+                    {copiedAssetUrl === lastUploadedUrl ? (
+                      <>
+                        <Check size={12} className="text-emerald-500" />
+                        <span>Disalin</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy size={12} />
+                        <span>Salin URL</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             )}
 
@@ -1072,6 +1090,7 @@ export default function AdminDashboard() {
                   {activeTab === 'messages' && <MessagesAdmin />}
                   {activeTab === 'archive' && <ArchiveAdmin />}
                   {activeTab === 'stats' && <Stats isAdmin={true} />}
+                  {activeTab === 'privateGallery' && <PrivateGalleryAdmin />}
                   {activeTab === 'access' && <AdminAccessAdmin />}
                 </>
               )}

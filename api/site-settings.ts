@@ -26,6 +26,7 @@ import {
   type SiteSettingsJsonData,
 } from './_lib/seedDefaults.js';
 import { clearOgMetaCache } from './_lib/ogMeta.js';
+import { handlePrivateGallery } from './_lib/privateGalleryService.js';
 
 function normalizeCvSections(rawSections: any[]): CvSectionSeed[] {
   return rawSections.map((sec: any) => ({
@@ -383,6 +384,14 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
   const isCollabLogsRequest =
     resource === 'collab-logs' ||
     /\/api\/collab-logs(?:\/|$)/.test(urlPath);
+  const isPrivateGalleryRequest =
+    resource === 'private-gallery' ||
+    /\/api\/private-gallery(?:\/|$)/.test(urlPath);
+
+  if (isPrivateGalleryRequest) {
+    await handlePrivateGallery(req, res);
+    return;
+  }
 
   if (isCollabLogsRequest) {
     await handleCollabLogs(req, res);

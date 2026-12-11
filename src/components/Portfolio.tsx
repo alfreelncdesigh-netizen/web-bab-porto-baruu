@@ -1,9 +1,9 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence, type Variants } from 'framer-motion';
-import { ExternalLink, X, Check, Calendar, User, Share2, Copy, Layers, ArrowRight, Search, MessageCircle, ChevronLeft, ChevronRight, Eye, Maximize2, Minimize2, Handshake, AlertTriangle, RefreshCw } from 'lucide-react';
+import { ExternalLink, X, Check, Calendar, User, Share2, Copy, Layers, ArrowRight, Search, MessageCircle, Eye, Maximize2, Minimize2, Handshake, AlertTriangle, RefreshCw, Lock, Download } from 'lucide-react';
 import { Project } from '../types/project';
 import { getStoredProjects, cleanProjects, sortProjectsByRecency, subscribeProjectsRealtime, subscribeContentBlobErrors, fetchProjectsFromBlob } from '../lib/contentStorage';
-import { resolveImageUrl, handleImageError, FALLBACK_IMAGE } from '../lib/imageResolver';
+import { resolveImageUrl, resolveProtectedArtworkUrl, handleImageError, FALLBACK_IMAGE } from '../lib/imageResolver';
 import {
   isImageAlreadyLoaded,
   getCachedImageDimensions,
@@ -12,9 +12,11 @@ import {
   subscribeImageLoaded,
 } from '../lib/imageLoadCache';
 import ImageWithSkeleton from './ImageWithSkeleton';
+import ArtworkWatermark from './ArtworkWatermark';
 import ShareProjectModal from './ShareProjectModal';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useHideHeaderWhileOpen } from '../lib/overlayVisibility';
+import { isAdminModeActive, downloadMediaInAdmin } from '../lib/contentProtection';
 import {
   extractDominantGradient,
   extractDominantGradientFromElement,
@@ -177,16 +179,17 @@ function PortfolioLazyImage({
   onError,
   onLoad
 }: PortfolioLazyImageProps) {
-  const [isReady, setIsReady] = useState<boolean>(() => isImageAlreadyLoaded(src));
-  const [isInView, setIsInView] = useState<boolean>(() => priority || index < 6 || isImageAlreadyLoaded(src));
+  const protectedSrc = resolveProtectedArtworkUrl(src);
+  const [isReady, setIsReady] = useState<boolean>(() => isImageAlreadyLoaded(protectedSrc));
+  const [isInView, setIsInView] = useState<boolean>(() => priority || index < 6 || isImageAlreadyLoaded(protectedSrc));
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(
-    () => getCachedImageDimensions(src) || null
+    () => getCachedImageDimensions(protectedSrc) || getCachedImageDimensions(src) || null
   );
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const alreadyLoaded = isImageAlreadyLoaded(src);
-    const cachedDims = getCachedImageDimensions(src);
+    const alreadyLoaded = isImageAlreadyLoaded(protectedSrc);
+    const cachedDims = getCachedImageDimensions(protectedSrc) || getCachedImageDimensions(src);
     if (cachedDims) setNaturalSize(cachedDims);
     if (alreadyLoaded) {
       setIsReady(true);
@@ -194,7 +197,7 @@ function PortfolioLazyImage({
       return;
     }
     setIsReady(false);
-    const unsub = subscribeImageLoaded(src, (dims) => {
+    const unsub = subscribeImageLoaded(protectedSrc, (dims) => {
       if (dims && dims.width > 0 && dims.height > 0) {
         setNaturalSize(dims);
       }
@@ -202,7 +205,7 @@ function PortfolioLazyImage({
       setIsInView(true);
     });
     return unsub;
-  }, [src]);
+  }, [protectedSrc, src]);
 
   const parsedFallbackRatio = parseAspectRatioString(aspectRatio);
   const effectiveWidth =
@@ -255,7 +258,7 @@ function PortfolioLazyImage({
     >
       {isInView || isReady ? (
         <ImageWithSkeleton
-          src={src || FALLBACK_IMAGE}
+          src={protectedSrc || FALLBACK_IMAGE}
           alt={alt}
           priority={priority}
           loading={priority ? 'eager' : 'lazy'}
@@ -270,7 +273,7 @@ function PortfolioLazyImage({
             const nw = e.currentTarget.naturalWidth;
             const nh = e.currentTarget.naturalHeight;
             if (nw > 0 && nh > 0) {
-              markImageLoaded(src, nw, nh);
+              markImageLoaded(protectedSrc, nw, nh);
               setNaturalSize((prev) => (prev?.width === nw && prev?.height === nh ? prev : { width: nw, height: nh }));
             }
             if (src && !getCachedDominantGradient(src)) {
@@ -282,7 +285,9 @@ function PortfolioLazyImage({
             setIsReady(true);
             onLoad?.(e);
           }}
-        />
+        >
+          <ArtworkWatermark src={protectedSrc} variant="card" />
+        </ImageWithSkeleton>
       ) : (
         <div
           className={`w-full ${cssAspectRatio ? 'h-full' : aspectClass} bg-gradient-to-br from-zinc-200 to-zinc-300 dark:from-zinc-800 dark:to-zinc-900 animate-shimmer ${skeletonClassName}`}
@@ -320,6 +325,15 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
   useEffect(() => {
     setImageAspectRatio(null);
   }, [selectedProject, activeImageIndex]);
+
+  // State & gesture refs untuk menggeser poster ke kanan/kiri dengan jari
+  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+  const [isSwiping, setIsSwiping] = useState(false);
+  const swipeStartXRef = useRef<number | null>(null);
+  const swipeStartYRef = useRef<number | null>(null);
+  const swipeAxisRef = useRef<'x' | 'y' | null>(null);
+  const suppressClickAfterSwipeRef = useRef(false);
+  const swipeOffsetRef = useRef(0);
 
   const [isFullscreenLightbox, setIsFullscreenLightbox] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -396,7 +410,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
     const urls = getProjectGalleryUrls(proj);
     if (urls.length > 0) {
       const conc = getOptimalImageConcurrency(4);
-      preloadPortfolioImagesFast(urls, conc);
+      preloadPortfolioImagesFast(urls.map((u) => resolveProtectedArtworkUrl(u)), conc);
       void prewarmDominantGradients(urls, conc);
     }
   };
@@ -435,7 +449,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
     const fastLoadProjectImages = (items: Array<{ image?: string; draft?: boolean }>) => {
       const publicUrls = items
         .filter((p) => !p.draft && typeof p.image === 'string' && p.image.trim().length > 0)
-        .map((p) => p.image!);
+        .map((p) => resolveProtectedArtworkUrl(p.image!));
       if (publicUrls.length > 0) {
         preloadPortfolioImagesFast(publicUrls, getOptimalImageConcurrency(5));
       }
@@ -693,7 +707,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
     preloadProjectGallery(projectToOpen);
     const initialCachedPalette = getCachedDominantGradient(projectToOpen.image);
     setDominantPalette(initialCachedPalette || getFallbackDominantPalette());
-    setIsModalImageLoaded(isImageAlreadyLoaded(projectToOpen.image));
+    setIsModalImageLoaded(isImageAlreadyLoaded(resolveProtectedArtworkUrl(projectToOpen.image)));
     setSelectedProject(projectToOpen);
     setActiveImageIndex(0);
     setImageFitMode('cover');
@@ -774,6 +788,67 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
   // Hilangkan duplikasi jika ada
   const uniqueGalleryImages = Array.from(new Set(projectGalleryImages));
   const activeImage = uniqueGalleryImages[activeImageIndex] || selectedProject?.image || '';
+  const protectedActiveImage = resolveProtectedArtworkUrl(activeImage);
+
+  const beginSwipe = (clientX: number, clientY: number) => {
+    if (uniqueGalleryImages.length <= 1) return;
+    swipeStartXRef.current = clientX;
+    swipeStartYRef.current = clientY;
+    swipeAxisRef.current = null;
+    swipeOffsetRef.current = 0;
+    setSwipeOffsetX(0);
+    setIsSwiping(true);
+  };
+
+  const moveSwipe = (clientX: number, clientY: number) => {
+    if (
+      uniqueGalleryImages.length <= 1 ||
+      swipeStartXRef.current === null ||
+      swipeStartYRef.current === null
+    ) {
+      return;
+    }
+    const dx = clientX - swipeStartXRef.current;
+    const dy = clientY - swipeStartYRef.current;
+
+    if (!swipeAxisRef.current) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      swipeAxisRef.current = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+    }
+
+    if (swipeAxisRef.current === 'x') {
+      const clamped = Math.max(-140, Math.min(140, dx));
+      swipeOffsetRef.current = clamped;
+      setSwipeOffsetX(clamped);
+    }
+  };
+
+  const endSwipe = () => {
+    const offset = swipeOffsetRef.current;
+    const axis = swipeAxisRef.current;
+
+    if (axis === 'x' && Math.abs(offset) >= 10) {
+      suppressClickAfterSwipeRef.current = true;
+      setTimeout(() => {
+        suppressClickAfterSwipeRef.current = false;
+      }, 280);
+    }
+
+    if (axis === 'x' && uniqueGalleryImages.length > 1 && Math.abs(offset) >= 36) {
+      if (offset < 0) {
+        setActiveImageIndex((prev) => (prev < uniqueGalleryImages.length - 1 ? prev + 1 : 0));
+      } else {
+        setActiveImageIndex((prev) => (prev > 0 ? prev - 1 : uniqueGalleryImages.length - 1));
+      }
+    }
+
+    swipeStartXRef.current = null;
+    swipeStartYRef.current = null;
+    swipeAxisRef.current = null;
+    swipeOffsetRef.current = 0;
+    setSwipeOffsetX(0);
+    setIsSwiping(false);
+  };
 
   // Ambil palet warna dominan secara sinkron (0ms delay) jika sudah disiapkan
   const effectiveDominantPalette = useMemo(() => {
@@ -783,12 +858,12 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
 
   useEffect(() => {
     if (!activeImage) return;
-    setIsModalImageLoaded(isImageAlreadyLoaded(activeImage));
+    setIsModalImageLoaded(isImageAlreadyLoaded(protectedActiveImage));
     if (uniqueGalleryImages.length > 1) {
       const nextIdx = (activeImageIndex + 1) % uniqueGalleryImages.length;
       const prevIdx = (activeImageIndex - 1 + uniqueGalleryImages.length) % uniqueGalleryImages.length;
       const adjacentUrls = [uniqueGalleryImages[nextIdx], uniqueGalleryImages[prevIdx]];
-      preloadPortfolioImagesFast(adjacentUrls, 2);
+      preloadPortfolioImagesFast(adjacentUrls.map((u) => resolveProtectedArtworkUrl(u)), 2);
       void prewarmDominantGradients(adjacentUrls, 2);
     }
 
@@ -1027,6 +1102,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                 <>
                   {visibleProjects.map((project, index) => {
                     const cinematicCardClass = 'bg-zinc-100 dark:bg-[#111111] border-transparent dark:border-zinc-800/50 shadow-md group-hover:shadow-xl';
+                    const totalCardImages = getProjectGalleryUrls(project).length;
 
                     return (
                       <motion.div 
@@ -1037,6 +1113,15 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                         onTouchStart={() => preloadProjectGallery(project)}
                         onClick={() => handleOpenArticle(project)}
                       >
+                        {totalCardImages > 1 && (
+                          <div
+                            aria-label={`Gambar 1 dari ${totalCardImages}`}
+                            className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/70 backdrop-blur-sm border border-white/20 text-white text-[10px] sm:text-[11px] font-semibold tabular-nums shadow-sm pointer-events-none select-none"
+                          >
+                            <Layers className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
+                            <span>1 / {totalCardImages}</span>
+                          </div>
+                        )}
                         {project.image ? (
                           <PortfolioLazyImage 
                             src={project.image} 
@@ -1254,7 +1339,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                   !activeImage.includes('.ai') &&
                   !activeImage.includes('.eps') && (
                     <img
-                      src={resolveImageUrl(activeImage)}
+                      src={protectedActiveImage}
                       alt=""
                       aria-hidden="true"
                       decoding="async"
@@ -1277,24 +1362,74 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                 <div className="w-full h-full flex-1 flex items-start md:items-center justify-center relative z-10 overflow-hidden bg-transparent p-0 md:p-3 lg:p-4">
                   {activeImage ? (
                     activeImage.includes('.pdf') || activeImage.includes('.ai') || activeImage.includes('.eps') ? (
-                      <div className="text-center p-8 bg-black/45 backdrop-blur-md rounded-2xl border border-white/20 shadow-xl my-auto">
-                        <p className="text-xs md:text-sm font-semibold mb-6 text-white">
+                      <div className="text-center p-8 bg-black/45 backdrop-blur-md rounded-2xl border border-white/20 shadow-xl my-auto max-w-sm">
+                        <p className="text-xs md:text-sm font-semibold mb-4 text-white">
                           File ini adalah Dokumen / Vektor ({activeImage.split('.').pop()?.toUpperCase()})
                         </p>
-                        <a 
-                          href={resolveImageUrl(activeImage)} 
-                          target="_blank" 
-                          rel="noopener noreferrer" 
-                          className="px-6 py-3 text-xs font-semibold inline-flex items-center justify-center gap-2 rounded-full hover:opacity-90 active:scale-95 shadow-md bg-white text-black transition-all cursor-pointer"
-                        >
-                          <ExternalLink size={14} /> Buka / Unduh File
-                        </a>
+                        {isAdminModeActive() ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              downloadMediaInAdmin(activeImage, selectedProject?.title || 'karya-dokumen').catch(() => {});
+                            }}
+                            className="px-6 py-3 text-xs font-semibold inline-flex items-center justify-center gap-2 rounded-full hover:opacity-90 active:scale-95 shadow-md bg-white text-black transition-all cursor-pointer"
+                          >
+                            <Download size={14} /> Unduh File Karya (Admin)
+                          </button>
+                        ) : (
+                          <div className="px-5 py-2.5 text-[11px] font-medium inline-flex items-center justify-center gap-2 rounded-full bg-white/10 text-white/90 border border-white/20 select-none">
+                            <Lock size={13} className="shrink-0" />
+                            <span>Dokumen karya terproteksi (khusus Mode Admin)</span>
+                          </div>
+                        )}
                       </div>
                     ) : (
-                      /* Bingkai Gambar: Gradasi Warna Dominan + Efek Buram 20%, Mengikuti Rasio Asli Gambar */
-                      <div className="w-full h-full flex items-start md:items-center justify-center relative overflow-hidden bg-transparent p-0">
+                      /* Bingkai Gambar: Gradasi Warna Dominan + Efek Buram 20%, Bisa Digeser Kanan/Kiri dengan Jari */
+                      <div
+                        className={`w-full h-full flex items-start md:items-center justify-center relative overflow-hidden bg-transparent p-0 ${
+                          uniqueGalleryImages.length > 1 ? 'touch-pan-y select-none' : ''
+                        }`}
+                        onTouchStart={(e) => {
+                          if (uniqueGalleryImages.length > 1 && e.touches.length === 1) {
+                            beginSwipe(e.touches[0].clientX, e.touches[0].clientY);
+                          }
+                        }}
+                        onTouchMove={(e) => {
+                          if (uniqueGalleryImages.length > 1 && e.touches.length === 1) {
+                            moveSwipe(e.touches[0].clientX, e.touches[0].clientY);
+                          }
+                        }}
+                        onTouchEnd={() => {
+                          if (uniqueGalleryImages.length > 1) endSwipe();
+                        }}
+                        onTouchCancel={() => {
+                          if (uniqueGalleryImages.length > 1) endSwipe();
+                        }}
+                        onMouseDown={(e) => {
+                          if (uniqueGalleryImages.length > 1 && e.button === 0) {
+                            beginSwipe(e.clientX, e.clientY);
+                          }
+                        }}
+                        onMouseMove={(e) => {
+                          if (uniqueGalleryImages.length > 1 && isSwiping) {
+                            moveSwipe(e.clientX, e.clientY);
+                          }
+                        }}
+                        onMouseUp={() => {
+                          if (uniqueGalleryImages.length > 1 && isSwiping) endSwipe();
+                        }}
+                        onMouseLeave={() => {
+                          if (uniqueGalleryImages.length > 1 && isSwiping) endSwipe();
+                        }}
+                      >
                         <div 
-                          className="relative flex items-center justify-center bg-transparent rounded-none md:rounded-3xl p-0 border-0 md:border md:border-white/20 shadow-none md:shadow-2xl w-full md:w-auto max-w-full max-h-full overflow-hidden"
+                          data-protected-media="true"
+                          onClick={() => {
+                            if (suppressClickAfterSwipeRef.current) return;
+                            setIsFullscreenLightbox(true);
+                          }}
+                          title={uniqueGalleryImages.length > 1 ? 'Geser kanan/kiri untuk ganti gambar, atau klik untuk layar penuh' : 'Klik untuk melihat layar penuh'}
+                          className="relative flex items-center justify-center bg-transparent rounded-none md:rounded-3xl p-0 border-0 md:border md:border-white/20 shadow-none md:shadow-2xl w-full md:w-auto max-w-full max-h-full overflow-hidden cursor-zoom-in"
                           style={{
                             aspectRatio: imageAspectRatio
                               ? `${imageAspectRatio}`
@@ -1303,25 +1438,28 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                                   : undefined),
                             maxWidth: '100%',
                             maxHeight: '100%',
+                            transform: swipeOffsetX !== 0 ? `translate3d(${swipeOffsetX}px, 0, 0)` : undefined,
+                            transition: isSwiping ? 'none' : 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
                           }}
                         >
                           {!isModalImageLoaded && (
                             <div className="absolute inset-0 bg-white/10 backdrop-blur-md rounded-none md:rounded-2xl pointer-events-none z-0" />
                           )}
                           <img 
-                            src={resolveImageUrl(activeImage)} 
+                            src={protectedActiveImage} 
                             alt={selectedProject.title}
                             width={selectedProject.imageWidth || undefined}
                             height={selectedProject.imageHeight || undefined}
                             loading="eager"
                             fetchPriority="high"
                             decoding="sync"
-                            referrerPolicy="no-referrer"
+                            referrerPolicy="strict-origin-when-cross-origin"
+                            draggable={false}
                             onLoad={(e) => {
                               const el = e.currentTarget;
                               if (el.naturalWidth && el.naturalHeight) {
                                 setImageAspectRatio(el.naturalWidth / el.naturalHeight);
-                                markImageLoaded(activeImage, el.naturalWidth, el.naturalHeight);
+                                markImageLoaded(protectedActiveImage, el.naturalWidth, el.naturalHeight);
                               }
                               if (activeImage && !getCachedDominantGradient(activeImage)) {
                                 const directPalette = extractDominantGradientFromElement(el, activeImage);
@@ -1331,16 +1469,15 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                               }
                               setIsModalImageLoaded(true);
                             }}
-                            onClick={() => setIsFullscreenLightbox(true)}
-                            className={`w-full md:w-auto h-auto max-w-full max-h-none md:max-h-[88vh] object-contain block mx-auto rounded-none md:rounded-2xl relative z-10 bg-transparent cursor-zoom-in transition-opacity duration-150 ${
+                            className={`w-full md:w-auto h-auto max-w-full max-h-none md:max-h-[88vh] object-contain block mx-auto rounded-none md:rounded-2xl relative z-10 bg-transparent transition-opacity duration-150 ${
                               isModalImageLoaded ? 'opacity-100' : 'opacity-0'
                             }`}
                             onError={(e) => {
                               setIsModalImageLoaded(true);
                               handleImageError(e);
                             }}
-                            title="Klik untuk melihat layar penuh"
                           />
+                          <ArtworkWatermark src={protectedActiveImage} variant="detail" />
                         </div>
 
                         {/* Tombol Perbesar Layar Penuh */}
@@ -1357,30 +1494,15 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                           <span className="text-[10px] font-semibold hidden sm:inline">Layar Penuh</span>
                         </button>
 
-                        {/* Navigasi Carousel Galeri jika gambar > 1 */}
+                        {/* Indikator Posisi & Jumlah Gambar di Pojok Kanan Atas Gambar Karya */}
                         {uniqueGalleryImages.length > 1 && (
-                          <>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setActiveImageIndex((prev) => (prev > 0 ? prev - 1 : uniqueGalleryImages.length - 1));
-                              }}
-                              className="absolute left-3 md:left-5 top-1/2 -translate-y-1/2 z-20 p-2 sm:p-2.5 rounded-full bg-white/95 hover:bg-white text-zinc-900 border border-zinc-200/80 hover:border-zinc-400 transition-transform duration-150 shadow-md active:scale-90 cursor-pointer"
-                              title="Gambar Sebelumnya"
-                            >
-                              <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5 text-black" />
-                            </button>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setActiveImageIndex((prev) => (prev < uniqueGalleryImages.length - 1 ? prev + 1 : 0));
-                              }}
-                              className="absolute right-3 md:right-5 top-1/2 -translate-y-1/2 z-20 p-2 sm:p-2.5 rounded-full bg-white/95 hover:bg-white text-zinc-900 border border-zinc-200/80 hover:border-zinc-400 transition-transform duration-150 shadow-md active:scale-90 cursor-pointer"
-                              title="Gambar Berikutnya"
-                            >
-                              <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 text-black" />
-                            </button>
-                          </>
+                          <div
+                            aria-label={`Gambar ${activeImageIndex + 1} dari ${uniqueGalleryImages.length}`}
+                            className="absolute top-3 right-16 md:top-3 md:right-3 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/20 text-white text-[11px] font-semibold tabular-nums shadow-md pointer-events-none select-none"
+                          >
+                            <Layers className="w-3 h-3 shrink-0" />
+                            <span>{activeImageIndex + 1} / {uniqueGalleryImages.length}</span>
+                          </div>
                         )}
 
                         {/* Tombol Bagikan Gambar */}
@@ -1416,7 +1538,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                           }`}
                         >
                           <img
-                            src={resolveImageUrl(img)}
+                            src={resolveProtectedArtworkUrl(img)}
                             alt={`Preview ${idx + 1}`}
                             loading="lazy"
                             decoding="async"
@@ -1426,7 +1548,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                         </button>
                       ))}
                     </div>
-                    <span className="text-[10px] text-white/85 font-semibold shrink-0 whitespace-nowrap hidden sm:inline">
+                    <span className="text-[10px] text-white/85 font-semibold shrink-0 whitespace-nowrap tabular-nums">
                       {activeImageIndex + 1} / {uniqueGalleryImages.length}
                     </span>
                   </div>
@@ -1560,6 +1682,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
 
                   <div className="columns-2 gap-2 [column-fill:_balance]">
                     {displayedOtherProjects.map((item, oIdx) => {
+                      const otherTotalImages = getProjectGalleryUrls(item).length;
                       return (
                         <div 
                           key={item.id ? `other-${item.id}-${oIdx}` : `other-idx-${oIdx}`} 
@@ -1567,6 +1690,15 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                           onClick={() => handleOpenArticle(item)}
                           className="cv-auto-compact break-inside-avoid mb-2 group cursor-pointer relative rounded-lg sm:rounded-xl overflow-hidden border border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-100 dark:bg-zinc-900 shadow-2xs hover:border-zinc-400 dark:hover:border-zinc-600 transition-all duration-200 active:scale-[0.97]"
                         >
+                          {otherTotalImages > 1 && (
+                            <div
+                              aria-label={`Gambar 1 dari ${otherTotalImages}`}
+                              className="absolute top-1.5 right-1.5 z-20 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-black/70 backdrop-blur-sm border border-white/20 text-white text-[9px] font-semibold tabular-nums shadow-sm pointer-events-none select-none"
+                            >
+                              <Layers className="w-2.5 h-2.5 shrink-0" />
+                              <span>1 / {otherTotalImages}</span>
+                            </div>
+                          )}
                           {item.image ? (
                             <PortfolioLazyImage 
                               src={item.image} 
@@ -1664,18 +1796,75 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
             >
               <X className="w-5 h-5 md:w-6 md:h-6" />
             </button>
-            <div className="w-full h-full flex items-center justify-center p-1 sm:p-4">
-              <img
-                src={resolveImageUrl(activeImage)}
-                alt={selectedProject?.title || 'Karya Desain'}
-                loading="eager"
-                fetchPriority="high"
-                decoding="sync"
-                referrerPolicy="no-referrer"
-                onError={handleImageError}
-                className="w-auto h-auto max-w-full max-h-[96vh] md:max-h-[98vh] object-contain rounded-none md:rounded-lg shadow-2xl block mx-auto"
+            {uniqueGalleryImages.length > 1 && (
+              <div
+                aria-label={`Gambar ${activeImageIndex + 1} dari ${uniqueGalleryImages.length}`}
+                className="fixed top-3.5 right-16 sm:top-4 sm:right-20 z-[310] inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/20 text-white text-xs font-semibold tabular-nums shadow-lg pointer-events-none select-none"
+              >
+                <Layers className="w-3.5 h-3.5 shrink-0" />
+                <span>{activeImageIndex + 1} / {uniqueGalleryImages.length}</span>
+              </div>
+            )}
+            <div
+              className={`w-full h-full flex items-center justify-center p-1 sm:p-4 ${
+                uniqueGalleryImages.length > 1 ? 'touch-pan-y select-none' : ''
+              }`}
+              onClick={(e) => e.stopPropagation()}
+              onTouchStart={(e) => {
+                if (uniqueGalleryImages.length > 1 && e.touches.length === 1) {
+                  beginSwipe(e.touches[0].clientX, e.touches[0].clientY);
+                }
+              }}
+              onTouchMove={(e) => {
+                if (uniqueGalleryImages.length > 1 && e.touches.length === 1) {
+                  moveSwipe(e.touches[0].clientX, e.touches[0].clientY);
+                }
+              }}
+              onTouchEnd={() => {
+                if (uniqueGalleryImages.length > 1) endSwipe();
+              }}
+              onTouchCancel={() => {
+                if (uniqueGalleryImages.length > 1) endSwipe();
+              }}
+              onMouseDown={(e) => {
+                if (uniqueGalleryImages.length > 1 && e.button === 0) {
+                  beginSwipe(e.clientX, e.clientY);
+                }
+              }}
+              onMouseMove={(e) => {
+                if (uniqueGalleryImages.length > 1 && isSwiping) {
+                  moveSwipe(e.clientX, e.clientY);
+                }
+              }}
+              onMouseUp={() => {
+                if (uniqueGalleryImages.length > 1 && isSwiping) endSwipe();
+              }}
+              onMouseLeave={() => {
+                if (uniqueGalleryImages.length > 1 && isSwiping) endSwipe();
+              }}
+            >
+              <div
                 onClick={(e) => e.stopPropagation()}
-              />
+                data-protected-media="true"
+                className="relative inline-flex items-center justify-center"
+              >
+                <img
+                  src={protectedActiveImage}
+                  alt={selectedProject?.title || 'Karya Desain'}
+                  loading="eager"
+                  fetchPriority="high"
+                  decoding="sync"
+                  referrerPolicy="strict-origin-when-cross-origin"
+                  draggable={false}
+                  onError={handleImageError}
+                  style={{
+                    transform: swipeOffsetX !== 0 ? `translate3d(${swipeOffsetX}px, 0, 0)` : undefined,
+                    transition: isSwiping ? 'none' : 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
+                  }}
+                  className="w-auto h-auto max-w-full max-h-[96vh] md:max-h-[98vh] object-contain rounded-none md:rounded-lg shadow-2xl block mx-auto"
+                />
+                <ArtworkWatermark src={protectedActiveImage} variant="lightbox" />
+              </div>
             </div>
           </motion.div>
         )}

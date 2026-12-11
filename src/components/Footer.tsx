@@ -103,9 +103,16 @@ export default function Footer() {
               <button 
                 type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'stats' } }))} 
-                className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 col-span-2 sm:col-span-1 cursor-pointer"
+                className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
               >
                 Statistik
+              </button>
+              <button 
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'privateGallery' } }))} 
+                className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
+              >
+                Galeri Privat
               </button>
             </nav>
           </div>

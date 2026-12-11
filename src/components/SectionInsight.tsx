@@ -135,7 +135,11 @@ const InsightImageWithFallback = ({
   }, [src]);
 
   return (
-    <div className={`relative overflow-hidden group ${className}`}>
+    <div
+      data-protected-media="true"
+      onClick={onClick}
+      className={`relative overflow-hidden group ${onClick ? 'cursor-zoom-in' : ''} ${className}`}
+    >
       {/* Loading Placeholder with Blue-Purple Spinner */}
       {!imageLoaded && !hasError && (
         <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-zinc-100 dark:bg-zinc-900">
@@ -161,20 +165,24 @@ const InsightImageWithFallback = ({
           alt={alt}
           loading="lazy"
           decoding="async"
+          draggable={false}
           onLoad={() => setImageLoaded(true)}
           onError={(e) => {
             handleImageError(e);
             setHasError(true);
           }}
-          onClick={onClick}
-          className={`w-full h-full object-cover transition-transform duration-500 group-hover:scale-102 ${onClick ? 'cursor-zoom-in' : ''}`}
+          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-102"
         />
       )}
 
       {/* Zoom preview hint button */}
       {onClick && imageLoaded && !hasError && (
         <button
-          onClick={onClick}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onClick();
+          }}
           className="absolute bottom-2.5 right-2.5 p-2 rounded-xl bg-black/60 hover:bg-black/80 text-white backdrop-blur-md opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer shadow-md"
           title="Perbesar gambar"
           aria-label="Perbesar gambar"
