@@ -20,10 +20,11 @@ import {
 } from './_lib/seedDefaults.js';
 import {
   getPantoneColorOfTheYearList,
+  isPantoneLicensedApiActive,
   lookupPantoneLiveDetail,
   searchPantoneColors,
 } from './_lib/pantoneService.js';
-import { searchPinterestPins } from './_lib/pinterestService.js';
+import { getPinterestOAuthUrl, searchPinterestPins } from './_lib/pinterestService.js';
 import {
   createZipBuffer,
   getGoogleFontFiles,
@@ -94,7 +95,6 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
         return;
       }
 
-      // Default overview: both live COTY list + initial Finder index
       const [coty, finder] = await Promise.all([
         getPantoneColorOfTheYearList(),
         Promise.resolve(searchPantoneColors({})),
@@ -105,6 +105,7 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
         {
           coty: coty.items,
           liveSyncedCount: coty.liveSyncedCount,
+          licensedApiActive: isPantoneLicensedApiActive(),
           source: coty.source,
           finder,
         },
@@ -118,6 +119,26 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
         sendJson(res, 405, { error: 'Method tidak diizinkan untuk resource Pinterest.' });
         return;
       }
+      const action = (getQueryParam(req, 'action') || '').toLowerCase();
+      if (action === 'oauth-url') {
+        const oauthUrl = getPinterestOAuthUrl();
+        sendJson(
+          res,
+          200,
+          {
+            ok: Boolean(oauthUrl),
+            oauthUrl,
+            appIdConfigured: Boolean((process.env.PINTEREST_APP_ID || '').trim()),
+            oauthConfigured: Boolean(
+              (process.env.PINTEREST_APP_ID || '').trim() &&
+                (process.env.PINTEREST_APP_SECRET || '').trim()
+            ),
+          },
+          'no-store'
+        );
+        return;
+      }
+
       const q = getQueryParam(req, 'q') || 'poster graphic design';
       const bookmark = getQueryParam(req, 'bookmark') || '';
       const result = await searchPinterestPins({ query: q, bookmark });
@@ -134,7 +155,9 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
       const hex = getQueryParam(req, 'hex') || '';
       const colorFamily = getQueryParam(req, 'colorFamily') || getQueryParam(req, 'color') || 'All';
       const character = getQueryParam(req, 'character') || 'All';
-      const result = searchCosmosReferences({ q, hex, colorFamily, character });
+      const offset = Number(getQueryParam(req, 'offset') || 0);
+      const limit = Number(getQueryParam(req, 'limit') || 24);
+      const result = searchCosmosReferences({ q, hex, colorFamily, character, offset, limit });
       sendJson(res, 200, result, 'public, s-maxage=1800, stale-while-revalidate=3600');
       return;
     }
@@ -253,10 +276,12 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
       const category = getQueryParam(req, 'category') || 'All';
       const sort = getQueryParam(req, 'sort') || 'popularity';
       const subset = getQueryParam(req, 'subset') || 'All';
+      const weight = getQueryParam(req, 'weight') || 'All';
+      const style = getQueryParam(req, 'style') || 'All';
       const limit = Number(getQueryParam(req, 'limit') || 24);
       const offset = Number(getQueryParam(req, 'offset') || 0);
 
-      const result = await searchGoogleFonts({ q, category, sort, subset, limit, offset });
+      const result = await searchGoogleFonts({ q, category, sort, subset, weight, style, limit, offset });
       sendJson(res, 200, result, 'public, s-maxage=1800, stale-while-revalidate=3600');
       return;
     }

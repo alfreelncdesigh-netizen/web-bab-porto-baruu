@@ -40,10 +40,13 @@ export interface GoogleFontSearchResponse {
   category: string;
   sort: string;
   subset: string;
+  weight?: string;
+  style?: string;
   total: number;
   offset: number;
   limit: number;
   hasMore: boolean;
+  catalogMode: 'developer_api' | 'live_metadata' | 'fallback_subset';
   items: GoogleFontEntry[];
   categories: string[];
   officialSearchUrl: string;
@@ -54,7 +57,11 @@ export interface GoogleFontSearchResponse {
 const METADATA_URL = 'https://fonts.google.com/metadata/fonts';
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
-let cachedCatalog: { items: GoogleFontEntry[]; fetchedAt: number } | null = null;
+let cachedCatalog: {
+  items: GoogleFontEntry[];
+  mode: 'developer_api' | 'live_metadata';
+  fetchedAt: number;
+} | null = null;
 
 const FALLBACK_CATALOG: GoogleFontEntry[] = [
   makeFallbackEntry('Plus Jakarta Sans', 'Sans Serif', ['200', '300', '400', '500', '600', '700', '800'], true, ['Tokotype'], 12),
@@ -73,6 +80,17 @@ const FALLBACK_CATALOG: GoogleFontEntry[] = [
   makeFallbackEntry('Caveat', 'Handwriting', ['400', '500', '600', '700'], true, ['Impallari Type'], 55),
 ];
 
+function buildGoogleFontsCss2Url(family: string, weights: string[], hasItalic: boolean): string {
+  const encoded = encodeURIComponent(family).replace(/%20/g, '+');
+  const sortedWeights = [...weights].sort((a, b) => Number(a) - Number(b));
+  if (hasItalic) {
+    const normalTuples = sortedWeights.map((w) => `0,${w}`);
+    const italicTuples = sortedWeights.map((w) => `1,${w}`);
+    return `https://fonts.googleapis.com/css2?family=${encoded}:ital,wght@${[...normalTuples, ...italicTuples].join(';')}&display=swap`;
+  }
+  return `https://fonts.googleapis.com/css2?family=${encoded}:wght@${sortedWeights.join(';')}&display=swap`;
+}
+
 function makeFallbackEntry(
   family: string,
   category: GoogleFontEntry['category'],
@@ -89,12 +107,12 @@ function makeFallbackEntry(
     weights,
     hasItalic: true,
     isVariable,
-    variantsCount: weights.length,
+    variantsCount: weights.length * 2,
     popularity,
     dateAdded: '2024-01-01',
     designers,
     specimenUrl: `https://fonts.google.com/specimen/${encoded}`,
-    cssUrl: `https://fonts.googleapis.com/css2?family=${encoded}:wght@${weights.join(';')}&display=swap`,
+    cssUrl: buildGoogleFontsCss2Url(family, weights, true),
   };
 }
 
@@ -131,11 +149,7 @@ function mapRawFontMetadata(raw: any): GoogleFontEntry | null {
   const weights = Array.from(weightSet).sort((a, b) => Number(a) - Number(b));
   const axes = Array.isArray(raw.axes) ? raw.axes : [];
   const isVariable = axes.length > 0;
-
   const encoded = encodeURIComponent(family).replace(/%20/g, '+');
-  const cssUrl = isVariable
-    ? `https://fonts.googleapis.com/css2?family=${encoded}:wght@${weights[0]}..${weights[weights.length - 1]}&display=swap`
-    : `https://fonts.googleapis.com/css2?family=${encoded}:wght@${weights.join(';')}&display=swap`;
 
   return {
     family,
@@ -150,16 +164,83 @@ function mapRawFontMetadata(raw: any): GoogleFontEntry | null {
     designers: Array.isArray(raw.designers) ? raw.designers.map(String) : [],
     stroke: raw.stroke ? String(raw.stroke) : undefined,
     specimenUrl: `https://fonts.google.com/specimen/${encoded}`,
-    cssUrl,
+    cssUrl: buildGoogleFontsCss2Url(family, weights, hasItalic),
   };
 }
 
-export async function getGoogleFontsCatalog(forceRefresh = false): Promise<GoogleFontEntry[]> {
+function mapDeveloperApiFont(raw: any, index: number): GoogleFontEntry | null {
+  if (!raw || typeof raw !== 'object' || !raw.family) return null;
+  const family = String(raw.family).trim();
+  if (!family) return null;
+
+  const variants = Array.isArray(raw.variants) ? raw.variants.map(String) : ['regular'];
+  const weightSet = new Set<string>();
+  let hasItalic = false;
+
+  for (const v of variants) {
+    if (v.includes('italic')) hasItalic = true;
+    if (v === 'regular' || v === 'italic') {
+      weightSet.add('400');
+    } else {
+      const w = v.replace('italic', '').trim();
+      if (/^\d{3}$/.test(w)) weightSet.add(w);
+    }
+  }
+  if (weightSet.size === 0) weightSet.add('400');
+
+  const weights = Array.from(weightSet).sort((a, b) => Number(a) - Number(b));
+  const encoded = encodeURIComponent(family).replace(/%20/g, '+');
+
+  return {
+    family,
+    category: normalizeCategory(raw.category),
+    subsets: Array.isArray(raw.subsets) ? raw.subsets.map(String) : ['latin'],
+    weights,
+    hasItalic,
+    isVariable: Array.isArray(raw.axes) && raw.axes.length > 0,
+    variantsCount: variants.length,
+    popularity: index + 1,
+    dateAdded: String(raw.lastModified || '2024-01-01'),
+    designers: [],
+    specimenUrl: `https://fonts.google.com/specimen/${encoded}`,
+    cssUrl: buildGoogleFontsCss2Url(family, weights, hasItalic),
+  };
+}
+
+export async function getGoogleFontsCatalog(forceRefresh = false): Promise<{
+  items: GoogleFontEntry[];
+  mode: 'developer_api' | 'live_metadata' | 'fallback_subset';
+}> {
   const now = Date.now();
   if (!forceRefresh && cachedCatalog && now - cachedCatalog.fetchedAt < CACHE_TTL_MS) {
-    return cachedCatalog.items;
+    return { items: cachedCatalog.items, mode: cachedCatalog.mode };
   }
 
+  // Optional upgrade path: official Google Fonts Developer API when GOOGLE_FONTS_API_KEY is set
+  const devApiKey = (process.env.GOOGLE_FONTS_API_KEY || '').trim();
+  if (devApiKey) {
+    try {
+      const apiRes = await fetch(
+        `https://www.googleapis.com/webfonts/v1/webfonts?sort=popularity&key=${encodeURIComponent(devApiKey)}`,
+        { signal: AbortSignal.timeout(9000) }
+      );
+      if (apiRes.ok) {
+        const json: any = await apiRes.json();
+        const rawList = Array.isArray(json?.items) ? json.items : [];
+        const mapped = rawList
+          .map((item: any, idx: number) => mapDeveloperApiFont(item, idx))
+          .filter((item: GoogleFontEntry | null): item is GoogleFontEntry => item !== null);
+        if (mapped.length > 0) {
+          cachedCatalog = { items: mapped, mode: 'developer_api', fetchedAt: now };
+          return { items: mapped, mode: 'developer_api' };
+        }
+      }
+    } catch (err) {
+      console.warn('[GoogleFontsService] Developer API unavailable, falling back to public metadata:', (err as any)?.message || err);
+    }
+  }
+
+  // Primary keyless live catalog via public Google Fonts metadata + CSS2 API
   try {
     const res = await fetch(METADATA_URL, {
       headers: {
@@ -181,14 +262,17 @@ export async function getGoogleFontsCatalog(forceRefresh = false): Promise<Googl
       .filter((item: GoogleFontEntry | null): item is GoogleFontEntry => item !== null);
 
     if (mapped.length > 0) {
-      cachedCatalog = { items: mapped, fetchedAt: now };
-      return mapped;
+      cachedCatalog = { items: mapped, mode: 'live_metadata', fetchedAt: now };
+      return { items: mapped, mode: 'live_metadata' };
     }
   } catch (err) {
-    console.warn('[GoogleFontsService] Falling back to curated font catalog:', (err as any)?.message || err);
+    console.warn('[GoogleFontsService] Falling back to offline subset catalog:', (err as any)?.message || err);
   }
 
-  return cachedCatalog?.items || FALLBACK_CATALOG;
+  if (cachedCatalog) {
+    return { items: cachedCatalog.items, mode: cachedCatalog.mode };
+  }
+  return { items: FALLBACK_CATALOG, mode: 'fallback_subset' };
 }
 
 export async function searchGoogleFonts(params: {
@@ -196,6 +280,8 @@ export async function searchGoogleFonts(params: {
   category?: string;
   sort?: string;
   subset?: string;
+  weight?: string;
+  style?: string;
   limit?: number;
   offset?: number;
 }): Promise<GoogleFontSearchResponse> {
@@ -203,13 +289,14 @@ export async function searchGoogleFonts(params: {
   const category = (params.category || 'All').trim() || 'All';
   const sort = (params.sort || 'popularity').trim().toLowerCase();
   const subset = (params.subset || 'All').trim();
+  const weight = (params.weight || 'All').trim();
+  const style = (params.style || 'All').trim().toLowerCase();
   const limit = Math.min(Math.max(Number(params.limit) || 24, 1), 60);
   const offset = Math.max(Number(params.offset) || 0, 0);
 
-  const catalog = await getGoogleFontsCatalog();
+  const { items: catalog, mode: catalogMode } = await getGoogleFontsCatalog();
   const ql = q.toLowerCase();
 
-  // Map Indonesian/creative prompt keywords to helpful font matches
   const tokens = ql.split(/\s+/).filter(Boolean);
   const wantsSans = tokens.some((t) => ['sans', 'sans-serif', 'modern', 'minimalis', 'minimalist', 'clean', 'ui', 'editorial'].includes(t));
   const wantsSerif = tokens.some((t) => ['serif', 'editorial', 'majalah', 'magazine', 'klasik', 'classic', 'elegan', 'elegant'].includes(t));
@@ -221,6 +308,15 @@ export async function searchGoogleFonts(params: {
       return false;
     }
     if (subset !== 'All' && !entry.subsets.includes(subset.toLowerCase())) {
+      return false;
+    }
+    if (weight && weight !== 'All' && !entry.weights.includes(weight)) {
+      return false;
+    }
+    if (style === 'italic' && !entry.hasItalic) {
+      return false;
+    }
+    if (style === 'variable' && !entry.isVariable) {
       return false;
     }
     if (!ql) return true;
@@ -257,10 +353,13 @@ export async function searchGoogleFonts(params: {
     category,
     sort,
     subset,
+    weight,
+    style,
     total: filtered.length,
     offset,
     limit,
     hasMore: offset + sliced.length < filtered.length,
+    catalogMode,
     items: sliced,
     categories: ['All', 'Sans Serif', 'Serif', 'Display', 'Handwriting', 'Monospace'],
     officialSearchUrl,

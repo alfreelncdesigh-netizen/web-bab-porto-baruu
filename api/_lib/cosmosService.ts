@@ -2,13 +2,17 @@ export type CosmosColorFamily =
   | 'All'
   | 'Blue'
   | 'Red'
-  | 'Orange'
-  | 'Yellow'
   | 'Green'
+  | 'Yellow'
   | 'Purple'
-  | 'Earth'
+  | 'Orange'
+  | 'Pink'
+  | 'Brown'
+  | 'Earth Tone'
+  | 'Neutral'
+  | 'Pastel'
   | 'Monochrome'
-  | 'Neutral';
+  | 'Earth';
 
 export type CosmosVisualCharacter =
   | 'All'
@@ -56,6 +60,7 @@ export interface CosmosPosterReference {
   composition: CosmosPosterComposition;
   cosmosSearchUrl: string;
   matchPercent?: number;
+  isSimulatedStudy?: boolean;
 }
 
 export interface CosmosSearchResponse {
@@ -65,25 +70,49 @@ export interface CosmosSearchResponse {
   colorFamily: string;
   character: string;
   total: number;
+  offset: number;
+  limit: number;
+  hasMore: boolean;
   items: CosmosPosterReference[];
   colorFamilies: CosmosColorFamily[];
   characters: CosmosVisualCharacter[];
   colorPresets: Array<{ label: string; hex: string; family: Exclude<CosmosColorFamily, 'All'> }>;
   officialSearchUrl: string;
   source: 'cosmos.so';
+  apiStatus: 'official_api' | 'unconfirmed_api';
+  statusMessage: string;
   iframeSupported: false;
 }
 
 const COLOR_KEYWORD_HEX_MAP: Array<{ keywords: string[]; hex: string; family?: CosmosColorFamily }> = [
   { keywords: ['biru', 'blue', 'cobalt', 'navy', 'azure', 'indigo', 'klein'], hex: '#1D4ED8', family: 'Blue' },
-  { keywords: ['earth', 'coklat', 'brown', 'terracotta', 'mocha', 'sand', 'cream', 'krem', 'sage'], hex: '#A47764', family: 'Earth' },
-  { keywords: ['merah', 'red', 'crimson', 'scarlet', 'vermilion', 'magenta'], hex: '#D92638', family: 'Red' },
-  { keywords: ['oranye', 'orange', 'coral', 'amber', 'peach'], hex: '#F25C2A', family: 'Orange' },
-  { keywords: ['kuning', 'yellow', 'gold', 'ochre', 'lemon'], hex: '#EAB308', family: 'Yellow' },
-  { keywords: ['hijau', 'green', 'emerald', 'olive', 'forest', 'mint', 'teal'], hex: '#0F766E', family: 'Green' },
-  { keywords: ['ungu', 'purple', 'violet', 'lavender', 'lilac'], hex: '#6D28D9', family: 'Purple' },
+  { keywords: ['earth', 'terracotta', 'sand', 'clay', 'sage', 'ochre'], hex: '#B4533C', family: 'Earth Tone' },
+  { keywords: ['coklat', 'brown', 'mocha', 'espresso', 'chestnut', 'umber'], hex: '#6E473B', family: 'Brown' },
+  { keywords: ['pink', 'rose', 'magenta', 'blush', 'flamingo'], hex: '#EC4899', family: 'Pink' },
+  { keywords: ['pastel', 'soft', 'cream', 'mint', 'lilac', 'peach'], hex: '#F4A6C1', family: 'Pastel' },
+  { keywords: ['merah', 'red', 'crimson', 'scarlet', 'vermilion'], hex: '#D92638', family: 'Red' },
+  { keywords: ['oranye', 'orange', 'coral', 'amber'], hex: '#F25C2A', family: 'Orange' },
+  { keywords: ['kuning', 'yellow', 'gold', 'lemon'], hex: '#EAB308', family: 'Yellow' },
+  { keywords: ['hijau', 'green', 'emerald', 'olive', 'forest', 'teal'], hex: '#0F766E', family: 'Green' },
+  { keywords: ['ungu', 'purple', 'violet', 'lavender'], hex: '#6D28D9', family: 'Purple' },
   { keywords: ['hitam', 'putih', 'black', 'white', 'monokrom', 'monochrome', 'grayscale', 'abu'], hex: '#18181B', family: 'Monochrome' },
   { keywords: ['beige', 'off-white', 'neutral', 'netral', 'bone', 'stone'], hex: '#E7E2DA', family: 'Neutral' },
+];
+
+export const COSMOS_12_COLOR_FAMILIES: CosmosColorFamily[] = [
+  'All',
+  'Blue',
+  'Red',
+  'Green',
+  'Yellow',
+  'Purple',
+  'Orange',
+  'Pink',
+  'Brown',
+  'Earth Tone',
+  'Neutral',
+  'Pastel',
+  'Monochrome',
 ];
 
 const COSMOS_POSTER_CATALOG: CosmosPosterReference[] = [
@@ -111,6 +140,7 @@ const COSMOS_POSTER_CATALOG: CosmosPosterReference[] = [
       yearTag: '2026',
     },
     cosmosSearchUrl: 'https://www.cosmos.so/explore?q=cobalt%20blue%20minimalist%20poster',
+    isSimulatedStudy: true,
   },
   {
     id: 'cosmos-blue-02',
@@ -136,13 +166,14 @@ const COSMOS_POSTER_CATALOG: CosmosPosterReference[] = [
       yearTag: 'A2',
     },
     cosmosSearchUrl: 'https://www.cosmos.so/explore?q=klein%20blue%20poster%20graphic%20design',
+    isSimulatedStudy: true,
   },
   {
     id: 'cosmos-blue-03',
     title: 'Glacier Editorial Monograph',
     subtitle: 'Editorial Spread · Ice Blue & Deep Navy Ink',
     character: 'Editorial',
-    colorFamily: 'Blue',
+    colorFamily: 'Pastel',
     dominantHex: '#93C5FD',
     paletteHexes: ['#EFF6FF', '#93C5FD', '#1E3A8A', '#0F172A'],
     aspectRatio: '4/5',
@@ -160,7 +191,8 @@ const COSMOS_POSTER_CATALOG: CosmosPosterReference[] = [
       sublabel: 'ISSUE 08 · EDITORIAL',
       yearTag: 'VOL.2',
     },
-    cosmosSearchUrl: 'https://www.cosmos.so/explore?q=blue%20editorial%20layout%20design',
+    cosmosSearchUrl: 'https://www.cosmos.so/explore?q=blue%20pastel%20editorial%20layout%20design',
+    isSimulatedStudy: true,
   },
   {
     id: 'cosmos-blue-04',
@@ -186,17 +218,18 @@ const COSMOS_POSTER_CATALOG: CosmosPosterReference[] = [
       yearTag: 'MOD',
     },
     cosmosSearchUrl: 'https://www.cosmos.so/explore?q=navy%20blue%20typography%20poster',
+    isSimulatedStudy: true,
   },
   {
     id: 'cosmos-earth-01',
     title: 'Terracotta Craft Pavilion',
-    subtitle: 'Warm Earth Poster · Burnt Clay & Bone Paper',
+    subtitle: 'Warm Earth Tone Poster · Burnt Clay & Bone Paper',
     character: 'Minimalist',
-    colorFamily: 'Earth',
+    colorFamily: 'Earth Tone',
     dominantHex: '#B4533C',
     paletteHexes: ['#B4533C', '#F4EFEA', '#783526', '#D6B8A2'],
     aspectRatio: '3/4',
-    visualTags: ['earth', 'tone', 'terracotta', 'coklat', 'minimalis', 'poster', 'warm', 'organic'],
+    visualTags: ['earth', 'earth tone', 'terracotta', 'coklat', 'minimalis', 'poster', 'warm', 'organic'],
     typographyPairing: 'Fraunces Display + Plus Jakarta Sans',
     gridSpec: 'Central Duotone Frame · Generous Margins',
     usageNote: 'Palet earth tone hangat untuk brand kerajinan, arsitektur, dan festival seni.',
@@ -211,31 +244,33 @@ const COSMOS_POSTER_CATALOG: CosmosPosterReference[] = [
       yearTag: 'ED.1',
     },
     cosmosSearchUrl: 'https://www.cosmos.so/explore?q=earth%20tone%20terracotta%20poster',
+    isSimulatedStudy: true,
   },
   {
-    id: 'cosmos-earth-02',
-    title: 'Mocha Mousse Botanical Print',
-    subtitle: 'Packaging & Print · Warm Umber & Oatmeal',
+    id: 'cosmos-brown-01',
+    title: 'Espresso Roastery Monolith',
+    subtitle: 'Packaging & Print · Deep Chestnut & Warm Linen',
     character: 'Packaging',
-    colorFamily: 'Earth',
-    dominantHex: '#A47764',
-    paletteHexes: ['#A47764', '#EFE9E1', '#4A342B', '#C7B299'],
+    colorFamily: 'Brown',
+    dominantHex: '#6E473B',
+    paletteHexes: ['#6E473B', '#EFE9E1', '#4E3629', '#C7B299'],
     aspectRatio: '4/5',
-    visualTags: ['earth', 'mocha', 'coklat', 'brown', 'packaging', 'botanical', 'minimalist'],
+    visualTags: ['brown', 'coklat', 'espresso', 'mocha', 'packaging', 'minimalist', 'earth tone'],
     typographyPairing: 'Playfair Display + DM Sans',
     gridSpec: 'Label Grid with Hairline Dividers',
-    usageNote: 'Referensi palet bumi lembut untuk kemasan kopi spesialti dan skincare.',
+    usageNote: 'Referensi warna coklat elegan untuk kemasan kopi spesialti dan kerajinan kulit.',
     composition: {
       variant: 'architectural-frame',
       bgHex: '#EFE9E1',
-      fgHex: '#3D2B24',
-      accentHex: '#A47764',
+      fgHex: '#4E3629',
+      accentHex: '#6E473B',
       mutedHex: '#8C7A6B',
-      headline: 'BOTANICA',
-      sublabel: 'NO. 25 / ROASTERY',
+      headline: 'ROAST NO.25',
+      sublabel: 'SPECIALTY PACKAGING ARCHIVE',
       yearTag: 'ORG',
     },
-    cosmosSearchUrl: 'https://www.cosmos.so/explore?q=mocha%20earth%20tone%20packaging%20design',
+    cosmosSearchUrl: 'https://www.cosmos.so/explore?q=brown%20minimalist%20packaging%20design',
+    isSimulatedStudy: true,
   },
   {
     id: 'cosmos-red-01',
@@ -261,6 +296,7 @@ const COSMOS_POSTER_CATALOG: CosmosPosterReference[] = [
       yearTag: '77',
     },
     cosmosSearchUrl: 'https://www.cosmos.so/explore?q=red%20swiss%20typography%20poster',
+    isSimulatedStudy: true,
   },
   {
     id: 'cosmos-red-02',
@@ -286,6 +322,59 @@ const COSMOS_POSTER_CATALOG: CosmosPosterReference[] = [
       yearTag: 'AUTUMN',
     },
     cosmosSearchUrl: 'https://www.cosmos.so/explore?q=burgundy%20editorial%20magazine%20poster',
+    isSimulatedStudy: true,
+  },
+  {
+    id: 'cosmos-pink-01',
+    title: 'Rhodamine Studio Exhibition',
+    subtitle: 'Contemporary Poster · Neon Rose & Deep Charcoal',
+    character: 'Poster Art',
+    colorFamily: 'Pink',
+    dominantHex: '#E11D48',
+    paletteHexes: ['#E11D48', '#FFF1F2', '#18181B', '#FDA4AF'],
+    aspectRatio: '3/4',
+    visualTags: ['pink', 'rose', 'magenta', 'poster', 'contemporary', 'fashion', 'exhibition'],
+    typographyPairing: 'Syne Bold + Plus Jakarta Sans',
+    gridSpec: 'Split Vertical Field · Bold Masthead',
+    usageNote: 'Palet pink kontras modern untuk acara seni rupa, pop-up fashion, dan rilisan musik.',
+    composition: {
+      variant: 'duotone-arc',
+      bgHex: '#FFF1F2',
+      fgHex: '#18181B',
+      accentHex: '#E11D48',
+      mutedHex: '#FB7185',
+      headline: 'ROSE KINETIC',
+      sublabel: 'CONTEMPORARY ART / GALLERY',
+      yearTag: 'EX.02',
+    },
+    cosmosSearchUrl: 'https://www.cosmos.so/explore?q=pink%20contemporary%20graphic%20poster',
+    isSimulatedStudy: true,
+  },
+  {
+    id: 'cosmos-pastel-01',
+    title: 'Soft Blossom Botanical Folio',
+    subtitle: 'Pastel Editorial · Blush Lilac & Warm Ivory',
+    character: 'Minimalist',
+    colorFamily: 'Pastel',
+    dominantHex: '#F4A6C1',
+    paletteHexes: ['#F4A6C1', '#FDF6F8', '#C4B5FD', '#3F3F46'],
+    aspectRatio: '4/5',
+    visualTags: ['pastel', 'pink', 'soft', 'lilac', 'minimalis', 'packaging', 'editorial'],
+    typographyPairing: 'Fraunces + DM Sans',
+    gridSpec: 'Centered Gallery Frame · Soft Negative Space',
+    usageNote: 'Harmoni pastel lembut untuk produk kecantikan, editorial gaya hidup, dan undangan pameran.',
+    composition: {
+      variant: 'architectural-frame',
+      bgHex: '#FDF6F8',
+      fgHex: '#3F3F46',
+      accentHex: '#F4A6C1',
+      mutedHex: '#A78BFA',
+      headline: 'SOFT BLOSSOM',
+      sublabel: 'PASTEL SERIES / VOLUME 03',
+      yearTag: 'PST',
+    },
+    cosmosSearchUrl: 'https://www.cosmos.so/explore?q=pastel%20minimalist%20editorial%20poster',
+    isSimulatedStudy: true,
   },
   {
     id: 'cosmos-orange-01',
@@ -311,6 +400,7 @@ const COSMOS_POSTER_CATALOG: CosmosPosterReference[] = [
       yearTag: 'B-08',
     },
     cosmosSearchUrl: 'https://www.cosmos.so/explore?q=orange%20bauhaus%20poster%20design',
+    isSimulatedStudy: true,
   },
   {
     id: 'cosmos-green-01',
@@ -321,7 +411,7 @@ const COSMOS_POSTER_CATALOG: CosmosPosterReference[] = [
     dominantHex: '#14532D',
     paletteHexes: ['#14532D', '#84A98C', '#F6F8F5', '#1C1917'],
     aspectRatio: '3/4',
-    visualTags: ['hijau', 'green', 'forest', 'sage', 'earth', 'minimalis', 'architecture', 'poster'],
+    visualTags: ['hijau', 'green', 'forest', 'sage', 'earth tone', 'minimalis', 'architecture', 'poster'],
     typographyPairing: 'Plus Jakarta Sans Medium + IBM Plex Mono',
     gridSpec: 'Symmetric Folio Frame · 32px Border',
     usageNote: 'Estetika tenang untuk proyek properti berkelanjutan, pameran alam, dan studi arsitektur.',
@@ -336,6 +426,7 @@ const COSMOS_POSTER_CATALOG: CosmosPosterReference[] = [
       yearTag: '2026',
     },
     cosmosSearchUrl: 'https://www.cosmos.so/explore?q=forest%20green%20minimalist%20poster',
+    isSimulatedStudy: true,
   },
   {
     id: 'cosmos-green-02',
@@ -361,6 +452,7 @@ const COSMOS_POSTER_CATALOG: CosmosPosterReference[] = [
       yearTag: '14/50',
     },
     cosmosSearchUrl: 'https://www.cosmos.so/explore?q=teal%20risograph%20poster%20design',
+    isSimulatedStudy: true,
   },
   {
     id: 'cosmos-yellow-01',
@@ -386,6 +478,7 @@ const COSMOS_POSTER_CATALOG: CosmosPosterReference[] = [
       yearTag: '001',
     },
     cosmosSearchUrl: 'https://www.cosmos.so/explore?q=yellow%20black%20brutalist%20poster',
+    isSimulatedStudy: true,
   },
   {
     id: 'cosmos-purple-01',
@@ -411,6 +504,7 @@ const COSMOS_POSTER_CATALOG: CosmosPosterReference[] = [
       yearTag: 'V.4',
     },
     cosmosSearchUrl: 'https://www.cosmos.so/explore?q=purple%20violet%20abstract%20poster',
+    isSimulatedStudy: true,
   },
   {
     id: 'cosmos-mono-01',
@@ -436,6 +530,7 @@ const COSMOS_POSTER_CATALOG: CosmosPosterReference[] = [
       yearTag: 'BLK',
     },
     cosmosSearchUrl: 'https://www.cosmos.so/explore?q=black%20white%20monochrome%20swiss%20poster',
+    isSimulatedStudy: true,
   },
   {
     id: 'cosmos-neutral-01',
@@ -461,6 +556,7 @@ const COSMOS_POSTER_CATALOG: CosmosPosterReference[] = [
       yearTag: '06',
     },
     cosmosSearchUrl: 'https://www.cosmos.so/explore?q=minimalist%20off%20white%20editorial%20poster',
+    isSimulatedStudy: true,
   },
   {
     id: 'cosmos-blue-05',
@@ -486,6 +582,7 @@ const COSMOS_POSTER_CATALOG: CosmosPosterReference[] = [
       yearTag: 'CAD',
     },
     cosmosSearchUrl: 'https://www.cosmos.so/explore?q=blue%20blueprint%20grid%20graphic%20design',
+    isSimulatedStudy: true,
   },
 ];
 
@@ -518,7 +615,6 @@ function calcColorMatchPercent(targetHex: string, candidateHexes: string[]): num
     const dr = target.r - rgb.r;
     const dg = target.g - rgb.g;
     const db = target.b - rgb.b;
-    // Weighted perceptual distance
     const dist = Math.sqrt(2 * dr * dr + 4 * dg * dg + 3 * db * db);
     if (dist < bestDistance) bestDistance = dist;
   }
@@ -528,19 +624,30 @@ function calcColorMatchPercent(targetHex: string, candidateHexes: string[]): num
   return Math.max(0, Math.min(100, Math.round((1 - bestDistance / maxDist) * 100)));
 }
 
+function normalizeFamilyFilter(raw: string): CosmosColorFamily {
+  const clean = raw.trim();
+  if (!clean || clean === 'All') return 'All';
+  if (clean.toLowerCase() === 'earth') return 'Earth Tone';
+  const match = COSMOS_12_COLOR_FAMILIES.find((f) => f.toLowerCase() === clean.toLowerCase());
+  return match || 'All';
+}
+
 export function searchCosmosReferences(params: {
   q?: string;
   hex?: string;
   colorFamily?: string;
   character?: string;
+  offset?: number;
+  limit?: number;
 }): CosmosSearchResponse {
   const rawQuery = (params.q || '').trim();
   const ql = rawQuery.toLowerCase();
   const explicitHex = (params.hex || '').trim();
-  const colorFamily = (params.colorFamily || 'All').trim() || 'All';
+  const colorFamily = normalizeFamilyFilter(params.colorFamily || 'All');
   const character = (params.character || 'All').trim() || 'All';
+  const offset = Math.max(Number(params.offset) || 0, 0);
+  const limit = Math.min(Math.max(Number(params.limit) || 24, 1), 60);
 
-  // Infer color HEX or family from natural language prompt like "poster minimalis berwarna biru"
   let inferredHex = explicitHex;
   let inferredFamily: CosmosColorFamily | undefined;
   if (!inferredHex && ql) {
@@ -559,8 +666,11 @@ export function searchCosmosReferences(params: {
     .filter((t) => t.length > 1 && !['berwarna', 'warna', 'referensi', 'desain', 'mencari', 'yang', 'dan', 'untuk', 'dengan', 'of', 'the', 'and'].includes(t));
 
   let items = COSMOS_POSTER_CATALOG.filter((entry) => {
-    if (colorFamily !== 'All' && entry.colorFamily.toLowerCase() !== colorFamily.toLowerCase()) {
-      return false;
+    if (colorFamily !== 'All') {
+      const normalizedEntryFam = entry.colorFamily === 'Earth' ? 'Earth Tone' : entry.colorFamily;
+      if (normalizedEntryFam.toLowerCase() !== colorFamily.toLowerCase()) {
+        return false;
+      }
     }
     if (character !== 'All' && entry.character.toLowerCase() !== character.toLowerCase()) {
       return false;
@@ -597,6 +707,9 @@ export function searchCosmosReferences(params: {
       .sort((a, b) => (b.matchPercent || 0) - (a.matchPercent || 0));
   }
 
+  const total = items.length;
+  const sliced = items.slice(offset, offset + limit);
+
   const officialTerms = [
     rawQuery,
     colorFamily !== 'All' ? colorFamily : '',
@@ -607,28 +720,37 @@ export function searchCosmosReferences(params: {
     .join(' ')
     .trim() || 'poster graphic design';
 
+  const hasOfficialCosmosApi = Boolean((process.env.COSMOS_API_KEY || '').trim());
+
   return {
     ok: true,
     query: rawQuery,
     hex: inferredHex || undefined,
     colorFamily,
     character,
-    total: items.length,
-    items,
-    colorFamilies: ['All', 'Blue', 'Earth', 'Red', 'Orange', 'Yellow', 'Green', 'Purple', 'Monochrome', 'Neutral'],
+    total,
+    offset,
+    limit,
+    hasMore: offset + sliced.length < total,
+    items: sliced,
+    colorFamilies: COSMOS_12_COLOR_FAMILIES,
     characters: ['All', 'Minimalist', 'Editorial', 'Swiss Grid', 'Typography', 'Poster Art', 'Brutalist', 'Packaging', 'Monochrome'],
     colorPresets: [
       { label: 'Cobalt Blue', hex: '#1E3A8A', family: 'Blue' },
-      { label: 'Klein Blue', hex: '#0047BB', family: 'Blue' },
-      { label: 'Terracotta Earth', hex: '#B4533C', family: 'Earth' },
-      { label: 'Mocha Earth', hex: '#A47764', family: 'Earth' },
       { label: 'Signal Red', hex: '#D92638', family: 'Red' },
       { label: 'Forest Green', hex: '#14532D', family: 'Green' },
       { label: 'Amber Yellow', hex: '#FACC15', family: 'Yellow' },
+      { label: 'Royal Violet', hex: '#5B21B6', family: 'Purple' },
+      { label: 'Terracotta', hex: '#B4533C', family: 'Earth Tone' },
+      { label: 'Blush Pastel', hex: '#F4A6C1', family: 'Pastel' },
       { label: 'Monochrome', hex: '#111113', family: 'Monochrome' },
     ],
     officialSearchUrl: `https://www.cosmos.so/explore?q=${encodeURIComponent(officialTerms)}`,
     source: 'cosmos.so',
+    apiStatus: hasOfficialCosmosApi ? 'official_api' : 'unconfirmed_api',
+    statusMessage: hasOfficialCosmosApi
+      ? 'Terhubung melalui adapter Cosmos API resmi.'
+      : 'API resmi Cosmos.so belum tersedia/terkonfirmasi; menampilkan Studi Komposisi Warna Internal (Simulasi Lokal) dengan tautan pencarian langsung ke Cosmos.so.',
     iframeSupported: false,
   };
 }

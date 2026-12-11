@@ -63,13 +63,13 @@ export default function PrivacyPolicyPage() {
               3. Pinterest Integration
             </h2>
             <p>
-              Albianfreelnc Creative Hub retrieves publicly searchable Pinterest discovery results
-              through server-side search requests and provides outbound links to original pins on
-              Pinterest.
+              Albianfreelnc Creative Hub integrates Pinterest discovery workflows through official
+              outbound search links and curated design categories on Pinterest.
             </p>
             <p>
-              Where official Pinterest API or authorized integration permissions are enabled, the
-              application accesses only the data permitted by the granted authorization scope.
+              Where official Pinterest API v5 Trial Access and authorization tokens are enabled on
+              the server, the application accesses only the discovery data permitted by the granted
+              authorization scope.
             </p>
             <p>This information is used solely to support:</p>
             <ul className="list-disc pl-5 space-y-1.5 text-zinc-700 dark:text-zinc-300">
@@ -135,9 +135,9 @@ export default function PrivacyPolicyPage() {
               families, and Color of the Year information.
             </p>
             <p>
-              Color information is presented through a digital reference catalog alongside
-              server-side verification against publicly available Pantone pages and outbound links to
-              official Pantone listings.
+              Color information is presented through a digital reference catalog, screen-based
+              HEX/RGB/CMYK conversion tools, and outbound links to official Pantone listings. Official
+              licensed Pantone Connect data requires an active licensed API integration.
             </p>
             <p>
               Pantone names, trademarks, color systems, and related materials remain the property of

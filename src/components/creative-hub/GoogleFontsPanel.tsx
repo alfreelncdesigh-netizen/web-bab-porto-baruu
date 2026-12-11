@@ -11,6 +11,9 @@ import {
   FileArchive,
   FileText,
   SlidersHorizontal,
+  Bookmark,
+  BookmarkCheck,
+  Italic,
 } from 'lucide-react';
 import HubPanelShell from './HubPanelShell';
 import type {
@@ -20,6 +23,14 @@ import type {
 } from '../../../api/_lib/googleFontsService';
 import { ensureGoogleFontStylesheet } from '../../lib/googleFontLoader';
 import type { GoogleFontsPanelState } from './hubTypes';
+import {
+  getCachedHubResponse,
+  loadHubPreferences,
+  recordHubSearch,
+  recordRecentlyViewed,
+  setCachedHubResponse,
+  toggleHubFavorite,
+} from './hubPreferences';
 
 interface GoogleFontsPanelProps {
   state: GoogleFontsPanelState;
@@ -29,7 +40,18 @@ interface GoogleFontsPanelProps {
 }
 
 const CATEGORIES = ['All', 'Sans Serif', 'Serif', 'Display', 'Handwriting', 'Monospace'];
-const WEIGHT_OPTIONS = [300, 400, 500, 600, 700, 800];
+const WEIGHT_OPTIONS = [100, 200, 300, 400, 500, 600, 700, 800, 900];
+const STYLE_OPTIONS = [
+  { value: 'All', label: 'Semua Gaya' },
+  { value: 'italic', label: 'Ada Italic' },
+  { value: 'variable', label: 'Variable Font' },
+];
+const SORT_OPTIONS = [
+  { value: 'popularity', label: 'Populer' },
+  { value: 'alpha', label: 'Nama A–Z' },
+  { value: 'styles', label: 'Terbanyak Style' },
+  { value: 'date', label: 'Terbaru' },
+];
 
 export default function GoogleFontsPanel({
   state,
@@ -38,10 +60,19 @@ export default function GoogleFontsPanel({
   onMaximizeToggle,
 }: GoogleFontsPanelProps) {
   const [loading, setLoading] = useState(!state.loadedOnce);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedFamily, setCopiedFamily] = useState<string | null>(null);
   const [fontStatus, setFontStatus] = useState<Record<string, 'loaded' | 'error'>>({});
   const [cardWeightOverride, setCardWeightOverride] = useState<Record<string, number>>({});
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(
+    () =>
+      new Set(
+        loadHubPreferences()
+          .favorites.filter((f) => f.platform === 'fonts')
+          .map((f) => f.id)
+      )
+  );
 
   // Font Detail & File Download Modal
   const [activeFontModal, setActiveFontModal] = useState<GoogleFontEntry | null>(null);
@@ -51,6 +82,7 @@ export default function GoogleFontsPanel({
   const stateRef = useRef(state);
   stateRef.current = state;
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeControllerRef = useRef<AbortController | null>(null);
 
   const loadFontStylesheets = useCallback((entries: GoogleFontEntry[]) => {
     entries.forEach((f) => {
@@ -63,26 +95,89 @@ export default function GoogleFontsPanel({
   }, []);
 
   const loadFonts = useCallback(
-    async (qVal: string, catVal: string, sortVal: string, signal?: AbortSignal) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const params = new URLSearchParams({ limit: '24', sort: sortVal || 'popularity' });
-        if (qVal.trim()) params.set('q', qVal.trim());
-        if (catVal !== 'All') params.set('category', catVal);
+    async (
+      qVal: string,
+      catVal: string,
+      sortVal: string,
+      weightVal: string,
+      styleVal: string,
+      offsetVal = 0
+    ) => {
+      const isAppend = offsetVal > 0;
+      const params = new URLSearchParams({
+        limit: '24',
+        offset: String(offsetVal),
+        sort: sortVal || 'popularity',
+      });
+      if (qVal.trim()) params.set('q', qVal.trim());
+      if (catVal !== 'All') params.set('category', catVal);
+      if (weightVal !== 'All') params.set('weight', weightVal);
+      if (styleVal !== 'All') params.set('style', styleVal);
 
-        const res = await fetch(`/api/fonts?${params.toString()}`, { signal });
+      const cacheKey = `fonts:${params.toString()}`;
+      if (!isAppend) {
+        const cached = getCachedHubResponse<GoogleFontSearchResponse>(cacheKey);
+        if (cached) {
+          const incoming = Array.isArray(cached.items) ? cached.items : [];
+          loadFontStylesheets(incoming);
+          onStateChange({
+            ...stateRef.current,
+            query: qVal,
+            category: catVal,
+            sort: sortVal,
+            weightFilter: weightVal,
+            styleFilter: styleVal,
+            fonts: incoming,
+            total: Number(cached.total || incoming.length),
+            hasMore: Boolean(cached.hasMore),
+            catalogMode: cached.catalogMode || 'live_metadata',
+            officialUrl: cached.officialSearchUrl || stateRef.current.officialUrl,
+            loadedOnce: true,
+          });
+          setLoading(false);
+          setError(null);
+          return;
+        }
+      }
+
+      activeControllerRef.current?.abort();
+      const controller = new AbortController();
+      activeControllerRef.current = controller;
+
+      if (isAppend) {
+        setLoadingMore(true);
+      } else {
+        setLoading(true);
+        setError(null);
+      }
+
+      try {
+        const res = await fetch(`/api/fonts?${params.toString()}`, {
+          signal: controller.signal,
+        });
         if (!res.ok) throw new Error(`Gagal memuat Google Fonts (${res.status})`);
         const data: GoogleFontSearchResponse = await res.json();
+        setCachedHubResponse(cacheKey, data);
+
         const incoming = Array.isArray(data.items) ? data.items : [];
         loadFontStylesheets(incoming);
+
+        const prevFonts = stateRef.current.fonts;
+        const merged = isAppend
+          ? [...prevFonts, ...incoming.filter((f) => !prevFonts.some((e) => e.family === f.family))]
+          : incoming;
 
         onStateChange({
           ...stateRef.current,
           query: qVal,
           category: catVal,
           sort: sortVal,
-          fonts: incoming,
+          weightFilter: weightVal,
+          styleFilter: styleVal,
+          fonts: merged,
+          total: Number(data.total || merged.length),
+          hasMore: Boolean(data.hasMore),
+          catalogMode: data.catalogMode || 'live_metadata',
           officialUrl: data.officialSearchUrl || stateRef.current.officialUrl,
           loadedOnce: true,
         });
@@ -91,6 +186,7 @@ export default function GoogleFontsPanel({
         setError(err?.message || 'Gagal memuat daftar font Google Fonts.');
       } finally {
         setLoading(false);
+        setLoadingMore(false);
       }
     },
     [onStateChange, loadFontStylesheets]
@@ -99,23 +195,21 @@ export default function GoogleFontsPanel({
   useEffect(() => {
     if (stateRef.current.loadedOnce) {
       loadFontStylesheets(stateRef.current.fonts);
-      return;
+    } else {
+      void loadFonts(
+        stateRef.current.query,
+        stateRef.current.category,
+        stateRef.current.sort,
+        stateRef.current.weightFilter,
+        stateRef.current.styleFilter,
+        0
+      );
     }
-    const controller = new AbortController();
-    void loadFonts(
-      stateRef.current.query,
-      stateRef.current.category,
-      stateRef.current.sort,
-      controller.signal
-    );
-    return () => controller.abort();
-  }, [loadFonts, loadFontStylesheets]);
-
-  useEffect(() => {
     return () => {
+      activeControllerRef.current?.abort();
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, []);
+  }, [loadFonts, loadFontStylesheets]);
 
   useEffect(() => {
     if (!activeFontModal) return;
@@ -130,6 +224,8 @@ export default function GoogleFontsPanel({
     nextQ: string,
     nextCat: string,
     nextSort: string,
+    nextWeight: string,
+    nextStyle: string,
     immediate = false
   ) => {
     onStateChange({
@@ -137,14 +233,18 @@ export default function GoogleFontsPanel({
       query: nextQ,
       category: nextCat,
       sort: nextSort,
+      weightFilter: nextWeight,
+      styleFilter: nextStyle,
     });
     if (debounceRef.current) clearTimeout(debounceRef.current);
+    const run = () => {
+      if (nextQ.trim()) recordHubSearch('fonts', nextQ.trim());
+      void loadFonts(nextQ, nextCat, nextSort, nextWeight, nextStyle, 0);
+    };
     if (immediate) {
-      void loadFonts(nextQ, nextCat, nextSort);
+      run();
     } else {
-      debounceRef.current = setTimeout(() => {
-        void loadFonts(nextQ, nextCat, nextSort);
-      }, 180);
+      debounceRef.current = setTimeout(run, 200);
     }
   };
 
@@ -156,11 +256,29 @@ export default function GoogleFontsPanel({
     onStateChange({ ...state, compareFamilies: next });
   };
 
+  const handleToggleFavorite = (font: GoogleFontEntry) => {
+    const { prefs } = toggleHubFavorite({
+      id: font.family,
+      platform: 'fonts',
+      label: font.family,
+      sublabel: `${font.category} · ${font.variantsCount} styles`,
+      url: font.specimenUrl,
+    });
+    setFavoriteIds(
+      new Set(prefs.favorites.filter((f) => f.platform === 'fonts').map((f) => f.id))
+    );
+  };
+
   const openDetailModal = async (font: GoogleFontEntry) => {
     setActiveFontModal(font);
     setFontManifest(null);
     setManifestLoading(true);
     ensureGoogleFontStylesheet(font.family, font.cssUrl);
+    recordRecentlyViewed({
+      id: font.family,
+      platform: 'fonts',
+      label: font.family,
+    });
     try {
       const res = await fetch(`/api/fonts?mode=files&family=${encodeURIComponent(font.family)}`);
       if (res.ok) {
@@ -213,12 +331,20 @@ export default function GoogleFontsPanel({
 
   const toolbar = (
     <div className="flex flex-wrap items-center gap-1.5">
-      <div className={`relative ${isSingleView ? 'w-36 sm:w-44' : 'w-36 sm:w-40'}`}>
+      <div className={`relative ${isSingleView ? 'w-36 sm:w-44' : 'w-32 sm:w-36'}`}>
         <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
           type="text"
           value={state.query}
-          onChange={(e) => handleFilterChange(e.target.value, state.category, state.sort)}
+          onChange={(e) =>
+            handleFilterChange(
+              e.target.value,
+              state.category,
+              state.sort,
+              state.weightFilter,
+              state.styleFilter
+            )
+          }
           placeholder="Cari font..."
           className="w-full h-8 pl-8 pr-2.5 rounded-md bg-zinc-100/80 dark:bg-zinc-900 border border-transparent focus:border-[#1E3A8A]/70 dark:focus:border-blue-400/70 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none transition-colors"
         />
@@ -231,13 +357,22 @@ export default function GoogleFontsPanel({
         placeholder="Ketik teks preview real-time..."
         aria-label="Teks preview font"
         className={`${
-          isSingleView ? 'w-48 sm:w-64' : 'flex-1 min-w-[140px]'
+          isSingleView ? 'w-44 sm:w-56' : 'flex-1 min-w-[120px]'
         } h-8 px-2.5 rounded-md bg-zinc-100/80 dark:bg-zinc-900 border border-transparent focus:border-[#1E3A8A]/70 dark:focus:border-blue-400/70 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none transition-colors`}
       />
 
       <select
         value={state.category}
-        onChange={(e) => handleFilterChange(state.query, e.target.value, state.sort, true)}
+        onChange={(e) =>
+          handleFilterChange(
+            state.query,
+            e.target.value,
+            state.sort,
+            state.weightFilter,
+            state.styleFilter,
+            true
+          )
+        }
         aria-label="Filter kategori font"
         className="h-8 px-2 rounded-md bg-zinc-100/80 dark:bg-zinc-900 text-xs text-zinc-700 dark:text-zinc-200 focus:outline-none cursor-pointer"
       >
@@ -248,7 +383,78 @@ export default function GoogleFontsPanel({
         ))}
       </select>
 
-      <div className="flex items-center gap-1.5 h-8 px-2.5 rounded-md bg-zinc-100/80 dark:bg-zinc-900">
+      {isSingleView && (
+        <>
+          <select
+            value={state.weightFilter}
+            onChange={(e) =>
+              handleFilterChange(
+                state.query,
+                state.category,
+                state.sort,
+                e.target.value,
+                state.styleFilter,
+                true
+              )
+            }
+            aria-label="Filter ketersediaan weight font"
+            className="h-8 px-2 rounded-md bg-zinc-100/80 dark:bg-zinc-900 text-xs font-mono text-zinc-700 dark:text-zinc-200 focus:outline-none cursor-pointer"
+          >
+            <option value="All">All Weights</option>
+            {WEIGHT_OPTIONS.map((w) => (
+              <option key={w} value={String(w)}>
+                Has W{w}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={state.styleFilter}
+            onChange={(e) =>
+              handleFilterChange(
+                state.query,
+                state.category,
+                state.sort,
+                state.weightFilter,
+                e.target.value,
+                true
+              )
+            }
+            aria-label="Filter gaya font"
+            className="h-8 px-2 rounded-md bg-zinc-100/80 dark:bg-zinc-900 text-xs text-zinc-700 dark:text-zinc-200 focus:outline-none cursor-pointer"
+          >
+            {STYLE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={state.sort}
+            onChange={(e) =>
+              handleFilterChange(
+                state.query,
+                state.category,
+                e.target.value,
+                state.weightFilter,
+                state.styleFilter,
+                true
+              )
+            }
+            aria-label="Urutkan font"
+            className="h-8 px-2 rounded-md bg-zinc-100/80 dark:bg-zinc-900 text-xs text-zinc-700 dark:text-zinc-200 focus:outline-none cursor-pointer"
+          >
+            {SORT_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </>
+      )}
+
+      <div className="flex items-center gap-1.5 h-8 px-2 rounded-md bg-zinc-100/80 dark:bg-zinc-900">
         <SlidersHorizontal className="w-3 h-3 text-zinc-400 hidden sm:block" />
         <span className="text-[11px] font-mono tabular-nums text-zinc-600 dark:text-zinc-300 w-8">
           {state.previewSize}px
@@ -256,10 +462,10 @@ export default function GoogleFontsPanel({
         <input
           type="range"
           min={16}
-          max={56}
+          max={64}
           value={state.previewSize}
           onChange={(e) => onStateChange({ ...state, previewSize: Number(e.target.value) })}
-          className="w-16 sm:w-20 accent-[#1E3A8A] cursor-pointer"
+          className="w-14 sm:w-18 accent-[#1E3A8A] cursor-pointer"
           aria-label="Ukuran teks preview"
         />
       </div>
@@ -267,7 +473,7 @@ export default function GoogleFontsPanel({
       <select
         value={state.previewWeight}
         onChange={(e) => onStateChange({ ...state, previewWeight: Number(e.target.value) })}
-        aria-label="Ketebalan font"
+        aria-label="Ketebalan preview"
         className="h-8 px-2 rounded-md bg-zinc-100/80 dark:bg-zinc-900 text-xs font-mono text-zinc-700 dark:text-zinc-200 focus:outline-none cursor-pointer"
       >
         {WEIGHT_OPTIONS.map((w) => (
@@ -276,6 +482,21 @@ export default function GoogleFontsPanel({
           </option>
         ))}
       </select>
+
+      <button
+        type="button"
+        onClick={() => onStateChange({ ...state, previewItalic: !state.previewItalic })}
+        aria-pressed={state.previewItalic}
+        className={`h-8 w-8 inline-flex items-center justify-center rounded-md transition-colors cursor-pointer ${
+          state.previewItalic
+            ? 'bg-[#1E3A8A] text-white'
+            : 'bg-zinc-100/80 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white'
+        }`}
+        title="Toggle Italic Preview"
+        aria-label="Toggle Italic Preview"
+      >
+        <Italic className="w-3.5 h-3.5" />
+      </button>
     </div>
   );
 
@@ -290,10 +511,26 @@ export default function GoogleFontsPanel({
         error={error}
         isSingleView={isSingleView}
         toolbar={toolbar}
-        onRefresh={() => void loadFonts(state.query, state.category, state.sort)}
+        onRefresh={() =>
+          void loadFonts(
+            state.query,
+            state.category,
+            state.sort,
+            state.weightFilter,
+            state.styleFilter,
+            0
+          )
+        }
         onMaximizeToggle={onMaximizeToggle}
       >
-        <div className="space-y-5">
+        <div className="space-y-4">
+          {/* Catalog Status Strip (only displays note if offline subset fallback occurred) */}
+          {state.catalogMode === 'fallback_subset' && (
+            <div className="rounded-md bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/40 px-3 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+              Menampilkan subset katalog lokal karena metadata Google Fonts sedang tidak terjangkau.
+            </div>
+          )}
+
           {/* Side-by-Side Comparison Tray (Up to 3 Fonts) */}
           {comparedFonts.length > 0 && (
             <section className="rounded-xl bg-zinc-50/90 dark:bg-[#101014] border border-zinc-200/80 dark:border-zinc-800/80 p-4 space-y-3">
@@ -315,7 +552,10 @@ export default function GoogleFontsPanel({
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 divide-y md:divide-y-0 md:divide-x divide-zinc-200/80 dark:divide-zinc-800">
                 {comparedFonts.map((font) => (
-                  <div key={font.family} className="pt-2 md:pt-0 md:pl-4 first:pl-0 first:pt-0 space-y-1.5">
+                  <div
+                    key={font.family}
+                    className="pt-2 md:pt-0 md:pl-4 first:pl-0 first:pt-0 space-y-1.5"
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <span
                         className="text-sm font-bold text-zinc-950 dark:text-white truncate"
@@ -338,6 +578,7 @@ export default function GoogleFontsPanel({
                         fontFamily: `"${font.family}", sans-serif`,
                         fontSize: `${Math.min(state.previewSize, 32)}px`,
                         fontWeight: getEffectiveWeight(font),
+                        fontStyle: state.previewItalic && font.hasItalic ? 'italic' : 'normal',
                       }}
                     >
                       {state.previewText.trim() || font.family}
@@ -348,11 +589,12 @@ export default function GoogleFontsPanel({
             </section>
           )}
 
-          {/* Editorial Typographic Specimen Rows (NOT an image gallery grid) */}
+          {/* Editorial Typographic Specimen Rows */}
           <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
             {state.fonts.map((font) => {
               const activeWeight = getEffectiveWeight(font);
               const isCompared = state.compareFamilies.includes(font.family);
+              const isFavorite = favoriteIds.has(font.family);
               const failedLoad = fontStatus[font.family] === 'error';
 
               return (
@@ -360,7 +602,6 @@ export default function GoogleFontsPanel({
                   key={font.family}
                   className="py-4 first:pt-1 last:pb-2 space-y-2.5 group"
                 >
-                  {/* Row Header: Real-font title + Metadata + Per-card Weight + Actions */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 min-w-0">
                       <button
@@ -374,6 +615,7 @@ export default function GoogleFontsPanel({
 
                       <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
                         {font.category} · {font.variantsCount} styles
+                        {font.hasItalic ? ' · Italic' : ''}
                         {font.isVariable ? ' · Variable' : ''}
                       </span>
 
@@ -385,7 +627,6 @@ export default function GoogleFontsPanel({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      {/* Per-font Weight Selector */}
                       {font.weights.length > 1 && (
                         <select
                           value={activeWeight}
@@ -405,6 +646,24 @@ export default function GoogleFontsPanel({
                           ))}
                         </select>
                       )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleToggleFavorite(font)}
+                        className={`h-7 w-7 inline-flex items-center justify-center rounded transition-colors cursor-pointer ${
+                          isFavorite
+                            ? 'bg-blue-50 dark:bg-blue-950/50 text-[#1E3A8A] dark:text-blue-400'
+                            : 'bg-zinc-100/80 dark:bg-zinc-900 text-zinc-500 hover:text-zinc-950 dark:hover:text-white'
+                        }`}
+                        title={isFavorite ? 'Hapus dari favorit' : 'Simpan font favorit'}
+                        aria-label={isFavorite ? 'Hapus font favorit' : 'Simpan font favorit'}
+                      >
+                        {isFavorite ? (
+                          <BookmarkCheck className="w-3.5 h-3.5" />
+                        ) : (
+                          <Bookmark className="w-3.5 h-3.5" />
+                        )}
+                      </button>
 
                       <button
                         type="button"
@@ -456,8 +715,11 @@ export default function GoogleFontsPanel({
                     className="text-zinc-950 dark:text-zinc-100 leading-[1.28] break-words cursor-pointer pt-0.5"
                     style={{
                       fontFamily: `"${font.family}", system-ui, sans-serif`,
-                      fontSize: `${isSingleView ? state.previewSize : Math.min(state.previewSize, 26)}px`,
+                      fontSize: `${
+                        isSingleView ? state.previewSize : Math.min(state.previewSize, 26)
+                      }px`,
                       fontWeight: activeWeight,
+                      fontStyle: state.previewItalic && font.hasItalic ? 'italic' : 'normal',
                     }}
                   >
                     {state.previewText.trim() || `${font.family} — The quick brown fox`}
@@ -466,6 +728,28 @@ export default function GoogleFontsPanel({
               );
             })}
           </div>
+
+          {state.hasMore && (
+            <div className="pt-2 flex justify-center">
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={() =>
+                  void loadFonts(
+                    state.query,
+                    state.category,
+                    state.sort,
+                    state.weightFilter,
+                    state.styleFilter,
+                    state.fonts.length
+                  )
+                }
+                className="px-4 py-1.5 rounded-md bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-xs font-medium text-zinc-800 dark:text-zinc-200 cursor-pointer disabled:opacity-50 transition-colors"
+              >
+                {loadingMore ? 'Memuat...' : `Muat Font Lainnya (${state.fonts.length}/${state.total})`}
+              </button>
+            </div>
+          )}
         </div>
       </HubPanelShell>
 
@@ -511,7 +795,7 @@ export default function GoogleFontsPanel({
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-5">
-              {/* Weight Waterfall Specimen inside Modal */}
+              {/* Weight Waterfall Specimen */}
               <div className="space-y-2.5 pb-4 border-b border-zinc-200/70 dark:border-zinc-800">
                 <div className="text-[11px] font-mono text-zinc-500 uppercase">
                   Variasi Ketebalan ({activeFontModal.weights.join(', ')})
@@ -527,6 +811,8 @@ export default function GoogleFontsPanel({
                         style={{
                           fontFamily: `"${activeFontModal.family}", sans-serif`,
                           fontWeight: Number(w) || 400,
+                          fontStyle:
+                            state.previewItalic && activeFontModal.hasItalic ? 'italic' : 'normal',
                         }}
                       >
                         {state.previewText.trim() || activeFontModal.family}
@@ -565,7 +851,7 @@ export default function GoogleFontsPanel({
                 </pre>
               </div>
 
-              {/* Official Downloads (.zip + Individual .ttf/.woff2 files) */}
+              {/* Official Downloads */}
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] font-mono text-zinc-500 uppercase">

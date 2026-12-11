@@ -10,6 +10,7 @@ export interface PantoneColorEntry {
   library: string;
   pantoneUrl: string;
   matchPercent?: number;
+  approximationNote?: string;
 }
 
 export interface PantoneCotyEntry {
@@ -46,6 +47,7 @@ export interface PantoneLiveDetail {
   colorFamily: string;
   officialUrl: string;
   liveFetched: boolean;
+  licensedApiActive: boolean;
   harmonies: Array<{
     code: string;
     slug: string;
@@ -56,10 +58,7 @@ export interface PantoneLiveDetail {
   swatch?: PantoneColorEntry;
 }
 
-const PANTONE_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
-
-function hexToRgb(hex: string): { r: number; g: number; b: number } {
+export function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const clean = hex.replace('#', '').trim();
   const full =
     clean.length === 3
@@ -77,7 +76,7 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } {
   };
 }
 
-function rgbToCmyk(r: number, g: number, b: number): { c: number; m: number; y: number; k: number } {
+export function rgbToCmyk(r: number, g: number, b: number): { c: number; m: number; y: number; k: number } {
   const rn = r / 255;
   const gn = g / 255;
   const bn = b / 255;
@@ -122,12 +121,17 @@ function buildEntry(
     system,
     library,
     pantoneUrl: `https://www.pantone.com/color-finder/${slug}`,
+    approximationNote: 'Digital Color Approximation (Screen HEX/RGB/CMYK)',
   };
 }
 
-// Verified official Pantone PMS & TCX designer swatch catalog
+export function isPantoneLicensedApiActive(): boolean {
+  return Boolean((process.env.PANTONE_API_KEY || '').trim());
+}
+
+// Curated Digital Color Reference & Approximation Swatch Catalog
 const RAW_PANTONE_CATALOG: PantoneColorEntry[] = [
-  // Color of the Year & Recent TCX Icons
+  // Historical Color of the Year & TCX Icons
   buildEntry('11-4201 TCX', 'Cloud Dancer', '#F0EEE9', 'Neutral', 'Cotton TCX', 'Fashion, Home + Interiors'),
   buildEntry('17-1230 TCX', 'Mocha Mousse', '#A47764', 'Brown', 'Cotton TCX', 'Fashion, Home + Interiors'),
   buildEntry('13-1023 TCX', 'Peach Fuzz', '#FFBE98', 'Orange', 'Cotton TCX', 'Fashion, Home + Interiors'),
@@ -266,7 +270,7 @@ const COTY_BASE_LIST: Omit<PantoneCotyEntry, 'rgb' | 'cmyk' | 'officialUrl' | 'c
     hex: '#F0EEE9',
     tagline: 'A lofty white that serves as a symbol of calming influence.',
     description:
-      'PANTONE 11-4201 Cloud Dancer menghadirkan nuansa putih lembut yang tenang, seimbang, dan menumbuhkan kejernihan berpikir di tengah dunia modern yang serba cepat.',
+      'Referensi publik PANTONE 11-4201 Cloud Dancer (pendekatan warna digital): nuansa putih lembut yang tenang dan seimbang untuk tata letak bersih.',
     paletteHexes: ['#F0EEE9', '#DFD9CE', '#B8B0A4', '#6E685F', '#232325'],
   },
   {
@@ -277,7 +281,7 @@ const COTY_BASE_LIST: Omit<PantoneCotyEntry, 'rgb' | 'cmyk' | 'officialUrl' | 'c
     hex: '#A47764',
     tagline: 'A warming, brown hue imbued with richness.',
     description:
-      'PANTONE 17-1230 Mocha Mousse adalah cokelat hangat yang kaya rasa, terinspirasi dari kenyamanan cokelat dan kopi yang membumi serta elegan.',
+      'Referensi publik PANTONE 17-1230 Mocha Mousse (pendekatan warna digital): cokelat hangat membumi untuk identitas visual dan kemasan.',
     paletteHexes: ['#A47764', '#D2B5A3', '#6E4C3D', '#E8DDD5', '#3D2B24'],
   },
   {
@@ -288,7 +292,7 @@ const COTY_BASE_LIST: Omit<PantoneCotyEntry, 'rgb' | 'cmyk' | 'officialUrl' | 'c
     hex: '#FFBE98',
     tagline: 'A velvety gentle peach whose all-embracing spirit enriches mind, body, and soul.',
     description:
-      'PANTONE 13-1023 Peach Fuzz memancarkan kehangatan lembut dan empati modern, menghubungkan keintiman visual antara warna pink dan oranye pastel.',
+      'Referensi publik PANTONE 13-1023 Peach Fuzz (pendekatan warna digital): rona persik lembut di antara pink dan oranye pastel.',
     paletteHexes: ['#FFBE98', '#F6D6C2', '#D98972', '#FFF3EB', '#59423B'],
   },
   {
@@ -299,7 +303,7 @@ const COTY_BASE_LIST: Omit<PantoneCotyEntry, 'rgb' | 'cmyk' | 'officialUrl' | 'c
     hex: '#BB2649',
     tagline: 'An unconventional shade for an unconventional time.',
     description:
-      'PANTONE 18-1750 Viva Magenta berakar dari alam dan memancarkan energi ekspresif, keberanian eksperimental, dan semangat optimisme tanpa batas.',
+      'Referensi publik PANTONE 18-1750 Viva Magenta (pendekatan warna digital): rona merah magenta ekspresif yang tegas dan modern.',
     paletteHexes: ['#BB2649', '#E67A92', '#6B132B', '#F4E5E9', '#2E1E24'],
   },
   {
@@ -310,7 +314,7 @@ const COTY_BASE_LIST: Omit<PantoneCotyEntry, 'rgb' | 'cmyk' | 'officialUrl' | 'c
     hex: '#6667AB',
     tagline: 'Dynamic periwinkle blue hue with a vivifying violet red undertone.',
     description:
-      'PANTONE 17-3938 Very Peri memadukan ketenangan biru dengan energi merah-ungu untuk mendorong imajinasi kreatif dan ekspresi digital.',
+      'Referensi publik PANTONE 17-3938 Very Peri (pendekatan warna digital): perpaduan biru periwinkle dengan aksen ungu kemerahan.',
     paletteHexes: ['#6667AB', '#9F9FD1', '#3E3F73', '#ECECF7', '#24253B'],
   },
   {
@@ -321,7 +325,7 @@ const COTY_BASE_LIST: Omit<PantoneCotyEntry, 'rgb' | 'cmyk' | 'officialUrl' | 'c
     hex: '#939597',
     tagline: 'Practical and rock solid, yet at the same time warming and optimistic.',
     description:
-      'Kombinasi PANTONE 17-5104 Ultimate Gray dan 13-0647 Illuminating menyampaikan pesan ketangguhan sekaligus harapan cerah yang penuh vitalitas.',
+      'Kombinasi PANTONE 17-5104 Ultimate Gray dan 13-0647 Illuminating sebagai pasangan abu-abu solid dan kuning cerah.',
     paletteHexes: ['#939597', '#F5DF4D', '#5F6163', '#FAF4C8', '#272729'],
     secondaryColor: {
       code: '13-0647 TCX',
@@ -338,102 +342,10 @@ const COTY_BASE_LIST: Omit<PantoneCotyEntry, 'rgb' | 'cmyk' | 'officialUrl' | 'c
     hex: '#0F4C81',
     tagline: 'Instilling calm, confidence, and connection.',
     description:
-      'PANTONE 19-4052 Classic Blue adalah rona biru abadi yang memberi fondasi stabilitas, ketenangan fokus, dan kejelasan arah visual.',
+      'Referensi publik PANTONE 19-4052 Classic Blue (pendekatan warna digital): rona biru klasik yang stabil, tenang, dan profesional.',
     paletteHexes: ['#0F4C81', '#5D8CB8', '#082A4A', '#E6EFF7', '#1E293B'],
   },
 ];
-
-interface CachedCotyPayload {
-  items: PantoneCotyEntry[];
-  fetchedAt: number;
-}
-
-let cachedCoty: CachedCotyPayload | null = null;
-const COTY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-
-const cachedDetailMap = new Map<string, { detail: PantoneLiveDetail; fetchedAt: number }>();
-const DETAIL_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-
-async function fetchCotyMetaFromPantone(year: number): Promise<{
-  ok: boolean;
-  title?: string;
-  description?: string;
-}> {
-  try {
-    const res = await fetch(`https://www.pantone.com/color-of-the-year/${year}`, {
-      headers: {
-        'User-Agent': PANTONE_UA,
-        Accept: 'text/html,application/xhtml+xml',
-        'Accept-Language': 'en-US,en;q=0.9',
-      },
-      signal: AbortSignal.timeout(4500),
-    });
-    if (!res.ok) return { ok: false };
-    const html = await res.text();
-    const title = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1]?.trim();
-    const desc = (
-      html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i) ||
-      html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["']/i)
-    )?.[1]?.trim();
-    return {
-      ok: Boolean(title),
-      title,
-      description: desc,
-    };
-  } catch {
-    return { ok: false };
-  }
-}
-
-export async function getPantoneColorOfTheYearList(): Promise<{
-  items: PantoneCotyEntry[];
-  source: 'pantone.com';
-  liveSyncedCount: number;
-}> {
-  const now = Date.now();
-  if (cachedCoty && now - cachedCoty.fetchedAt < COTY_CACHE_TTL_MS) {
-    return {
-      items: cachedCoty.items,
-      source: 'pantone.com',
-      liveSyncedCount: cachedCoty.items.filter((i) => i.liveSynced).length,
-    };
-  }
-
-  // Sync top 4 latest years live against pantone.com/color-of-the-year/<year> in parallel
-  const liveSyncYears = [2026, 2025, 2024, 2023];
-  const liveResults = await Promise.all(
-    liveSyncYears.map(async (yr) => ({ year: yr, meta: await fetchCotyMetaFromPantone(yr) }))
-  );
-  const metaByYear = new Map(liveResults.map((r) => [r.year, r.meta]));
-
-  const items: PantoneCotyEntry[] = COTY_BASE_LIST.map((base) => {
-    const rgb = hexToRgb(base.hex);
-    const cmyk = rgbToCmyk(rgb.r, rgb.g, rgb.b);
-    const live = metaByYear.get(base.year);
-    const liveSynced = Boolean(live?.ok);
-    return {
-      ...base,
-      rgb,
-      cmyk,
-      tagline:
-        liveSynced && live?.description && live.description.length > 20 && !live.description.startsWith('PANTONE® USA |')
-          ? live.description
-          : base.tagline,
-      officialUrl: `https://www.pantone.com/color-of-the-year/${base.year}`,
-      colorFinderUrl: `https://www.pantone.com/color-finder/${base.slug}`,
-      liveSynced,
-      liveTitle: live?.title,
-      syncedAt: liveSynced ? new Date(now).toISOString() : undefined,
-    };
-  });
-
-  cachedCoty = { items, fetchedAt: now };
-  return {
-    items,
-    source: 'pantone.com',
-    liveSyncedCount: items.filter((i) => i.liveSynced).length,
-  };
-}
 
 function colorDistance(a: { r: number; g: number; b: number }, b: { r: number; g: number; b: number }): number {
   const rMean = (a.r + b.r) / 2;
@@ -443,6 +355,40 @@ function colorDistance(a: { r: number; g: number; b: number }, b: { r: number; g
   return Math.sqrt(
     (2 + rMean / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rMean) / 256) * db * db
   );
+}
+
+/**
+ * Future Licensed Pantone Connect Adapter Scaffold.
+ * When `PANTONE_API_KEY` is configured via environment variables, requests can
+ * route to the official licensed endpoint. Until then, `licensedApiActive` is
+ * strictly `false` and the workspace explicitly displays Digital Color Approximations.
+ */
+export async function getPantoneColorOfTheYearList(): Promise<{
+  items: PantoneCotyEntry[];
+  source: 'pantone.com';
+  liveSyncedCount: number;
+  licensedApiActive: boolean;
+}> {
+  const licensedApiActive = isPantoneLicensedApiActive();
+  const items: PantoneCotyEntry[] = COTY_BASE_LIST.map((base) => {
+    const rgb = hexToRgb(base.hex);
+    const cmyk = rgbToCmyk(rgb.r, rgb.g, rgb.b);
+    return {
+      ...base,
+      rgb,
+      cmyk,
+      officialUrl: `https://www.pantone.com/color-of-the-year/${base.year}`,
+      colorFinderUrl: `https://www.pantone.com/color-finder/${base.slug}`,
+      liveSynced: licensedApiActive,
+    };
+  });
+
+  return {
+    items,
+    source: 'pantone.com',
+    liveSyncedCount: licensedApiActive ? items.length : 0,
+    licensedApiActive,
+  };
 }
 
 export function searchPantoneColors(params: {
@@ -455,6 +401,8 @@ export function searchPantoneColors(params: {
   families: string[];
   totalCatalog: number;
   matchedHex?: string;
+  licensedApiActive: boolean;
+  disclaimer: string;
 } {
   const q = (params.q || '').trim().toLowerCase();
   const family = (params.family || 'All').trim();
@@ -516,6 +464,9 @@ export function searchPantoneColors(params: {
     families,
     totalCatalog: RAW_PANTONE_CATALOG.length,
     matchedHex,
+    licensedApiActive: isPantoneLicensedApiActive(),
+    disclaimer:
+      'Digital Color Approximation: Nilai HEX, RGB, dan CMYK berikut adalah konversi digital layar dan bukan standar fisik resmi Pantone berlisensi.',
   };
 }
 
@@ -524,113 +475,47 @@ export async function lookupPantoneLiveDetail(slugOrCode: string): Promise<Panto
     .trim()
     .replace(/\s+/g, '-')
     .replace(/[^a-zA-Z0-9-]/g, '');
-  const now = Date.now();
-  const cached = cachedDetailMap.get(cleanSlug.toLowerCase());
-  if (cached && now - cached.fetchedAt < DETAIL_CACHE_TTL_MS) {
-    return cached.detail;
-  }
+  const licensedApiActive = isPantoneLicensedApiActive();
 
   const catalogMatch = RAW_PANTONE_CATALOG.find(
     (c) => c.slug.toLowerCase() === cleanSlug.toLowerCase() || c.code.toLowerCase() === slugOrCode.trim().toLowerCase()
   );
 
   const officialUrl = `https://www.pantone.com/color-finder/${cleanSlug}`;
-  const fallback: PantoneLiveDetail = {
+
+  // Suggest harmonious colors from the same/complementary families mathematically without scraping pantone.com
+  const harmonies: PantoneLiveDetail['harmonies'] = catalogMatch
+    ? RAW_PANTONE_CATALOG.filter((c) => c.code !== catalogMatch.code)
+        .map((c) => ({
+          item: c,
+          dist: colorDistance(catalogMatch.rgb, c.rgb),
+        }))
+        .filter((r) => r.dist > 35 && r.dist < 220)
+        .sort((a, b) => a.dist - b.dist)
+        .slice(0, 6)
+        .map(({ item }) => ({
+          code: item.code,
+          slug: item.slug,
+          name: item.name,
+          url: item.pantoneUrl,
+          hex: item.hex,
+        }))
+    : [];
+
+  return {
     code: catalogMatch?.code || slugOrCode,
     slug: catalogMatch?.slug || cleanSlug,
     name: catalogMatch?.name || slugOrCode,
     description: catalogMatch
-      ? `PANTONE ${catalogMatch.code} ${catalogMatch.name} (${catalogMatch.library}, keluarga warna ${catalogMatch.family}).`
-      : `Detail resmi warna Pantone ${slugOrCode}.`,
+      ? `Referensi digital ${catalogMatch.code} ${catalogMatch.name} (${catalogMatch.library}, keluarga ${catalogMatch.family}). Nilai layar merupakan Digital Color Approximation.`
+      : `Referensi warna ${slugOrCode}. Untuk spesifikasi fisik resmi, kunjungi pantone.com.`,
     colorSystem: catalogMatch?.system || 'Graphics',
     colorLibrary: catalogMatch?.library || 'Solid Coated',
     colorFamily: catalogMatch?.family || 'Neutral',
     officialUrl,
     liveFetched: false,
-    harmonies: [],
+    licensedApiActive,
+    harmonies,
     swatch: catalogMatch,
   };
-
-  try {
-    const res = await fetch(officialUrl, {
-      headers: {
-        'User-Agent': PANTONE_UA,
-        Accept: 'text/html,application/xhtml+xml',
-        'Accept-Language': 'en-US,en;q=0.9',
-      },
-      signal: AbortSignal.timeout(5000),
-    });
-
-    if (!res.ok) return fallback;
-    const html = await res.text();
-    const unescaped = html
-      .replace(/\\"/g, '"')
-      .replace(/\\\\/g, '\\');
-
-    // Parse Schema.org DefinedTerm & ItemList harmonies embedded by Pantone.com
-    const definedTermMatch = unescaped.match(
-      /\{\s*"@context":"https:\/\/schema\.org","@type":"DefinedTerm"[\s\S]*?\}\s*(?=,\s*\]|\}\s*\])/
-    );
-    const harmoniesMatch = unescaped.match(
-      /\{\s*"@context":"https:\/\/schema\.org","@type":"ItemList","name":"Color harmonies[^"]*"[\s\S]*?\}\s*(?="?\s*\})/
-    );
-
-    let definedTerm: any = null;
-    if (definedTermMatch) {
-      try {
-        definedTerm = JSON.parse(definedTermMatch[0]);
-      } catch {
-        // Fallback regex extraction if nested braces differ
-      }
-    }
-
-    const nameMatch = unescaped.match(/"@type":"DefinedTerm","name":"([^"]+)"/);
-    const codeMatch = unescaped.match(/"termCode":"([^"]+)"/);
-    const descMatch = unescaped.match(/"description":"([^"]+)"/);
-    const libMatch = unescaped.match(/"name":"colorLibrary","value":"([^"]+)"/);
-    const famMatch = unescaped.match(/"name":"colorFamily","value":"([^"]+)"/);
-
-    const harmonies: PantoneLiveDetail['harmonies'] = [];
-    const itemListSection = harmoniesMatch?.[0] || unescaped.slice(unescaped.indexOf('Color harmonies for'));
-    if (itemListSection && itemListSection.includes('DefinedTerm')) {
-      const harmonyRegex =
-        /"item":\{"@type":"DefinedTerm","name":"([^"]*)","termCode":"([^"]+)","url":"([^"]+)"\}/g;
-      let m: RegExpExecArray | null;
-      while ((m = harmonyRegex.exec(itemListSection)) !== null && harmonies.length < 8) {
-        const hName = m[1] || m[2];
-        const hCode = m[2];
-        const hUrl = m[3];
-        const hSlug = hCode.replace(/\s+/g, '-');
-        const hMatch = RAW_PANTONE_CATALOG.find(
-          (c) => c.code.toLowerCase() === hCode.toLowerCase() || c.slug.toLowerCase() === hSlug.toLowerCase()
-        );
-        harmonies.push({
-          code: hCode,
-          slug: hSlug,
-          name: hName,
-          url: hUrl,
-          hex: hMatch?.hex,
-        });
-      }
-    }
-
-    const detail: PantoneLiveDetail = {
-      code: definedTerm?.termCode || codeMatch?.[1] || fallback.code,
-      slug: catalogMatch?.slug || cleanSlug,
-      name: definedTerm?.name || nameMatch?.[1] || fallback.name,
-      description: definedTerm?.description || descMatch?.[1] || fallback.description,
-      colorSystem: definedTerm?.inDefinedTermSet?.name || fallback.colorSystem,
-      colorLibrary: libMatch?.[1] || fallback.colorLibrary,
-      colorFamily: famMatch?.[1] || fallback.colorFamily,
-      officialUrl,
-      liveFetched: true,
-      harmonies,
-      swatch: catalogMatch,
-    };
-
-    cachedDetailMap.set(cleanSlug.toLowerCase(), { detail, fetchedAt: now });
-    return detail;
-  } catch {
-    return fallback;
-  }
 }

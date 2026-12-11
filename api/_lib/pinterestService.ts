@@ -17,6 +17,8 @@ export interface PinterestPinItem {
   pinUrl: string;
 }
 
+export type PinterestApiStatus = 'official_api' | 'pending_approval';
+
 export interface PinterestSearchResponse {
   ok: boolean;
   query: string;
@@ -25,114 +27,114 @@ export interface PinterestSearchResponse {
   hasMore: boolean;
   source: 'pinterest.com';
   officialSearchUrl: string;
+  apiStatus: PinterestApiStatus;
+  oauthConfigured: boolean;
+  appIdConfigured: boolean;
+  oauthUrl?: string;
+  statusMessage?: string;
+  categories?: Array<{ label: string; query: string; officialUrl: string }>;
   error?: string;
 }
 
-const PINTEREST_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+const PINTEREST_CATEGORY_SHORTCUTS = [
+  { label: 'Poster Minimalist', query: 'poster graphic design minimalist' },
+  { label: 'Swiss Typography', query: 'swiss typography poster grid' },
+  { label: 'Editorial Layout', query: 'editorial magazine spread layout' },
+  { label: 'Brand Identity', query: 'modern brand identity packaging' },
+  { label: 'Packaging Design', query: 'minimalist packaging design bottle box' },
+  { label: '3D & Motion', query: '3d chrome typography poster motion' },
+  { label: 'Color Palette', query: 'graphic design color palette inspiration' },
+  { label: 'UI/UX Clean', query: 'clean minimalist web interface design' },
+];
 
-interface CachedPinterestSession {
-  cookieHeader: string;
-  csrfToken: string;
-  fetchedAt: number;
-}
+function getPinterestEnvConfig() {
+  const appId = (process.env.PINTEREST_APP_ID || '').trim();
+  const appSecret = (process.env.PINTEREST_APP_SECRET || '').trim();
+  const accessToken = (process.env.PINTEREST_ACCESS_TOKEN || '').trim();
+  const redirectUri =
+    (process.env.PINTEREST_REDIRECT_URI || '').trim() ||
+    (process.env.PUBLIC_URL
+      ? `${process.env.PUBLIC_URL.replace(/\/$/, '')}/api/pinterest?action=oauth-callback`
+      : '');
 
-let cachedSession: CachedPinterestSession | null = null;
-const SESSION_TTL_MS = 8 * 60 * 1000;
-
-async function bootstrapPinterestSession(forceRefresh = false): Promise<CachedPinterestSession> {
-  const now = Date.now();
-  if (!forceRefresh && cachedSession && now - cachedSession.fetchedAt < SESSION_TTL_MS) {
-    return cachedSession;
-  }
-
-  const res = await fetch('https://www.pinterest.com/search/pins/?q=graphic%20design', {
-    headers: {
-      'User-Agent': PINTEREST_UA,
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'en-US,en;q=0.9,id;q=0.8',
-    },
-    signal: AbortSignal.timeout(7000),
-  });
-
-  if (!res.ok) {
-    throw new Error(`Pinterest menolak sesi (${res.status})`);
-  }
-
-  const getSetCookie = (res.headers as any).getSetCookie;
-  const rawCookies: string[] =
-    typeof getSetCookie === 'function'
-      ? getSetCookie.call(res.headers)
-      : (res.headers.get('set-cookie') || '')
-          .split(/,(?=[^;]+?=)/)
-          .filter(Boolean);
-
-  const cookiePairs = rawCookies
-    .map((c) => c.split(';')[0]?.trim())
-    .filter(Boolean);
-
-  const csrfCookie = cookiePairs.find((c) => c.startsWith('csrftoken='));
-  const csrfToken = csrfCookie ? csrfCookie.split('=').slice(1).join('=') : '';
-
-  if (cookiePairs.length === 0) {
-    throw new Error('Gagal mendapatkan cookie sesi Pinterest.');
-  }
-
-  cachedSession = {
-    cookieHeader: cookiePairs.join('; '),
-    csrfToken,
-    fetchedAt: now,
+  return {
+    appIdConfigured: Boolean(appId),
+    oauthConfigured: Boolean(appId && appSecret && redirectUri),
+    tokenConfigured: Boolean(accessToken),
+    appId,
+    appSecret,
+    accessToken,
+    redirectUri,
   };
-  return cachedSession;
 }
 
-function mapRawPinResult(raw: any): PinterestPinItem | null {
+/**
+ * Generates the official Pinterest v5 OAuth 2.0 authorization URL without
+ * exposing any App Secret to the frontend. Returns null when App ID or
+ * Redirect URI is not yet configured.
+ */
+export function getPinterestOAuthUrl(stateNonce?: string): string | null {
+  const cfg = getPinterestEnvConfig();
+  if (!cfg.appId || !cfg.redirectUri) return null;
+
+  const url = new URL('https://www.pinterest.com/oauth/');
+  url.searchParams.set('client_id', cfg.appId);
+  url.searchParams.set('redirect_uri', cfg.redirectUri);
+  url.searchParams.set('response_type', 'code');
+  url.searchParams.set('scope', 'boards:read,pins:read,user_accounts:read');
+  if (stateNonce) url.searchParams.set('state', stateNonce);
+  return url.toString();
+}
+
+export function buildOfficialPinterestCategories() {
+  return PINTEREST_CATEGORY_SHORTCUTS.map((cat) => ({
+    ...cat,
+    officialUrl: `https://www.pinterest.com/search/pins/?q=${encodeURIComponent(cat.query)}`,
+  }));
+}
+
+function mapOfficialV5Pin(raw: any): PinterestPinItem | null {
   if (!raw || typeof raw !== 'object') return null;
-  if (raw.is_promoted) return null;
-
-  const images = raw.images;
-  if (!images || typeof images !== 'object') return null;
-
-  const img474 = images['474x'];
-  const img236 = images['236x'];
-  const img736 = images['736x'];
-  const imgOrig = images.orig;
-
-  const imageThumb = img474?.url || img236?.url || img736?.url || imgOrig?.url || '';
-  const imageHigh = img736?.url || imgOrig?.url || img474?.url || imageThumb;
-  const imageOrig = imgOrig?.url || imageHigh;
-
-  if (!imageThumb) return null;
-
   const id = String(raw.id || '').trim();
   if (!id) return null;
 
-  const width = Number(img474?.width || img736?.width || imgOrig?.width || 474);
-  const height = Number(img474?.height || img736?.height || imgOrig?.height || 680);
+  const images = raw.media?.images || {};
+  const img400 = images['400x300'] || images['600x'] || images['150x150'] || {};
+  const img600 = images['600x'] || images['1200x'] || img400;
+  const img1200 = images['1200x'] || images.originals || img600;
 
-  const title = String(raw.grid_title || raw.title || raw.auto_alt_text || '').trim();
-  const description = String(raw.description || raw.seo_alt_text || '').trim();
+  const imageThumb = String(img400.url || img600.url || '');
+  const imageHigh = String(img600.url || img1200.url || imageThumb);
+  const imageOrig = String(img1200.url || imageHigh);
+
+  if (!imageThumb) return null;
 
   return {
     id,
-    title: title || 'Pinterest Visual Pin',
-    description,
+    title: String(raw.title || raw.alt_text || 'Pinterest Pin').trim(),
+    description: String(raw.description || '').trim(),
     imageThumb,
     imageHigh,
     imageOrig,
-    width: Number.isFinite(width) && width > 0 ? width : 474,
-    height: Number.isFinite(height) && height > 0 ? height : 680,
+    width: Number(img600.width || img400.width || 474),
+    height: Number(img600.height || img400.height || 680),
     dominantColor: String(raw.dominant_color || '#27272a'),
-    pinnerName: String(raw.pinner?.full_name || raw.pinner?.username || 'Pinterest Creator'),
-    pinnerUsername: String(raw.pinner?.username || ''),
-    pinnerAvatar: raw.pinner?.image_medium_url || raw.pinner?.image_small_url || undefined,
-    boardName: raw.board?.name ? String(raw.board.name) : undefined,
-    sourceDomain: raw.domain ? String(raw.domain) : undefined,
-    externalLink: raw.link && !String(raw.link).includes('pinterest.com') ? String(raw.link) : undefined,
+    pinnerName: String(raw.board_owner?.username || 'Pinterest Creator'),
+    pinnerUsername: String(raw.board_owner?.username || ''),
+    boardName: raw.board_id ? String(raw.board_id) : undefined,
+    externalLink: raw.link ? String(raw.link) : undefined,
     pinUrl: `https://www.pinterest.com/pin/${encodeURIComponent(id)}/`,
   };
 }
 
+/**
+ * Pinterest API v5 Search Adapter.
+ * - Uses official `https://api.pinterest.com/v5/search/pins` strictly when
+ *   `PINTEREST_ACCESS_TOKEN` is configured via server environment variables.
+ * - When Trial Access / App Secret / Access Token are not yet active, returns an
+ *   honest `pending_approval` response with official Pinterest search URLs and
+ *   curated categories — zero unauthorized private endpoint scraping and zero fake pins.
+ */
 export async function searchPinterestPins(params: {
   query?: string;
   bookmark?: string;
@@ -140,60 +142,68 @@ export async function searchPinterestPins(params: {
   const cleanQuery = (params.query || '').trim() || 'poster graphic design';
   const cleanBookmark = (params.bookmark || '').trim();
   const officialSearchUrl = `https://www.pinterest.com/search/pins/?q=${encodeURIComponent(cleanQuery)}`;
+  const cfg = getPinterestEnvConfig();
+  const categories = buildOfficialPinterestCategories();
+  const oauthUrl = getPinterestOAuthUrl() || undefined;
 
-  const runSearch = async (forceRefreshSession: boolean): Promise<PinterestSearchResponse> => {
-    const session = await bootstrapPinterestSession(forceRefreshSession);
-
-    const options: Record<string, any> = {
+  if (!cfg.tokenConfigured) {
+    return {
+      ok: true,
       query: cleanQuery,
-      scope: 'pins',
-      page_size: 25,
+      pins: [],
+      hasMore: false,
+      source: 'pinterest.com',
+      officialSearchUrl,
+      apiStatus: 'pending_approval',
+      oauthConfigured: cfg.oauthConfigured,
+      appIdConfigured: cfg.appIdConfigured,
+      oauthUrl,
+      statusMessage:
+        'Integrasi resmi Pinterest API v5 menunggu persetujuan Trial Access dan konfigurasi Access Token di server. Gunakan pencarian resmi Pinterest & kategori referensi di bawah.',
+      categories,
     };
+  }
+
+  try {
+    const endpoint = new URL('https://api.pinterest.com/v5/search/pins');
+    endpoint.searchParams.set('query', cleanQuery);
+    endpoint.searchParams.set('page_size', '25');
     if (cleanBookmark) {
-      options.bookmarks = [cleanBookmark];
+      endpoint.searchParams.set('bookmark', cleanBookmark);
     }
 
-    const sourceUrl = `/search/pins/?q=${encodeURIComponent(cleanQuery)}`;
-    const dataParam = JSON.stringify({ options, context: {} });
-    const endpoint =
-      `https://www.pinterest.com/resource/BaseSearchResource/get/?source_url=${encodeURIComponent(sourceUrl)}` +
-      `&data=${encodeURIComponent(dataParam)}`;
-
-    const res = await fetch(endpoint, {
+    const res = await fetch(endpoint.toString(), {
       headers: {
-        'User-Agent': PINTEREST_UA,
-        Accept: 'application/json, text/javascript, */*, q=0.01',
-        'X-Requested-With': 'XMLHttpRequest',
-        'X-Pinterest-AppState': 'active',
-        'X-Pinterest-PWS-Handler': 'www/search/[scope].js',
-        Referer: officialSearchUrl,
-        Cookie: session.cookieHeader,
-        ...(session.csrfToken ? { 'X-CSRFToken': session.csrfToken } : {}),
+        Authorization: `Bearer ${cfg.accessToken}`,
+        Accept: 'application/json',
       },
       signal: AbortSignal.timeout(8500),
     });
 
-    if (res.status === 401 || res.status === 403) {
-      throw Object.assign(new Error(`Pinterest auth rejected (${res.status})`), { retryable: true });
-    }
-
     if (!res.ok) {
-      throw new Error(`Pinterest merespons status ${res.status}`);
+      const errBody = await res.text().catch(() => '');
+      return {
+        ok: false,
+        query: cleanQuery,
+        pins: [],
+        hasMore: false,
+        source: 'pinterest.com',
+        officialSearchUrl,
+        apiStatus: 'official_api',
+        oauthConfigured: cfg.oauthConfigured,
+        appIdConfigured: cfg.appIdConfigured,
+        oauthUrl,
+        categories,
+        error: `Pinterest API v5 merespons status ${res.status}${errBody ? `: ${errBody.slice(0, 120)}` : ''}.`,
+      };
     }
 
     const json: any = await res.json();
-    const rawResults = Array.isArray(json?.resource_response?.data?.results)
-      ? json.resource_response.data.results
-      : [];
-    const nextBookmark =
-      typeof json?.resource_response?.bookmark === 'string' &&
-      json.resource_response.bookmark !== '-end-'
-        ? json.resource_response.bookmark
-        : undefined;
-
-    const pins = rawResults
-      .map(mapRawPinResult)
+    const rawItems = Array.isArray(json?.items) ? json.items : [];
+    const pins = rawItems
+      .map(mapOfficialV5Pin)
       .filter((item: PinterestPinItem | null): item is PinterestPinItem => item !== null);
+    const nextBookmark = typeof json?.bookmark === 'string' && json.bookmark ? json.bookmark : undefined;
 
     return {
       ok: true,
@@ -203,30 +213,13 @@ export async function searchPinterestPins(params: {
       hasMore: Boolean(nextBookmark && pins.length > 0),
       source: 'pinterest.com',
       officialSearchUrl,
+      apiStatus: 'official_api',
+      oauthConfigured: cfg.oauthConfigured,
+      appIdConfigured: cfg.appIdConfigured,
+      oauthUrl,
+      categories,
     };
-  };
-
-  try {
-    return await runSearch(false);
   } catch (err: any) {
-    if (err?.retryable) {
-      try {
-        return await runSearch(true);
-      } catch (retryErr: any) {
-        return {
-          ok: false,
-          query: cleanQuery,
-          pins: [],
-          hasMore: false,
-          source: 'pinterest.com',
-          officialSearchUrl,
-          error:
-            retryErr?.message ||
-            'Pinterest membatasi permintaan sementara. Anda tetap dapat membuka pencarian langsung di Pinterest.',
-        };
-      }
-    }
-
     return {
       ok: false,
       query: cleanQuery,
@@ -234,9 +227,14 @@ export async function searchPinterestPins(params: {
       hasMore: false,
       source: 'pinterest.com',
       officialSearchUrl,
+      apiStatus: 'official_api',
+      oauthConfigured: cfg.oauthConfigured,
+      appIdConfigured: cfg.appIdConfigured,
+      oauthUrl,
+      categories,
       error:
         err?.message ||
-        'Gagal memuat hasil pencarian Pinterest saat ini. Silakan coba lagi atau buka di Pinterest.',
+        'Gagal terhubung ke Pinterest API v5. Gunakan tautan pencarian resmi Pinterest.',
     };
   }
 }

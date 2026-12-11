@@ -2,6 +2,8 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { ArrowUp } from 'lucide-react';
 import BrandLogo from './BrandLogo';
 
+const SHOW_CREATIVE_HUB_LINK = false;
+
 export default function Footer() {
   const { t } = useLanguage();
   const currentYear = new Date().getFullYear();
@@ -100,6 +102,7 @@ export default function Footer() {
               >
                 CV &amp; Detail
               </button>
+              {SHOW_CREATIVE_HUB_LINK && (
               <button 
                 type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'creative-hub' } }))} 
@@ -107,6 +110,7 @@ export default function Footer() {
               >
                 Creative Hub
               </button>
+              )}
               <button 
                 type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'pantone' } }))} 

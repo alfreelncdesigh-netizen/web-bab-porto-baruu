@@ -18,6 +18,8 @@ interface HeaderProps {
  currentView: string;
 }
 
+const SHOW_CREATIVE_HUB_MENU = false;
+
 export default function Header({ setView, currentView }: HeaderProps) {
  const [settings, setSettings] = useState<SiteSettings>(() => getStoredSettings());
  const [isScrolled, setIsScrolled] = useState(false);
@@ -455,7 +457,8 @@ export default function Header({ setView, currentView }: HeaderProps) {
        )
       })}
 
-      {/* Creative Hub Workspace + Cosmos / Fonts / Pantone / Pinterest Dropdown */}
+      {/* Creative Hub Workspace + Cosmos / Fonts / Pantone / Pinterest Dropdown (hidden temporarily) */}
+      {SHOW_CREATIVE_HUB_MENU && (
       <div className="relative shrink-0">
         <div className="inline-flex items-center">
           <button
@@ -533,6 +536,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
           )}
         </AnimatePresence>
       </div>
+      )}
       
       {/* Desktop Language Switcher */}
       <div className="relative shrink-0">
@@ -789,6 +793,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
         )
        })}
 
+       {SHOW_CREATIVE_HUB_MENU && (
        <div className="mt-1 pt-2 border-t border-zinc-200/70 dark:border-zinc-800/70 space-y-0.5">
          <div className="px-3.5 py-1 text-[10px] font-mono uppercase tracking-wider text-zinc-400">
            Creative Workspace
@@ -819,6 +824,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
            );
          })}
        </div>
+       )}
 
        <div className="pt-2.5 mt-1.5 space-y-2">
          <button 
