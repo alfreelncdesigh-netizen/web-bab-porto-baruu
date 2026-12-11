@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Menu, X, Sun, Moon, Search, Compass, ChevronRight, ArrowRight, Globe, Check, Lock } from 'lucide-react';
+import { Menu, X, Sun, Moon, Search, Compass, ChevronRight, ChevronDown, ArrowRight, Globe, Check, Lock, LayoutGrid, Palette, Image as ImageIcon, Layers, Type } from 'lucide-react';
 import { useTheme } from '../contexts/ThemeContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { motion, AnimatePresence } from 'motion/react';
@@ -24,6 +24,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
  const [isLanguageDropdownOpen, setIsLanguageDropdownOpen] = useState(false);
  const [isSearchSlideOpen, setIsSearchSlideOpen] = useState(false);
+ const [isHubDropdownOpen, setIsHubDropdownOpen] = useState(false);
  const [insightItems, setInsightItems] = useState<QuickFilterItem[]>(() => getStoredQuickFilterItems());
  const [isAdminAuth, setIsAdminAuth] = useState<boolean>(() => {
    if (typeof window === 'undefined') return false;
@@ -94,10 +95,12 @@ export default function Header({ setView, currentView }: HeaderProps) {
  const searchSlideRef = useRef<HTMLDivElement>(null);
  const desktopSearchTriggerRef = useRef<HTMLButtonElement>(null);
  const mobileSearchTriggerRef = useRef<HTMLButtonElement>(null);
+ const hubDropdownRef = useRef<HTMLDivElement>(null);
+ const hubTriggerRef = useRef<HTMLButtonElement>(null);
 
  // Handle click outside or tap on blank screen to auto-close dropdowns
  useEffect(() => {
-  if (!isMobileMenuOpen && !isLanguageDropdownOpen && !isSearchSlideOpen) return;
+  if (!isMobileMenuOpen && !isLanguageDropdownOpen && !isSearchSlideOpen && !isHubDropdownOpen) return;
 
   const handlePointerDown = (e: MouseEvent | TouchEvent) => {
     const target = e.target as Node | null;
@@ -134,6 +137,15 @@ export default function Header({ setView, currentView }: HeaderProps) {
         setIsSearchSlideOpen(false);
       }
     }
+
+    // Check if clicked outside Creative Hub dropdown
+    if (isHubDropdownOpen) {
+      const insideHub = hubDropdownRef.current?.contains(target);
+      const insideHubBtn = hubTriggerRef.current?.contains(target);
+      if (!insideHub && !insideHubBtn) {
+        setIsHubDropdownOpen(false);
+      }
+    }
   };
 
   const handleKeyDown = (e: KeyboardEvent) => {
@@ -141,6 +153,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
       setIsMobileMenuOpen(false);
       setIsLanguageDropdownOpen(false);
       setIsSearchSlideOpen(false);
+      setIsHubDropdownOpen(false);
     }
   };
 
@@ -153,7 +166,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
     document.removeEventListener('touchstart', handlePointerDown);
     window.removeEventListener('keydown', handleKeyDown);
   };
- }, [isMobileMenuOpen, isLanguageDropdownOpen, isSearchSlideOpen]);
+ }, [isMobileMenuOpen, isLanguageDropdownOpen, isSearchSlideOpen, isHubDropdownOpen]);
 
  // Keyboard shortcut (Cmd/Ctrl + K or '/') to toggle Quick Insight Search cleanly
  useEffect(() => {
@@ -227,9 +240,15 @@ export default function Header({ setView, currentView }: HeaderProps) {
   { name: t('nav.portfolio'), id: 'portfolio', view: 'portfolio' },
   { name: t('nav.experience'), id: 'experience', view: 'experience' },
   { name: t('nav.order'), id: 'store', view: 'store' },
-  { name: t('nav.pantone'), id: 'pantone', view: 'pantone' },
-  { name: t('nav.pinterest'), id: 'pinterest', view: 'pinterest' },
   { name: t('nav.stats'), id: 'stats', view: 'stats' },
+ ];
+
+ const creativeHubItems = [
+  { name: t('nav.creative_hub'), view: 'creative-hub', desc: '4-Panel Workspace', icon: LayoutGrid },
+  { name: t('nav.pinterest'), view: 'pinterest', desc: 'Visual & Layout', icon: ImageIcon },
+  { name: t('nav.pantone'), view: 'pantone', desc: 'Color Trends & Swatch', icon: Palette },
+  { name: t('nav.cosmos'), view: 'cosmos', desc: 'Poster by Color', icon: Layers },
+  { name: t('nav.fonts'), view: 'fonts', desc: 'Font & Download', icon: Type },
  ];
 
  const handleNavClick = (e: React.MouseEvent<HTMLButtonElement>, link: any) => {
@@ -435,6 +454,85 @@ export default function Header({ setView, currentView }: HeaderProps) {
         </button>
        )
       })}
+
+      {/* Creative Hub Workspace + Cosmos / Fonts / Pantone / Pinterest Dropdown */}
+      <div className="relative shrink-0">
+        <div className="inline-flex items-center">
+          <button
+            type="button"
+            onClick={() => {
+              setIsHubDropdownOpen(false);
+              setView('creative-hub');
+            }}
+            className={`inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1.5 rounded-l-lg border border-r-0 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              ['creative-hub', 'cosmos', 'fonts', 'pantone', 'pinterest'].includes(currentView)
+                ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
+                : 'bg-zinc-100/80 dark:bg-zinc-900/80 border-zinc-200/80 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 hover:text-[#1E3A8A] dark:hover:text-blue-400'
+            }`}
+          >
+            <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+            <span>{t('nav.creative_hub')}</span>
+          </button>
+          <button
+            ref={hubTriggerRef}
+            type="button"
+            onClick={() => {
+              setIsLanguageDropdownOpen(false);
+              setIsSearchSlideOpen(false);
+              setIsHubDropdownOpen((v) => !v);
+            }}
+            className={`px-1.5 py-1.5 rounded-r-lg border text-xs transition-colors cursor-pointer ${
+              ['creative-hub', 'cosmos', 'fonts', 'pantone', 'pinterest'].includes(currentView)
+                ? 'bg-[#1E3A8A] text-white border-[#1E3A8A] hover:bg-blue-800'
+                : 'bg-zinc-100/80 dark:bg-zinc-900/80 border-zinc-200/80 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white'
+            }`}
+            aria-label="Menu Creative Hub & Tools"
+          >
+            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isHubDropdownOpen ? 'rotate-180' : ''}`} />
+          </button>
+        </div>
+
+        <AnimatePresence>
+          {isHubDropdownOpen && (
+            <motion.div
+              ref={hubDropdownRef}
+              initial={{ opacity: 0, y: 8, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.97 }}
+              transition={{ duration: 0.14 }}
+              className="absolute right-0 mt-2 w-64 bg-white dark:bg-[#111114] border border-zinc-200 dark:border-zinc-800 rounded-xl p-1.5 shadow-xl z-50 pointer-events-auto"
+            >
+              {creativeHubItems.map((item) => {
+                const Icon = item.icon;
+                const active = currentView === item.view;
+                return (
+                  <button
+                    key={item.view}
+                    type="button"
+                    onClick={() => {
+                      setIsHubDropdownOpen(false);
+                      setView(item.view);
+                    }}
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#1E3A8A] text-white'
+                        : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800/80'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold truncate">{item.name}</div>
+                      <div className={`text-[10px] truncate ${active ? 'text-blue-100' : 'text-zinc-400'}`}>
+                        {item.desc}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
       
       {/* Desktop Language Switcher */}
       <div className="relative shrink-0">
@@ -690,6 +788,37 @@ export default function Header({ setView, currentView }: HeaderProps) {
          </button>
         )
        })}
+
+       <div className="mt-1 pt-2 border-t border-zinc-200/70 dark:border-zinc-800/70 space-y-0.5">
+         <div className="px-3.5 py-1 text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+           Creative Workspace
+         </div>
+         {creativeHubItems.map((item) => {
+           const Icon = item.icon;
+           const isActive = currentView === item.view;
+           return (
+             <button
+               key={item.view}
+               type="button"
+               onClick={() => {
+                 setIsMobileMenuOpen(false);
+                 setView(item.view);
+               }}
+               className={`w-full min-h-[40px] flex items-center justify-between text-left text-sm py-2 px-3.5 rounded-xl transition-all cursor-pointer ${
+                 isActive
+                   ? 'bg-[#1E3A8A] text-white font-semibold'
+                   : 'text-zinc-600 dark:text-zinc-300 font-medium hover:bg-zinc-50 dark:hover:bg-zinc-900/60'
+               }`}
+             >
+               <span className="inline-flex items-center gap-2">
+                 <Icon className="w-4 h-4 shrink-0" />
+                 <span>{item.name}</span>
+               </span>
+               {isActive && <ChevronRight className="w-4 h-4 shrink-0" />}
+             </button>
+           );
+         })}
+       </div>
 
        <div className="pt-2.5 mt-1.5 space-y-2">
          <button 

@@ -17,6 +17,10 @@ import AdminDashboard from './components/AdminDashboard';
 import PromoPosterWidget from './components/PromoPosterWidget';
 import PantonePage from './components/PantonePage';
 import PinterestPage from './components/PinterestPage';
+import CosmosPage from './components/CosmosPage';
+import GoogleFontsPage from './components/GoogleFontsPage';
+import CreativeHubPage from './components/CreativeHubPage';
+import PrivacyPolicyPage from './components/PrivacyPolicyPage';
 import { GlobalScreenshotWatermark } from './components/ArtworkWatermark';
 import CookieBanner from './components/CookieBanner';
 declare global { interface Window { hasRecordedView?: boolean; } }
@@ -243,11 +247,20 @@ const SectionDivider = () => (
   <div className="w-full h-6 sm:h-8 md:h-12 select-none pointer-events-none" aria-hidden="true" />
 );
 
+const isPrivacyPolicyLocation = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  const cleanPath = window.location.pathname.replace(/\/+$/, '');
+  const cleanHash = window.location.hash.replace('#', '').trim();
+  return cleanPath === '/privacy-policy' || cleanHash === 'privacy-policy';
+};
+
 export default function App() {
-  const [view, setView] = useState<'home' | 'about' | 'portfolio' | 'store' | 'contact' | 'blog' | 'insight' | 'admin' | 'cv' | 'stats' | 'experience' | 'pantone' | 'pinterest'>('home');
-  const [isAppLoading, setIsAppLoading] = useState(true);
-  const [showIntro, setShowIntro] = useState<boolean>(true);
-  const [introThreeSecondsElapsed, setIntroThreeSecondsElapsed] = useState<boolean>(false);
+  const [view, setView] = useState<'home' | 'about' | 'portfolio' | 'store' | 'contact' | 'blog' | 'insight' | 'admin' | 'cv' | 'stats' | 'experience' | 'pantone' | 'pinterest' | 'cosmos' | 'fonts' | 'creative-hub' | 'privacy-policy'>(() =>
+    isPrivacyPolicyLocation() ? 'privacy-policy' : 'home'
+  );
+  const [isAppLoading, setIsAppLoading] = useState<boolean>(() => !isPrivacyPolicyLocation());
+  const [showIntro, setShowIntro] = useState<boolean>(() => !isPrivacyPolicyLocation());
+  const [introThreeSecondsElapsed, setIntroThreeSecondsElapsed] = useState<boolean>(() => isPrivacyPolicyLocation());
   const [awaitingCookieConsent, setAwaitingCookieConsent] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return !getStoredCookieConsent();
@@ -274,7 +287,7 @@ export default function App() {
     setIsAppLoading(false);
     setShowIntro(false);
     const rawHash = typeof window !== 'undefined' ? window.location.hash.replace('#', '').trim() : '';
-    if (!rawHash || rawHash === 'home') {
+    if (!isPrivacyPolicyLocation() && (!rawHash || rawHash === 'home')) {
       setView('home');
       window.scrollTo(0, 0);
     }
@@ -330,25 +343,48 @@ export default function App() {
     });
     const allowed = window.dispatchEvent(event);
     if (allowed) {
+      if (typeof window !== 'undefined' && window.history?.pushState) {
+        const currentCleanPath = window.location.pathname.replace(/\/+$/, '');
+        if (newView === 'privacy-policy' && currentCleanPath !== '/privacy-policy') {
+          window.history.pushState({ view: 'privacy-policy' }, '', '/privacy-policy');
+        } else if (newView !== 'privacy-policy' && currentCleanPath === '/privacy-policy') {
+          window.history.pushState({ view: newView }, '', '/');
+        }
+      }
       setView(newView);
       window.scrollTo(0, 0);
     }
   };
 
-  // Deep-linking hash support for search engine crawlability & direct section linking
+  // Deep-linking hash & /privacy-policy pathname support
   useEffect(() => {
-    const handleHash = () => {
+    const syncRoute = (e?: Event) => {
+      if (isPrivacyPolicyLocation()) {
+        setIsSecondHalfLoaded(true);
+        setShowIntro(false);
+        setIsAppLoading(false);
+        setView('privacy-policy');
+        return;
+      }
+
       const rawHash = window.location.hash.replace('#', '').trim();
-      const validViews = ['about', 'portfolio', 'store', 'contact', 'blog', 'insight', 'admin', 'cv', 'stats', 'experience', 'pantone', 'pinterest'];
+      const validViews = ['about', 'portfolio', 'store', 'contact', 'blog', 'insight', 'admin', 'cv', 'stats', 'experience', 'pantone', 'pinterest', 'cosmos', 'fonts', 'creative-hub', 'privacy-policy'];
       if (validViews.includes(rawHash)) {
         setIsSecondHalfLoaded(true);
         setView(rawHash as any);
+      } else if (e?.type === 'popstate') {
+        const popState = (e as PopStateEvent).state;
+        setView((popState?.view && validViews.includes(popState.view) ? popState.view : 'home') as any);
       }
     };
 
-    handleHash();
-    window.addEventListener('hashchange', handleHash);
-    return () => window.removeEventListener('hashchange', handleHash);
+    syncRoute();
+    window.addEventListener('hashchange', syncRoute);
+    window.addEventListener('popstate', syncRoute);
+    return () => {
+      window.removeEventListener('hashchange', syncRoute);
+      window.removeEventListener('popstate', syncRoute);
+    };
   }, []);
 
   // Dynamic social sharing images & metadata synchronizer
@@ -439,6 +475,30 @@ export default function App() {
         description: 'Cari dan telusuri inspirasi poster, tipografi, branding, dan desain visual langsung dari Pinterest di dalam situs.',
         image: heroImage,
         hash: '#pinterest',
+      },
+      cosmos: {
+        title: 'Cosmos Color Explorer – Referensi Poster Berdasarkan Warna',
+        description: 'Cari dan telusuri referensi poster, editorial, dan karakter desain grafis berdasarkan palet warna dan kode HEX.',
+        image: heroImage,
+        hash: '#cosmos',
+      },
+      fonts: {
+        title: 'Google Fonts Studio – Cari, Preview & Unduh Font',
+        description: 'Jelajahi katalog Google Fonts, uji tipografi secara langsung, salin CSS embed, dan unduh berkas font (.zip / .ttf).',
+        image: heroImage,
+        hash: '#fonts',
+      },
+      'creative-hub': {
+        title: 'CREATIVE HUB – 4-Panel Design Reference Workspace',
+        description: 'Workspace kreatif 4-panel yang mengintegrasikan Pinterest, Pantone, Cosmos, dan Google Fonts secara interaktif.',
+        image: heroImage,
+        hash: '#creative-hub',
+      },
+      'privacy-policy': {
+        title: 'Privacy Policy – Albianfreelnc Creative Hub',
+        description: 'Privacy Policy for Albianfreelnc Creative Hub detailing information collection, third-party integrations, data protection, and contact details.',
+        image: heroImage,
+        hash: '',
       },
       admin: {
         title: 'Admin Dashboard – Portofolio Desain Minimalis',
@@ -699,8 +759,16 @@ export default function App() {
           <PromoPosterWidget currentView={view} onNavigateToStore={() => handleSetView('store')} />
         )}
         
-        <main className={`relative ${view !== 'home' ? 'pt-20 sm:pt-24 md:pt-28' : ''}`}>
-          {view !== 'home' && view !== 'admin' && (
+        <main
+          className={`relative ${
+            view === 'creative-hub'
+              ? 'pt-[70px] sm:pt-[78px] md:pt-[84px]'
+              : view !== 'home'
+              ? 'pt-20 sm:pt-24 md:pt-28'
+              : ''
+          }`}
+        >
+          {view !== 'home' && view !== 'admin' && view !== 'creative-hub' && (
             <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-8 md:px-10 lg:px-14 xl:px-18 pt-1 sm:pt-2 pb-2">
               <button
                 type="button"
@@ -904,6 +972,54 @@ export default function App() {
                 transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}
               >
                 <div className="min-h-screen"><PinterestPage /></div>
+              </motion.div>
+            )}
+
+            {view === 'cosmos' && (
+              <motion.div
+                key="cosmos"
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}
+              >
+                <div className="min-h-screen"><CosmosPage /></div>
+              </motion.div>
+            )}
+
+            {view === 'fonts' && (
+              <motion.div
+                key="fonts"
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}
+              >
+                <div className="min-h-screen"><GoogleFontsPage /></div>
+              </motion.div>
+            )}
+
+            {view === 'creative-hub' && (
+              <motion.div
+                key="creative-hub"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}
+              >
+                <CreativeHubPage onBackHome={() => handleSetView('home')} />
+              </motion.div>
+            )}
+
+            {view === 'privacy-policy' && (
+              <motion.div
+                key="privacy-policy"
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}
+              >
+                <PrivacyPolicyPage />
               </motion.div>
             )}
 

@@ -102,6 +102,13 @@ export default function Footer() {
               </button>
               <button 
                 type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'creative-hub' } }))} 
+                className="text-xs sm:text-[13px] text-[#1E3A8A] dark:text-blue-400 font-semibold hover:underline transition-colors text-left py-1 cursor-pointer"
+              >
+                Creative Hub
+              </button>
+              <button 
+                type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'pantone' } }))} 
                 className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
               >
@@ -116,8 +123,22 @@ export default function Footer() {
               </button>
               <button 
                 type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'cosmos' } }))} 
+                className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
+              >
+                Cosmos
+              </button>
+              <button 
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'fonts' } }))} 
+                className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
+              >
+                Google Fonts
+              </button>
+              <button 
+                type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'stats' } }))} 
-                className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 col-span-2 sm:col-span-1 cursor-pointer"
+                className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
               >
                 Statistik
               </button>
@@ -196,7 +217,18 @@ export default function Footer() {
             © {currentYear} ALFREELNC. {t('common.rights')}
           </button>
 
-          <div className="flex items-center gap-5">
+          <div className="flex flex-wrap items-center justify-center sm:justify-end gap-5">
+            <a
+              href="/privacy-policy"
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'privacy-policy' } }));
+              }}
+              className="text-xs text-zinc-600 hover:text-black dark:text-zinc-400 dark:hover:text-white transition-colors underline underline-offset-4 decoration-zinc-300 dark:decoration-zinc-700 cursor-pointer"
+            >
+              Privacy Policy
+            </a>
             <button
               type="button"
               onClick={() => window.dispatchEvent(new CustomEvent('openCookieSettings'))}
