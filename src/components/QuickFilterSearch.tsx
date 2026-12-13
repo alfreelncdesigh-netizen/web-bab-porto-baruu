@@ -297,7 +297,7 @@ export default function QuickFilterSearch({ isSecondHalfLoaded = true }: QuickFi
 
                     {/* Tags Footer */}
                     {item.tags && item.tags.length > 0 && (
-                      <div className="mt-4 pt-3.5 border-t border-zinc-100 dark:border-zinc-850 flex flex-wrap gap-1.5">
+                      <div className="mt-4 pt-2 flex flex-wrap gap-1.5">
                         {item.tags.map((tag, tIdx) => (
                           <span 
                             key={tIdx} 

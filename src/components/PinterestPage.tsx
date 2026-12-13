@@ -126,7 +126,7 @@ export default function PinterestPage() {
     <section className="min-h-screen py-6 sm:py-10 relative">
       <div className="w-full max-w-[1600px] mx-auto px-5 sm:px-8 md:px-10 lg:px-14">
         {/* Header & Pinterest Search Bar */}
-        <div className="flex flex-col gap-5 pb-6 border-b border-zinc-200/80 dark:border-zinc-800/80">
+        <div className="flex flex-col gap-5 pb-6">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div>
               <div className="inline-flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.18em] text-zinc-500 dark:text-zinc-400 mb-2">
@@ -453,7 +453,7 @@ export default function PinterestPage() {
                 </div>
 
                 {/* Action Buttons */}
-                <div className="space-y-2.5 pt-3 border-t border-zinc-200/80 dark:border-zinc-800">
+                <div className="space-y-2.5 pt-2">
                   <button
                     type="button"
                     onClick={() => {

@@ -382,7 +382,7 @@ export default function CvDetail() {
         >
           <div className="flex flex-col">
             {/* Row 1: Email (clickable mailto) */}
-            <div className="flex items-center justify-between py-2.5 border-b border-[#f1f5f9] dark:border-zinc-800/70 text-[13px]">
+            <div className="flex items-center justify-between py-2.5 text-[13px]">
               <div className="flex items-center gap-3 overflow-hidden">
                 <Mail className="w-4 h-4 text-zinc-400 dark:text-zinc-500 shrink-0" />
                 <span className="text-zinc-400 dark:text-zinc-500 text-xs hidden sm:inline">Email:</span>
@@ -402,7 +402,7 @@ export default function CvDetail() {
             </div>
 
             {/* Row 2: Telepon + WhatsApp (clickable link) */}
-            <div className="flex items-center justify-between py-2.5 border-b border-[#f1f5f9] dark:border-zinc-800/70 text-[13px]">
+            <div className="flex items-center justify-between py-2.5 text-[13px]">
               <div className="flex items-center gap-3 overflow-hidden">
                 <Phone className="w-4 h-4 text-emerald-500 dark:text-emerald-400 shrink-0" />
                 <span className="text-zinc-400 dark:text-zinc-500 text-xs hidden sm:inline">WhatsApp:</span>
@@ -426,7 +426,7 @@ export default function CvDetail() {
             </div>
 
             {/* Row 3: Lokasi (Kabupaten Sinjai Utara) */}
-            <div className="flex items-center justify-between py-2.5 border-b border-[#f1f5f9] dark:border-zinc-800/70 text-[13px]">
+            <div className="flex items-center justify-between py-2.5 text-[13px]">
               <div className="flex items-center gap-3 overflow-hidden">
                 <MapPin className="w-4 h-4 text-zinc-400 dark:text-zinc-500 shrink-0" />
                 <span className="text-zinc-400 dark:text-zinc-500 text-xs hidden sm:inline">Lokasi:</span>
@@ -563,7 +563,7 @@ export default function CvDetail() {
                 className="relative max-w-5xl max-h-[96vh] w-full bg-zinc-950 border-0 sm:border border-zinc-800 rounded-none sm:rounded-3xl p-0 sm:p-5 shadow-2xl flex flex-col items-center cursor-default overflow-hidden"
               >
                 {/* Header Lightbox */}
-                <div className="w-full flex items-center justify-between p-3 sm:pb-3 sm:px-2 border-b border-zinc-800/80 mb-0 sm:mb-3 text-white shrink-0 bg-black/40 sm:bg-transparent">
+                <div className="w-full flex items-center justify-between p-3 sm:pb-3 sm:px-2 mb-0 sm:mb-3 text-white shrink-0 bg-black/40 sm:bg-transparent">
                   <div className="flex items-center gap-2 truncate pr-4">
                     <span className="text-xs sm:text-sm font-bold truncate">
                       {lightbox.title}
@@ -658,7 +658,7 @@ export default function CvDetail() {
 
                 {/* Thumbnail bar di bagian bawah jika lebih dari 1 foto */}
                 {lightbox.images.length > 1 && (
-                  <div className="w-full flex items-center justify-center gap-2 pt-3 border-t border-zinc-800/80 overflow-x-auto py-1">
+                  <div className="w-full flex items-center justify-center gap-2 pt-3 overflow-x-auto py-1">
                     {lightbox.images.map((img, i) => (
                       <button
                         key={i}

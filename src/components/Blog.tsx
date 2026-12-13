@@ -455,7 +455,7 @@ export default function Blog({ isSecondHalfLoaded = true }: BlogProps = {}) {
                 const hasModalImg = Boolean(modalImg && typeof modalImg === 'string' && modalImg.trim() !== '');
                 if (!hasModalImg) return null;
                 return (
-                  <div className="w-full md:w-[50%] lg:w-[54%] xl:w-[56%] shrink-0 bg-black md:bg-zinc-50 dark:bg-black md:dark:bg-[#111111] relative flex items-center justify-center p-0 sm:p-5 lg:p-8 border-b md:border-b-0 md:border-r border-zinc-200/60 dark:border-zinc-800/60">
+                  <div className="w-full md:w-[50%] lg:w-[54%] xl:w-[56%] shrink-0 bg-black md:bg-zinc-50 dark:bg-black md:dark:bg-[#111111] relative flex items-center justify-center p-0 sm:p-5 lg:p-8">
                     <div className="w-full h-auto flex items-center justify-center overflow-hidden rounded-none sm:rounded-xl">
                       <ImageWithSkeleton 
                         src={modalImg!} 
@@ -530,7 +530,7 @@ export default function Blog({ isSecondHalfLoaded = true }: BlogProps = {}) {
 
                 {/* DAFTAR ARTIKEL LAINNYA */}
                 {displayBlogRecommendations.length > 0 && (
-                  <div className="mt-4 pt-5 border-t border-zinc-200/70 dark:border-zinc-800/70">
+                  <div className="mt-4 pt-4">
                     <div className="flex items-center justify-between mb-3">
                       <h4 className="text-xs font-semibold tracking-wide text-black dark:text-white flex items-center gap-1.5">
                         <BookOpen size={14} className="text-zinc-600 dark:text-zinc-400" />
@@ -592,7 +592,7 @@ export default function Blog({ isSecondHalfLoaded = true }: BlogProps = {}) {
                               </h5>
                             </div>
 
-                            <div className="flex items-center justify-between pt-1 border-t border-zinc-100 dark:border-zinc-800/40 mt-1.5">
+                            <div className="flex items-center justify-between pt-1.5 mt-1.5">
                               <span className="text-[9px] sm:text-[10px] text-zinc-400 dark:text-zinc-500 truncate">
                                 {new Date(item.date).toLocaleDateString('id-ID', { year: 'numeric', month: 'short', day: 'numeric' })}
                               </span>
@@ -608,7 +608,7 @@ export default function Blog({ isSecondHalfLoaded = true }: BlogProps = {}) {
                 )}
 
                 {/* SEKSI FITUR KOMENTAR ARTIKEL BLOG */}
-                <div className="mt-6 pt-6 border-t border-zinc-200/70 dark:border-zinc-800/70">
+                <div className="mt-6 pt-4">
                   <div className="flex items-center justify-between mb-4">
                     <div className="flex items-center gap-2">
                       <MessageSquare size={16} className="text-blue-600 dark:text-blue-400" />

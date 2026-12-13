@@ -3,7 +3,7 @@ import ArchiveMoveModal from './ArchiveMoveModal';
 import ConfirmModal from './ConfirmModal';
 import { motion } from 'motion/react';
 import { Project, categories } from '../types/project';
-import { Edit, Trash, EyeOff, Eye, Plus, X, Check, Upload, Loader2, Link as LinkIcon, Archive, AlertCircle, Handshake, Download } from 'lucide-react';
+import { Edit, Trash, EyeOff, Eye, Plus, X, Check, Upload, Loader2, Link as LinkIcon, Archive, AlertCircle, Handshake, Download, GripVertical, ChevronLeft, ChevronRight, ArrowUp, ArrowDown, LayoutGrid, Star, RotateCcw, Images } from 'lucide-react';
 import { 
   getStoredProjects, 
   saveStoredProjects, 
@@ -14,7 +14,9 @@ import {
   fetchProjectsFromBlob,
   saveProjectToBlob,
   patchProjectInBlob,
-  deleteProjectFromBlob
+  deleteProjectFromBlob,
+  reorderProjectsInBlob,
+  subscribeSettingsRealtime
 } from '../lib/contentStorage';
 import { SiteSettings } from '../types/site';
 import { resolveImageUrl, handleImageError } from '../lib/imageResolver';
@@ -22,6 +24,15 @@ import { compressAndUpload, ensurePersistedAssetUrl, validatePortfolioImageFile,
 import { recordCollaboratorActivity } from '../lib/collaboratorLogger';
 import { useAdminSaveState } from '../hooks/useAdminSaveState';
 import { downloadMediaInAdmin, downloadGalleryInAdmin } from '../lib/contentProtection';
+
+function getGalleryImageList(proj?: Project | null): string[] {
+  if (!proj) return [];
+  const raw = [
+    proj.image,
+    ...(Array.isArray(proj.images) ? proj.images : [])
+  ].filter((img): img is string => typeof img === 'string' && img.trim().length > 0 && !img.trim().startsWith('blob:'));
+  return Array.from(new Set(raw.map((u) => u.trim())));
+}
 
 export default function PortfolioAdmin() {
   const [projects, setProjects] = useState<Project[]>(() => getStoredProjects());
@@ -35,6 +46,22 @@ export default function PortfolioAdmin() {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [togglingDraftIds, setTogglingDraftIds] = useState<Record<string, boolean>>({});
+  const [draggedImageIdx, setDraggedImageIdx] = useState<number | null>(null);
+  const [dragOverImageIdx, setDragOverImageIdx] = useState<number | null>(null);
+  const [newGalleryUrl, setNewGalleryUrl] = useState('');
+
+  // Mode Tata Letak & Urutan Karya Admin
+  const [isLayoutMode, setIsLayoutMode] = useState(false);
+  const [layoutDraftProjects, setLayoutDraftProjects] = useState<Project[]>([]);
+  const [hasOrderChanges, setHasOrderChanges] = useState(false);
+  const [savingLayout, setSavingLayout] = useState(false);
+  const [draggedProjectId, setDraggedProjectId] = useState<string | null>(null);
+  const [dragOverProjectId, setDragOverProjectId] = useState<string | null>(null);
+  const [defaultPortfolioLayout, setDefaultPortfolioLayout] = useState<'grid-3' | 'grid-2'>(
+    () => getStoredSettings().defaultPortfolioLayout || 'grid-3'
+  );
+  const [savingGridSetting, setSavingGridSetting] = useState(false);
+
   const savingRef = useRef(false);
   const editingBaseUpdatedAtRef = useRef<number | undefined>(undefined);
   const { isSaved, markSaved, resetSaveState } = useAdminSaveState(editingProject);
@@ -61,11 +88,24 @@ export default function PortfolioAdmin() {
         }
       });
 
+    const unsubSettings = subscribeSettingsRealtime((settings) => {
+      if (isMounted && (settings.defaultPortfolioLayout === 'grid-2' || settings.defaultPortfolioLayout === 'grid-3')) {
+        setDefaultPortfolioLayout(settings.defaultPortfolioLayout);
+      }
+    });
+
     return () => {
       isMounted = false;
       window.removeEventListener('user_projects_updated', handleUpdate);
+      unsubSettings();
     };
   }, []);
+
+  useEffect(() => {
+    if (!hasOrderChanges) {
+      setLayoutDraftProjects(projects);
+    }
+  }, [projects, hasOrderChanges]);
 
   const refreshProjectsList = async () => {
     try {
@@ -132,7 +172,7 @@ export default function PortfolioAdmin() {
         return;
       }
       const finalImages = persistedImages.length > 0
-        ? (persistedImages.includes(cleanMainImage) ? persistedImages : [cleanMainImage, ...persistedImages])
+        ? [cleanMainImage, ...persistedImages.filter((u) => u !== cleanMainImage)]
         : [cleanMainImage];
 
       const docId = editingProject.id.toString();
@@ -172,6 +212,9 @@ export default function PortfolioAdmin() {
         collaborationPartner: (editingProject.collaborationPartner || '').trim(),
         collaborationLogo: persistedCollabLogo,
         collaborationText: (editingProject.collaborationText || '').trim(),
+        ...(typeof editingProject.orderIndex === 'number' && Number.isFinite(editingProject.orderIndex)
+          ? { orderIndex: editingProject.orderIndex }
+          : {}),
         createdAt: editingProject.createdAt || nowMs,
         updatedAt: nowMs,
         isArchived: false,
@@ -383,27 +426,26 @@ export default function PortfolioAdmin() {
 
       setEditingProject((prev) => {
         if (!prev) return null;
-        const prevImages = (prev.images || []).filter(
-          (img) => typeof img === 'string' && !img.startsWith('blob:')
-        );
-        const mergedImages =
-          fileList.length === 1
-            ? [primary.url, ...prevImages.filter((img) => img !== primary.url)]
-            : [...uploadedUrls, ...prevImages.filter((img) => !uploadedUrls.includes(img))];
+        const prevGallery = getGalleryImageList(prev);
+        const newUnique = uploadedUrls.filter((u) => !prevGallery.includes(u));
+        const mergedImages = prevGallery.length > 0
+          ? [...prevGallery, ...newUnique]
+          : uploadedUrls;
+        const keepExistingPrimary = prevGallery.length > 0;
 
         return {
           ...prev,
-          image: fileList.length === 1 ? primary.url : (prev.image && !prev.image.startsWith('blob:') ? prev.image : primary.url),
+          image: mergedImages[0] || primary.url,
           images: mergedImages,
-          imageWidth: primary.width,
-          imageHeight: primary.height,
+          imageWidth: keepExistingPrimary ? prev.imageWidth : primary.width,
+          imageHeight: keepExistingPrimary ? prev.imageHeight : primary.height,
         };
       });
 
       showToast(
         fileList.length === 1
-          ? "Gambar WebP berhasil diunggah! Klik Simpan untuk memperbarui karya."
-          : `${uploadedResults.length} gambar WebP berhasil diunggah! Klik Simpan untuk memperbarui karya.`
+          ? "Gambar WebP berhasil ditambahkan ke galeri! Geser urutan di bawah jika perlu, lalu klik Simpan."
+          : `${uploadedResults.length} gambar WebP berhasil ditambahkan! Geser urutan Ke-1 s/d Terakhir di bawah lalu klik Simpan.`
       );
     } catch (err: any) {
       const realErrorMsg = err?.message || String(err) || 'Gagal mengunggah gambar karya.';
@@ -414,6 +456,156 @@ export default function PortfolioAdmin() {
       setUploading(false);
       setUploadStatusText('');
       e.target.value = '';
+    }
+  };
+
+  // --- Kontrol Urutan Multi-Gambar Karya (Ke-1, Ke-2, ..., Terakhir) ---
+  const reorderProjectImages = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx) return;
+    setEditingProject((prev) => {
+      if (!prev) return null;
+      const list = [...getGalleryImageList(prev)];
+      if (fromIdx < 0 || fromIdx >= list.length || toIdx < 0 || toIdx >= list.length) return prev;
+      const [moved] = list.splice(fromIdx, 1);
+      list.splice(toIdx, 0, moved);
+      const coverChanged = fromIdx === 0 || toIdx === 0;
+      return {
+        ...prev,
+        image: list[0] || '',
+        images: list,
+        ...(coverChanged ? { imageWidth: undefined, imageHeight: undefined } : {}),
+      };
+    });
+  };
+
+  const moveProjectImage = (idx: number, direction: 'left' | 'right') => {
+    const targetIdx = direction === 'left' ? idx - 1 : idx + 1;
+    reorderProjectImages(idx, targetIdx);
+  };
+
+  const setPrimaryProjectImage = (idx: number) => {
+    reorderProjectImages(idx, 0);
+    showToast("Gambar dipindahkan menjadi Gambar Ke-1 (Tampil Utama).");
+  };
+
+  const removeProjectImageAt = (idx: number) => {
+    setEditingProject((prev) => {
+      if (!prev) return null;
+      const list = [...getGalleryImageList(prev)];
+      if (idx < 0 || idx >= list.length) return prev;
+      list.splice(idx, 1);
+      return {
+        ...prev,
+        image: list[0] || '',
+        images: list,
+        ...(idx === 0 ? { imageWidth: undefined, imageHeight: undefined } : {}),
+      };
+    });
+  };
+
+  const handleAddGalleryUrl = () => {
+    const trimmed = newGalleryUrl.trim();
+    if (!trimmed) return;
+    if (trimmed.startsWith('blob:')) {
+      showToast("URL blob sementara tidak valid.", "error");
+      return;
+    }
+    setUploadError(null);
+    setEditingProject((prev) => {
+      if (!prev) return null;
+      const list = getGalleryImageList(prev);
+      if (list.includes(trimmed)) {
+        showToast("Gambar tersebut sudah ada di galeri karya ini.");
+        return prev;
+      }
+      const next = [...list, trimmed];
+      return {
+        ...prev,
+        image: next[0] || trimmed,
+        images: next,
+      };
+    });
+    setNewGalleryUrl('');
+  };
+
+  // --- Kontrol Tata Letak & Urutan Karya di Portofolio ---
+  const handleSelectDefaultGrid = async (mode: 'grid-3' | 'grid-2') => {
+    if (savingGridSetting || defaultPortfolioLayout === mode) return;
+    setDefaultPortfolioLayout(mode);
+    setSavingGridSetting(true);
+    try {
+      const currentSettings = getStoredSettings();
+      const updated: SiteSettings = {
+        ...currentSettings,
+        defaultPortfolioLayout: mode,
+        savedAt: Date.now(),
+      };
+      await saveStoredSettings(updated);
+      try {
+        localStorage.setItem('portfolio_layout_mode', mode);
+        localStorage.removeItem('portfolio_layout_user_override');
+      } catch {}
+      window.dispatchEvent(new CustomEvent('portfolio_default_layout_updated', { detail: mode }));
+      showToast(
+        mode === 'grid-2'
+          ? "Tata letak default web diatur ke 2 Kolom (Rasio Asli)."
+          : "Tata letak default web diatur ke 3 Kolom."
+      );
+    } catch (err: any) {
+      showToast(err?.message || "Gagal menyimpan tata letak kisi default.", "error");
+    } finally {
+      setSavingGridSetting(false);
+    }
+  };
+
+  const reorderDraftProjects = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx) return;
+    setLayoutDraftProjects((prev) => {
+      const next = [...prev];
+      if (fromIdx < 0 || fromIdx >= next.length || toIdx < 0 || toIdx >= next.length) return prev;
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return next;
+    });
+    setHasOrderChanges(true);
+  };
+
+  const moveDraftProjectById = (idStr: string, targetIdx: number) => {
+    const currentIdx = layoutDraftProjects.findIndex((p) => String(p.id) === idStr);
+    if (currentIdx === -1) return;
+    reorderDraftProjects(currentIdx, targetIdx);
+  };
+
+  const handleSavePortfolioOrder = async () => {
+    if (savingLayout) return;
+    setSavingLayout(true);
+    try {
+      const orderedIds = layoutDraftProjects.map((p) => String(p.id));
+      const updated = await reorderProjectsInBlob(orderedIds);
+      setProjects(updated);
+      setLayoutDraftProjects(updated);
+      setHasOrderChanges(false);
+      showToast("Urutan tata letak karya berhasil disimpan ke Cloud & langsung aktif di web!");
+    } catch (err: any) {
+      showToast(err?.message || "Gagal menyimpan urutan karya.", "error");
+    } finally {
+      setSavingLayout(false);
+    }
+  };
+
+  const handleResetPortfolioOrder = async () => {
+    if (savingLayout) return;
+    setSavingLayout(true);
+    try {
+      const updated = await reorderProjectsInBlob(null);
+      setProjects(updated);
+      setLayoutDraftProjects(updated);
+      setHasOrderChanges(false);
+      showToast("Urutan karya dikembalikan ke urutan terbaru.");
+    } catch (err: any) {
+      showToast(err?.message || "Gagal mereset urutan karya.", "error");
+    } finally {
+      setSavingLayout(false);
     }
   };
 
@@ -440,10 +632,36 @@ export default function PortfolioAdmin() {
               {projects.length} Karya
             </span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
-              onClick={createNew}
-              className="bg-black text-white dark:bg-white dark:text-black px-6 py-3 text-[10px] font-semibold flex items-center gap-2 hover:opacity-80 transition-opacity rounded-2xl active:scale-95"
+              type="button"
+              onClick={() => {
+                if (!isLayoutMode) {
+                  setLayoutDraftProjects(projects);
+                  setHasOrderChanges(false);
+                  setIsLayoutMode(true);
+                } else {
+                  setHasOrderChanges(false);
+                  setLayoutDraftProjects(projects);
+                  setIsLayoutMode(false);
+                }
+              }}
+              className={`px-4 py-3 text-[10px] font-semibold flex items-center gap-2 transition-all rounded-2xl active:scale-95 cursor-pointer border ${
+                isLayoutMode
+                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                  : 'bg-zinc-100 dark:bg-zinc-900 text-black dark:text-white border-zinc-200 dark:border-zinc-800 hover:border-black dark:hover:border-white'
+              }`}
+            >
+              <LayoutGrid size={15} />
+              <span>{isLayoutMode ? 'Tutup Atur Tata Letak' : 'Atur Tata Letak'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsLayoutMode(false);
+                createNew();
+              }}
+              className="bg-black text-white dark:bg-white dark:text-black px-6 py-3 text-[10px] font-semibold flex items-center gap-2 hover:opacity-80 transition-opacity rounded-2xl active:scale-95 cursor-pointer"
             >
               <Plus size={16} /> Tambah Karya Baru
             </button>
@@ -659,56 +877,235 @@ export default function PortfolioAdmin() {
               )}
               <div className="mt-3">
                 <label className="text-[9px] font-medium text-zinc-500 block mb-1">
-                  Atau masukkan Link / URL Gambar secara langsung:
+                  URL Gambar Ke-1 (Utama):
                 </label>
                 <input
                   type="text"
                   placeholder="https://... atau /uploads/..."
                   value={editingProject.image && !editingProject.image.startsWith('data:') ? editingProject.image : ''}
                   onChange={e => {
+                    const nextVal = e.target.value;
                     setUploadError(null);
-                    setEditingProject({ ...editingProject, image: e.target.value });
+                    setEditingProject((prev) => {
+                      if (!prev) return null;
+                      const rest = getGalleryImageList(prev).slice(1);
+                      const nextImages = nextVal.trim() ? [nextVal, ...rest.filter((u) => u !== nextVal)] : rest;
+                      return {
+                        ...prev,
+                        image: nextVal,
+                        images: nextImages,
+                        imageWidth: undefined,
+                        imageHeight: undefined,
+                      };
+                    });
                   }}
                   className="w-full bg-transparent border-b border-zinc-300 dark:border-zinc-800/50 py-1.5 text-[10px] md:text-xs focus:border-black dark:focus:border-sky-400 outline-none transition-colors text-black dark:text-white placeholder-zinc-400"
                 />
               </div>
-              {editingProject.images && editingProject.images.length > 1 && (
-                <div className="mt-3 pt-3 border-t border-zinc-200/70 dark:border-zinc-800/70">
-                  <span className="text-[10px] font-semibold text-zinc-600 dark:text-zinc-400 block mb-2">
-                    Galeri Gambar Karya ({editingProject.images.length}) — Klik ikon unduh per gambar:
-                  </span>
-                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                    {editingProject.images.map((imgUrl, idx) => (
-                      <div
-                        key={`${imgUrl}-${idx}`}
-                        className="relative w-14 h-14 rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-900 shrink-0 group/gal"
-                      >
-                        <img
-                          src={resolveImageUrl(imgUrl)}
-                          alt={`Gambar ${idx + 1}`}
-                          className="w-full h-full object-cover"
-                          onError={handleImageError}
+
+              {(() => {
+                const galleryImages = getGalleryImageList(editingProject);
+                return (
+                  <div className="mt-4 pt-3.5 border-t border-zinc-200/70 dark:border-zinc-800/70 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[11px] font-bold text-black dark:text-white flex items-center gap-1.5">
+                          <Images size={13} />
+                          <span>Urutan Slide Gambar ({galleryImages.length})</span>
+                        </span>
+                        <span className="text-[10px] text-zinc-500 dark:text-zinc-400 block mt-0.5">
+                          {galleryImages.length > 1
+                            ? 'Seret kartu atau gunakan tombol < / > untuk mengatur Gambar 1 (tampil utama) hingga terakhir.'
+                            : 'Unggah atau tambahkan beberapa gambar untuk membuat galeri slide yang bisa digeser.'}
+                        </span>
+                      </div>
+                      <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black text-white dark:bg-white dark:text-black text-[10px] font-semibold hover:opacity-85 transition-opacity shrink-0">
+                        <Plus size={12} />
+                        <span>Tambah Gambar</span>
+                        <input
+                          type="file"
+                          multiple
+                          accept="image/jpeg, image/png, image/webp, .jpg, .jpeg, .png, .webp"
+                          onChange={handleImageUpload}
+                          disabled={uploading}
+                          className="hidden"
                         />
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await downloadMediaInAdmin(imgUrl, `${editingProject.title || 'karya'}-${idx + 1}`);
-                              showToast(`Gambar ${idx + 1} berhasil diunduh.`);
-                            } catch (err: any) {
-                              showToast(err?.message || 'Gagal mengunduh gambar.', 'error');
+                      </label>
+                    </div>
+
+                    {galleryImages.length > 0 && (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                        {galleryImages.map((imgUrl, idx) => {
+                          const isPrimary = idx === 0;
+                          const isLast = idx === galleryImages.length - 1 && galleryImages.length > 1;
+                          const isDragged = draggedImageIdx === idx;
+                          const isDropTarget = dragOverImageIdx === idx && draggedImageIdx !== null && draggedImageIdx !== idx;
+
+                          return (
+                            <motion.div
+                              key={imgUrl}
+                              layout
+                              transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                              draggable={!uploading}
+                              onDragStart={() => setDraggedImageIdx(idx)}
+                              onDragOver={(e) => {
+                                e.preventDefault();
+                                if (dragOverImageIdx !== idx) setDragOverImageIdx(idx);
+                              }}
+                              onDragLeave={() => {
+                                if (dragOverImageIdx === idx) setDragOverImageIdx(null);
+                              }}
+                              onDrop={(e) => {
+                                e.preventDefault();
+                                if (draggedImageIdx !== null && draggedImageIdx !== idx) {
+                                  reorderProjectImages(draggedImageIdx, idx);
+                                }
+                                setDraggedImageIdx(null);
+                                setDragOverImageIdx(null);
+                              }}
+                              onDragEnd={() => {
+                                setDraggedImageIdx(null);
+                                setDragOverImageIdx(null);
+                              }}
+                              className={`relative rounded-xl border p-1.5 bg-white dark:bg-[#0D0D0F] transition-all select-none ${
+                                isDropTarget
+                                  ? 'border-indigo-500 ring-2 ring-indigo-500/40 scale-[1.02]'
+                                  : isPrimary
+                                    ? 'border-emerald-500/70 dark:border-emerald-500/60 shadow-xs'
+                                    : 'border-zinc-200 dark:border-zinc-800'
+                              } ${isDragged ? 'opacity-45 scale-95' : 'opacity-100'}`}
+                            >
+                              {/* Header Slot Urutan */}
+                              <div className="flex items-center justify-between gap-1 mb-1.5 px-0.5">
+                                <span
+                                  className={`inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded-md ${
+                                    isPrimary
+                                      ? 'bg-emerald-600 text-white'
+                                      : isLast
+                                        ? 'bg-zinc-800 text-white dark:bg-zinc-700'
+                                        : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
+                                  }`}
+                                >
+                                  <GripVertical size={10} className="cursor-grab opacity-80" />
+                                  <span>
+                                    {isPrimary
+                                      ? 'Ke-1 • Utama'
+                                      : isLast
+                                        ? `Ke-${idx + 1} • Terakhir`
+                                        : `Ke-${idx + 1}`}
+                                  </span>
+                                </span>
+
+                                <button
+                                  type="button"
+                                  onClick={() => removeProjectImageAt(idx)}
+                                  title={`Hapus Gambar Ke-${idx + 1}`}
+                                  className="p-1 rounded-md text-zinc-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
+                                >
+                                  <Trash size={11} />
+                                </button>
+                              </div>
+
+                              {/* Thumbnail */}
+                              <div className="relative aspect-[4/3] w-full rounded-lg overflow-hidden bg-zinc-100 dark:bg-zinc-900 cursor-grab active:cursor-grabbing">
+                                <img
+                                  src={resolveImageUrl(imgUrl)}
+                                  alt={`Gambar Ke-${idx + 1}`}
+                                  className="w-full h-full object-cover pointer-events-none"
+                                  onError={handleImageError}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await downloadMediaInAdmin(imgUrl, `${editingProject.title || 'karya'}-${idx + 1}`);
+                                      showToast(`Gambar Ke-${idx + 1} berhasil diunduh.`);
+                                    } catch (err: any) {
+                                      showToast(err?.message || 'Gagal mengunduh gambar.', 'error');
+                                    }
+                                  }}
+                                  title={`Unduh Gambar Ke-${idx + 1}`}
+                                  className="absolute bottom-1.5 right-1.5 p-1 rounded-md bg-black/70 text-white hover:bg-black transition-colors cursor-pointer"
+                                >
+                                  <Download size={11} />
+                                </button>
+                              </div>
+
+                              {/* Kontrol Geser Kiri / Kanan / Jadikan Ke-1 */}
+                              <div className="flex items-center justify-between gap-1 mt-1.5">
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    onClick={() => moveProjectImage(idx, 'left')}
+                                    title="Geser ke kiri (lebih awal)"
+                                    className="p-1 rounded-md bg-zinc-100 dark:bg-zinc-800 text-black dark:text-white hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+                                  >
+                                    <ChevronLeft size={12} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={idx === galleryImages.length - 1}
+                                    onClick={() => moveProjectImage(idx, 'right')}
+                                    title="Geser ke kanan (lebih akhir)"
+                                    className="p-1 rounded-md bg-zinc-100 dark:bg-zinc-800 text-black dark:text-white hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+                                  >
+                                    <ChevronRight size={12} />
+                                  </button>
+                                </div>
+
+                                {!isPrimary ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPrimaryProjectImage(idx)}
+                                    title="Jadikan Gambar Pertama (Tampil Utama)"
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white text-[9px] font-bold transition-colors cursor-pointer"
+                                  >
+                                    <Star size={10} />
+                                    <span>Ke-1</span>
+                                  </button>
+                                ) : (
+                                  <span className="text-[9px] font-semibold text-emerald-600 dark:text-emerald-400 px-1">
+                                    Tampil Awal
+                                  </span>
+                                )}
+                              </div>
+                            </motion.div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Tambah URL Gambar Tambahan ke Urutan Terakhir */}
+                    <div className="flex items-center gap-2 pt-1">
+                      <div className="relative flex-1">
+                        <LinkIcon size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={newGalleryUrl}
+                          onChange={(e) => setNewGalleryUrl(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAddGalleryUrl();
                             }
                           }}
-                          title={`Unduh Gambar ${idx + 1}`}
-                          className="absolute inset-0 bg-black/55 opacity-0 group-hover/gal:opacity-100 transition-opacity flex items-center justify-center text-white cursor-pointer"
-                        >
-                          <Download size={14} />
-                        </button>
+                          placeholder="Tambah URL gambar berikutnya (https://...)"
+                          className="w-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl pl-7 pr-3 py-1.5 text-[10px] md:text-xs text-black dark:text-white placeholder-zinc-400 focus:outline-none focus:border-black dark:focus:border-sky-400"
+                        />
                       </div>
-                    ))}
+                      <button
+                        type="button"
+                        onClick={handleAddGalleryUrl}
+                        disabled={!newGalleryUrl.trim()}
+                        className="px-3 py-1.5 rounded-xl bg-zinc-200 dark:bg-zinc-800 text-black dark:text-white hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black text-[10px] font-semibold transition-colors disabled:opacity-40 cursor-pointer shrink-0"
+                      >
+                        + Tambah
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
             </div>
           </div>
 
@@ -904,11 +1301,275 @@ export default function PortfolioAdmin() {
             </button>
           </div>
         </motion.form>
+      ) : isLayoutMode ? (
+        <div className="space-y-5 animate-fadeIn">
+          {/* Panel Pengaturan Tata Letak Kisi Website */}
+          <div className="bg-zinc-50 dark:bg-[#0A0A0C] border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-bold text-black dark:text-white">
+                  Tata Letak Kisi Halaman Portofolio
+                </h4>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  Pilih tampilan kisi default saat pengunjung pertama kali membuka portofolio Anda.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={savingGridSetting}
+                  onClick={() => handleSelectDefaultGrid('grid-3')}
+                  className={`px-3.5 py-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2.5 ${
+                    defaultPortfolioLayout === 'grid-3'
+                      ? 'bg-black text-white dark:bg-white dark:text-black border-transparent shadow-sm'
+                      : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:border-zinc-400'
+                  }`}
+                >
+                  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 shrink-0">
+                    <rect x="2" y="3" width="4.5" height="14" rx="1.2" />
+                    <rect x="7.75" y="3" width="4.5" height="14" rx="1.2" />
+                    <rect x="13.5" y="3" width="4.5" height="14" rx="1.2" />
+                  </svg>
+                  <div>
+                    <div className="text-[11px] font-bold leading-tight">3 Kolom</div>
+                    <div className="text-[9px] opacity-75">Standar Masonry</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  disabled={savingGridSetting}
+                  onClick={() => handleSelectDefaultGrid('grid-2')}
+                  className={`px-3.5 py-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2.5 ${
+                    defaultPortfolioLayout === 'grid-2'
+                      ? 'bg-black text-white dark:bg-white dark:text-black border-transparent shadow-sm'
+                      : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:border-zinc-400'
+                  }`}
+                >
+                  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 shrink-0">
+                    <rect x="2.5" y="3" width="6.8" height="14" rx="1.5" />
+                    <rect x="10.7" y="3" width="6.8" height="14" rx="1.5" />
+                  </svg>
+                  <div>
+                    <div className="text-[11px] font-bold leading-tight">2 Kolom</div>
+                    <div className="text-[9px] opacity-75">Kiri & Kanan Besar</div>
+                  </div>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Panel Susunan & Urutan Karya */}
+          <div className="bg-zinc-50 dark:bg-[#0A0A0C] border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-bold text-black dark:text-white">
+                  Urutan Tampilan Karya ({layoutDraftProjects.length} Karya)
+                </h4>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  Seret kartu karya atau gunakan panah / pemilih posisi untuk mengatur karya #1 hingga terakhir. Karya dengan banyak gambar juga dapat diedit urutannya langsung dari sini.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={savingLayout}
+                  onClick={handleResetPortfolioOrder}
+                  className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:text-black dark:hover:text-white text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <RotateCcw size={13} />
+                  <span>Reset Terbaru</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={savingLayout || !hasOrderChanges}
+                  onClick={handleSavePortfolioOrder}
+                  className={`px-4 py-2.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                    hasOrderChanges
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-md'
+                      : 'bg-black text-white dark:bg-white dark:text-black'
+                  }`}
+                >
+                  {savingLayout ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                  <span>{savingLayout ? 'Menyimpan...' : hasOrderChanges ? 'Simpan Urutan Karya*' : 'Urutan Tersimpan'}</span>
+                </button>
+              </div>
+            </div>
+
+            {layoutDraftProjects.length === 0 ? (
+              <div className="p-8 text-center text-zinc-500 font-semibold text-xs">
+                Belum ada karya untuk disusun.
+              </div>
+            ) : (
+              <div
+                className={`grid gap-3.5 ${
+                  defaultPortfolioLayout === 'grid-2'
+                    ? 'grid-cols-1 sm:grid-cols-2'
+                    : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                }`}
+              >
+                {layoutDraftProjects.map((project, idx) => {
+                  const pId = String(project.id);
+                  const galleryCount = getGalleryImageList(project).length;
+                  const isDragged = draggedProjectId === pId;
+                  const isDropTarget = dragOverProjectId === pId && draggedProjectId !== null && draggedProjectId !== pId;
+
+                  return (
+                    <motion.div
+                      key={pId}
+                      layout
+                      transition={{ type: 'spring', stiffness: 400, damping: 32 }}
+                      draggable
+                      onDragStart={() => setDraggedProjectId(pId)}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        if (dragOverProjectId !== pId) setDragOverProjectId(pId);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverProjectId === pId) setDragOverProjectId(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        if (draggedProjectId && draggedProjectId !== pId) {
+                          const fromIdx = layoutDraftProjects.findIndex((p) => String(p.id) === draggedProjectId);
+                          const toIdx = layoutDraftProjects.findIndex((p) => String(p.id) === pId);
+                          if (fromIdx !== -1 && toIdx !== -1) {
+                            reorderDraftProjects(fromIdx, toIdx);
+                          }
+                        }
+                        setDraggedProjectId(null);
+                        setDragOverProjectId(null);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedProjectId(null);
+                        setDragOverProjectId(null);
+                      }}
+                      className={`bg-white dark:bg-[#111114] border rounded-2xl p-3 space-y-2.5 transition-all select-none ${
+                        isDropTarget
+                          ? 'border-indigo-500 ring-2 ring-indigo-500/40 scale-[1.01]'
+                          : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
+                      } ${isDragged ? 'opacity-45 scale-95' : 'opacity-100'}`}
+                    >
+                      {/* Top Header: Posisi # & Badges */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-black text-white dark:bg-white dark:text-black text-[10px] font-bold cursor-grab active:cursor-grabbing">
+                            <GripVertical size={11} />
+                            <span>#{idx + 1}</span>
+                          </span>
+                          {project.draft ? (
+                            <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400 text-[9px] font-bold uppercase">
+                              Draft
+                            </span>
+                          ) : (
+                            <span className="px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400 text-[9px] font-bold uppercase">
+                              Publik
+                            </span>
+                          )}
+                          {galleryCount > 1 && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 text-[9px] font-bold">
+                              <Images size={10} />
+                              <span>{galleryCount} Foto</span>
+                            </span>
+                          )}
+                        </div>
+
+                        <select
+                          aria-label={`Posisi karya ${project.title}`}
+                          value={idx}
+                          onChange={(e) => moveDraftProjectById(pId, Number(e.target.value))}
+                          className="bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg px-2 py-1 text-[10px] font-semibold text-black dark:text-white cursor-pointer"
+                        >
+                          {layoutDraftProjects.map((_, posIdx) => (
+                            <option key={posIdx} value={posIdx}>
+                              Posisi #{posIdx + 1}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Preview Gambar */}
+                      <div className="relative aspect-[16/10] w-full rounded-xl overflow-hidden bg-zinc-100 dark:bg-zinc-900 cursor-grab active:cursor-grabbing">
+                        <img
+                          src={resolveImageUrl(project.image)}
+                          alt={project.title}
+                          loading="lazy"
+                          className="w-full h-full object-cover pointer-events-none"
+                          onError={handleImageError}
+                        />
+                      </div>
+
+                      {/* Judul & Kategori */}
+                      <div className="min-w-0">
+                        <h5 className="text-xs font-bold text-black dark:text-white truncate" title={project.title}>
+                          {project.title}
+                        </h5>
+                        <span className="text-[10px] text-zinc-500 dark:text-zinc-400 block truncate">
+                          {project.category}
+                        </span>
+                      </div>
+
+                      {/* Tombol Aksi Geser & Atur Slide */}
+                      <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-zinc-100 dark:border-zinc-800/80">
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => reorderDraftProjects(idx, idx - 1)}
+                            title="Geser Lebih Awal"
+                            className="p-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-black dark:text-white hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+                          >
+                            <ArrowUp size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === layoutDraftProjects.length - 1}
+                            onClick={() => reorderDraftProjects(idx, idx + 1)}
+                            title="Geser Lebih Akhir"
+                            className="p-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-black dark:text-white hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+                          >
+                            <ArrowDown size={12} />
+                          </button>
+                          {idx > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => reorderDraftProjects(idx, 0)}
+                              title="Jadikan Karya Pertama (#1)"
+                              className="px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white text-[10px] font-bold transition-colors cursor-pointer"
+                            >
+                              Ke #1
+                            </button>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            resetSaveState();
+                            editingBaseUpdatedAtRef.current =
+                              typeof project.updatedAt === 'number' && project.updatedAt > 0
+                                ? project.updatedAt
+                                : undefined;
+                            setUploadError(null);
+                            setEditingProject(project);
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black text-[10px] font-semibold text-black dark:text-white transition-colors inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Edit size={11} />
+                          <span>{galleryCount > 1 ? 'Atur Slide' : 'Edit'}</span>
+                        </button>
+                      </div>
+                    </motion.div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
       ) : (
         <div className="space-y-4">
           {/* Mobile Card View (md:hidden) */}
           <div className="md:hidden space-y-3">
-            {projects.map(project => (
+            {projects.map((project, index) => (
               <div 
                 key={project.id}
                 className="bg-white dark:bg-[#101010] border border-zinc-200/80 dark:border-zinc-800 p-3.5 rounded-2xl shadow-xs space-y-3"
@@ -931,9 +1592,17 @@ export default function PortfolioAdmin() {
                   {/* Info */}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                      <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-black text-white dark:bg-white dark:text-black">
+                        #{index + 1}
+                      </span>
                       <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
                         {project.category}
                       </span>
+                      {getGalleryImageList(project).length > 1 && (
+                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 inline-flex items-center gap-1">
+                          <Images size={10} /> {getGalleryImageList(project).length} Foto
+                        </span>
+                      )}
                       {project.draft ? (
                         <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-md bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400">
                           Draft
@@ -1043,7 +1712,7 @@ export default function PortfolioAdmin() {
                 </tr>
               </thead>
               <tbody>
-                {projects.map(project => (
+                {projects.map((project, index) => (
                   <tr
                     key={project.id}
                     className="border-b border-zinc-100 dark:border-zinc-800 last:border-0 hover:bg-zinc-50 dark:hover:bg-[#111111]/50 transition-colors group"
@@ -1064,9 +1733,17 @@ export default function PortfolioAdmin() {
                     </td>
                     <td className="p-4 md:p-5 font-bold truncate max-w-[280px]" title={project.title}>
                       <div className="flex items-center gap-2">
-                        <span>{project.title}</span>
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 shrink-0">
+                          #{index + 1}
+                        </span>
+                        <span className="truncate">{project.title}</span>
+                        {getGalleryImageList(project).length > 1 && (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 font-semibold shrink-0 inline-flex items-center gap-1">
+                            <Images size={10} /> {getGalleryImageList(project).length}
+                          </span>
+                        )}
                         {project.isCollaboration && (
-                          <span className="px-1.5 py-0.5 rounded text-[9px] bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 font-semibold uppercase">
+                          <span className="px-1.5 py-0.5 rounded text-[9px] bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 font-semibold uppercase shrink-0">
                             Mitra
                           </span>
                         )}

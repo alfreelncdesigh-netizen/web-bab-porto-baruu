@@ -120,7 +120,7 @@ export default function ConfirmModal({
             </div>
 
             {secondaryAction && (
-              <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800">
+              <div className="pt-2">
                 <button
                   type="button"
                   disabled={isProcessing}

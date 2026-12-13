@@ -65,7 +65,7 @@ export const CustomLoadingPlaceholder = ({ label = "Memuat konten" }: { label?: 
 const QuestionDetailSkeleton = () => (
   <div className="w-full max-w-5xl mx-auto p-6 sm:p-8 bg-white/95 dark:bg-[#111113]/95 rounded-3xl border border-zinc-200/80 dark:border-zinc-800/80 shadow-xl overflow-hidden animate-pulse">
     {/* Top Back bar */}
-    <div className="flex items-center justify-between mb-7 pb-4 border-b border-zinc-100 dark:border-zinc-800/70">
+    <div className="flex items-center justify-between mb-7 pb-3">
       <div className="h-5 w-36 bg-zinc-200 dark:bg-zinc-800 rounded-full" />
       <div className="flex gap-2">
         <div className="h-7 w-20 bg-zinc-100 dark:bg-zinc-800 rounded-lg" />
@@ -524,7 +524,7 @@ export default function SectionInsight({ isSecondHalfLoaded = true, isDedicatedP
                 className="w-full bg-white/98 dark:bg-[#111113]/98 backdrop-blur-2xl rounded-3xl border border-zinc-200/90 dark:border-zinc-800/90 p-6 sm:p-8 md:p-10 shadow-xl overflow-hidden"
               >
                 {/* Top Control Bar: Back Button, Actions */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pb-5 mb-6 border-b border-zinc-100 dark:border-zinc-800/80">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-6">
                   <button
                     onClick={handleBackToList}
                     className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-xs font-bold text-black dark:text-white transition-all active:scale-95 cursor-pointer shadow-2xs group"
@@ -594,7 +594,7 @@ export default function SectionInsight({ isSecondHalfLoaded = true, isDedicatedP
 
                     {/* Tags */}
                     {selectedItem.tags && selectedItem.tags.length > 0 && (
-                      <div className="mt-6 pt-5 border-t border-zinc-100 dark:border-zinc-800/80 flex flex-wrap gap-2">
+                      <div className="mt-6 pt-3 flex flex-wrap gap-2">
                         {selectedItem.tags.map((tag, tIdx) => (
                           <span
                             key={tIdx}
@@ -607,7 +607,7 @@ export default function SectionInsight({ isSecondHalfLoaded = true, isDedicatedP
                     )}
 
                     {/* Quick Switcher Antar Pertanyaan */}
-                    <div className="mt-8 pt-5 border-t border-zinc-100 dark:border-zinc-800/80 flex items-center justify-between gap-4">
+                    <div className="mt-8 pt-4 flex items-center justify-between gap-4">
                       {prevItem ? (
                         <button
                           onClick={() => handleOpenQuestion(prevItem.id)}

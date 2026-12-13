@@ -67,7 +67,6 @@ const AppSkeleton = () => (
           {['Tentang Saya', 'Beranda', 'Karya', 'Pengalaman', 'Order', 'Statistik'].map((_, i) => (
             <div key={i} className={`h-3 w-12 lg:w-14 rounded-full ${skeletonGradient}`} />
           ))}
-          <div className="w-px h-4 bg-zinc-300 dark:bg-zinc-700 mx-1" />
           <div className={`h-7 w-7 rounded-full ${skeletonGradient}`} />
           <div className={`h-7 w-16 rounded-full ${skeletonGradient}`} />
         </div>

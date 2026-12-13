@@ -53,6 +53,16 @@ function getPortfolioCreationRecency(item: any): number {
 
 function sortPortfolioNewestFirst(items: any[]): any[] {
   return [...(items || [])].sort((a, b) => {
+    const hasOrderA = typeof a?.orderIndex === 'number' && Number.isFinite(a.orderIndex);
+    const hasOrderB = typeof b?.orderIndex === 'number' && Number.isFinite(b.orderIndex);
+    if (hasOrderA && hasOrderB) {
+      if (a.orderIndex !== b.orderIndex) return a.orderIndex - b.orderIndex;
+    } else if (!hasOrderA && hasOrderB) {
+      return -1;
+    } else if (hasOrderA && !hasOrderB) {
+      return 1;
+    }
+
     const recencyDiff = getPortfolioCreationRecency(b) - getPortfolioCreationRecency(a);
     if (recencyDiff !== 0) return recencyDiff;
     const dateDiff = String(b?.date || '').localeCompare(String(a?.date || ''));
@@ -99,7 +109,13 @@ function normalizeProjectRecord(raw: any, existing?: any, isWrite = true): any {
     ? Date.now()
     : existingUpdated || rawUpdated || createdAt || undefined;
 
-  return {
+  const rawOrder = raw?.orderIndex !== undefined ? raw.orderIndex : existing?.orderIndex;
+  const parsedOrder =
+    rawOrder !== null && rawOrder !== undefined && rawOrder !== '' && Number.isFinite(Number(rawOrder))
+      ? Number(rawOrder)
+      : undefined;
+
+  const baseRecord: Record<string, any> = {
     ...(existing || {}),
     ...raw,
     id,
@@ -123,6 +139,14 @@ function normalizeProjectRecord(raw: any, existing?: any, isWrite = true): any {
     ...(createdAt !== undefined ? { createdAt } : {}),
     ...(updatedAt !== undefined ? { updatedAt } : {}),
   };
+
+  if (parsedOrder !== undefined) {
+    baseRecord.orderIndex = parsedOrder;
+  } else {
+    delete baseRecord.orderIndex;
+  }
+
+  return baseRecord;
 }
 
 export default async function handler(req: ApiRequest, res: ServerResponse): Promise<void> {
@@ -176,6 +200,60 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
     const body = await readJsonBody(req);
 
     if (method === 'POST' || method === 'PUT') {
+      if (method === 'PUT' && (Array.isArray(body?.orderedIds) || body?.resetOrder === true)) {
+        const isReset = body?.resetOrder === true;
+        const orderedIds: string[] = Array.isArray(body?.orderedIds)
+          ? body.orderedIds.map((id: any) => String(id).trim()).filter(Boolean)
+          : [];
+        const orderMap = new Map<string, number>();
+        orderedIds.forEach((id, idx) => {
+          if (!orderMap.has(id)) orderMap.set(id, idx);
+        });
+
+        const { data, etag } = await mutateJsonInBlob<PortfolioJsonData>(
+          BLOB_PATHS.PORTFOLIO,
+          (current) => {
+            const existingItems = Array.isArray(current.items) ? current.items : [];
+            const nowMs = Date.now();
+            let fallbackIdx = orderMap.size;
+
+            const updatedItems = existingItems.map((item: any) => {
+              const idStr = String(item?.id || '').trim();
+              if (item?.isArchived === true) return item;
+
+              if (isReset) {
+                const { orderIndex: _dropOrder, ...rest } = item;
+                return { ...rest, updatedAt: nowMs };
+              }
+
+              const assignedIdx = orderMap.has(idStr) ? orderMap.get(idStr)! : fallbackIdx++;
+              return {
+                ...item,
+                orderIndex: assignedIdx,
+                updatedAt: nowMs,
+              };
+            });
+
+            return {
+              items: sortPortfolioNewestFirst(updatedItems),
+              updatedAt: new Date().toISOString(),
+              version: (current.version || 1) + 1,
+            };
+          },
+          createInitialPortfolioSeed,
+          3
+        );
+        clearOgMetaCache();
+        sendJson(res, 200, {
+          success: true,
+          items: sortPortfolioNewestFirst(data.items.filter((p: any) => p.isArchived !== true)),
+          updatedAt: data.updatedAt,
+          version: data.version,
+          etag,
+        });
+        return;
+      }
+
       if (method === 'PUT' && Array.isArray(body?.items)) {
         const expectedVersion =
           body?.expectedVersion !== undefined && Number.isFinite(Number(body.expectedVersion))
@@ -326,6 +404,7 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
         3
       );
 
+      clearOgMetaCache();
       sendJson(res, 200, {
         success: true,
         items: sortPortfolioNewestFirst(data.items.filter((p: any) => p.isArchived !== true)),

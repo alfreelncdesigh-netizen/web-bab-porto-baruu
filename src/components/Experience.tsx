@@ -39,13 +39,24 @@ export default function Experience() {
   const [loading, setLoading] = useState(() => getStoredExperiences().length === 0);
   const [selectedExp, setSelectedExp] = useState<any | null>(null);
   const [activePhotoUrl, setActivePhotoUrl] = useState<string>('');
-  const [imageAspectRatio, setImageAspectRatio] = useState<number | null>(null);
   const [isFullscreenLightbox, setIsFullscreenLightbox] = useState(false);
   const [isCloseButtonVisible, setIsCloseButtonVisible] = useState(true);
   useHideHeaderWhileOpen(Boolean(selectedExp) || isFullscreenLightbox, 'experience-overlay');
   const [shareToast, setShareToast] = useState<string | null>(null);
   const [expError, setExpError] = useState<string | null>(null);
-  const [isModalPhotoLoaded, setIsModalPhotoLoaded] = useState(false);
+
+  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+  const [isSwiping, setIsSwiping] = useState(false);
+  const swipeStartXRef = useRef<number | null>(null);
+  const swipeStartYRef = useRef<number | null>(null);
+  const swipeStartTimeRef = useRef<number>(0);
+  const swipeAxisRef = useRef<'x' | 'y' | null>(null);
+  const swipeOffsetRef = useRef(0);
+  const swipeRafRef = useRef<number | null>(null);
+  const suppressClickAfterSwipeRef = useRef(false);
+  const activeViewportWidthRef = useRef<number>(360);
+  const expQuickViewViewportRef = useRef<HTMLDivElement | null>(null);
+  const expLightboxViewportRef = useRef<HTMLDivElement | null>(null);
 
   const closeButtonTimerRef = useRef<NodeJS.Timeout | null>(null);
   const isCloseButtonVisibleRef = useRef(true);
@@ -94,9 +105,7 @@ export default function Experience() {
     const expImages = getExpImagesList(exp);
     preloadExpImages(expImages);
     const firstImg = initialImg || expImages[0] || '';
-    setIsModalPhotoLoaded(isImageAlreadyLoaded(resolveProtectedArtworkUrl(firstImg)));
     setSelectedExp(exp);
-    setImageAspectRatio(null);
     setActivePhotoUrl(firstImg);
   };
 
@@ -111,12 +120,108 @@ export default function Experience() {
 
   const currentPhotoIndex = Math.max(0, allExpImages.indexOf(activePhotoUrl));
 
+  const beginSwipe = (clientX: number, clientY: number, viewportEl?: HTMLDivElement | null) => {
+    if (allExpImages.length <= 1) return;
+    if (swipeRafRef.current !== null) {
+      cancelAnimationFrame(swipeRafRef.current);
+      swipeRafRef.current = null;
+    }
+    swipeStartXRef.current = clientX;
+    swipeStartYRef.current = clientY;
+    swipeStartTimeRef.current = performance.now();
+    activeViewportWidthRef.current = viewportEl?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 360) || 360;
+    swipeAxisRef.current = null;
+    swipeOffsetRef.current = 0;
+    setSwipeOffsetX(0);
+  };
+
+  const moveSwipe = (clientX: number, clientY: number) => {
+    if (
+      allExpImages.length <= 1 ||
+      swipeStartXRef.current === null ||
+      swipeStartYRef.current === null
+    ) {
+      return;
+    }
+    const dx = clientX - swipeStartXRef.current;
+    const dy = clientY - swipeStartYRef.current;
+
+    if (!swipeAxisRef.current) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      if (Math.abs(dx) >= Math.abs(dy) * 0.85) {
+        swipeAxisRef.current = 'x';
+        setIsSwiping(true);
+      } else {
+        swipeAxisRef.current = 'y';
+        return;
+      }
+    }
+
+    if (swipeAxisRef.current === 'x') {
+      const atStart = currentPhotoIndex === 0 && dx > 0;
+      const atEnd = currentPhotoIndex === allExpImages.length - 1 && dx < 0;
+      const maxDrag = Math.max(220, activeViewportWidthRef.current * 0.95);
+      const damped = atStart || atEnd ? dx * 0.28 : dx;
+      const nextOffset = Math.max(-maxDrag, Math.min(maxDrag, damped));
+      swipeOffsetRef.current = nextOffset;
+
+      if (swipeRafRef.current === null) {
+        swipeRafRef.current = requestAnimationFrame(() => {
+          swipeRafRef.current = null;
+          setSwipeOffsetX(swipeOffsetRef.current);
+        });
+      }
+    }
+  };
+
+  const endSwipe = () => {
+    if (swipeRafRef.current !== null) {
+      cancelAnimationFrame(swipeRafRef.current);
+      swipeRafRef.current = null;
+    }
+    const offset = swipeOffsetRef.current;
+    const axis = swipeAxisRef.current;
+    const elapsed = Math.max(16, performance.now() - swipeStartTimeRef.current);
+    const velocity = offset / elapsed;
+    const viewportW = activeViewportWidthRef.current || 360;
+    const distanceThreshold = Math.min(64, viewportW * 0.16);
+    const velocityThreshold = 0.28;
+
+    if (axis === 'x' && Math.abs(offset) >= 8) {
+      suppressClickAfterSwipeRef.current = true;
+      setTimeout(() => {
+        suppressClickAfterSwipeRef.current = false;
+      }, 260);
+    }
+
+    if (axis === 'x' && allExpImages.length > 1) {
+      const shouldNext =
+        (offset <= -distanceThreshold || (velocity <= -velocityThreshold && offset < -12)) &&
+        currentPhotoIndex < allExpImages.length - 1;
+      const shouldPrev =
+        (offset >= distanceThreshold || (velocity >= velocityThreshold && offset > 12)) &&
+        currentPhotoIndex > 0;
+
+      if (shouldNext) {
+        setActivePhotoUrl(allExpImages[currentPhotoIndex + 1]);
+      } else if (shouldPrev) {
+        setActivePhotoUrl(allExpImages[currentPhotoIndex - 1]);
+      }
+    }
+
+    swipeStartXRef.current = null;
+    swipeStartYRef.current = null;
+    swipeAxisRef.current = null;
+    swipeOffsetRef.current = 0;
+    setSwipeOffsetX(0);
+    setIsSwiping(false);
+  };
+
   const handleNextPhoto = (e?: React.MouseEvent) => {
     e?.stopPropagation();
     if (allExpImages.length <= 1) return;
     const nextIdx = (currentPhotoIndex + 1) % allExpImages.length;
     setActivePhotoUrl(allExpImages[nextIdx]);
-    setImageAspectRatio(null);
   };
 
   const handlePrevPhoto = (e?: React.MouseEvent) => {
@@ -124,7 +229,6 @@ export default function Experience() {
     if (allExpImages.length <= 1) return;
     const prevIdx = (currentPhotoIndex - 1 + allExpImages.length) % allExpImages.length;
     setActivePhotoUrl(allExpImages[prevIdx]);
-    setImageAspectRatio(null);
   };
 
   useEffect(() => {
@@ -134,13 +238,11 @@ export default function Experience() {
         if (allExpImages.length > 1) {
           const nextIdx = (currentPhotoIndex + 1) % allExpImages.length;
           setActivePhotoUrl(allExpImages[nextIdx]);
-          setImageAspectRatio(null);
         }
       } else if (e.key === 'ArrowLeft') {
         if (allExpImages.length > 1) {
           const prevIdx = (currentPhotoIndex - 1 + allExpImages.length) % allExpImages.length;
           setActivePhotoUrl(allExpImages[prevIdx]);
-          setImageAspectRatio(null);
         }
       } else if (e.key === 'Escape') {
         if (isFullscreenLightbox) {
@@ -177,13 +279,7 @@ export default function Experience() {
   }, [selectedExp, currentPhotoIndex, allExpImages]);
 
   useEffect(() => {
-    if (!activePhotoUrl) return;
-    setIsModalPhotoLoaded(isImageAlreadyLoaded(resolveProtectedArtworkUrl(activePhotoUrl)));
-  }, [activePhotoUrl]);
-
-  useEffect(() => {
     if (selectedExp) {
-      setImageAspectRatio(null);
       const rafId = requestAnimationFrame(() => {
         if (modalRootRef.current) modalRootRef.current.scrollTop = 0;
         if (modalContentRef.current) modalContentRef.current.scrollTop = 0;
@@ -563,56 +659,102 @@ export default function Experience() {
                   - Pada mobile: Full edge-to-edge flush ke atas layar
                   - Pada desktop: Rasio gambar sesuai dengan bingkai gambar, bingkai polos putih dan mengikuti rasio asli gambar
               */}
-              <div className="w-full md:w-[64%] lg:w-[66%] xl:w-[68%] relative border-b md:border-b-0 md:border-r flex flex-col items-center justify-between h-auto md:h-full shrink-0 bg-white dark:bg-[#080808] border-zinc-200/80 dark:border-zinc-800/80 p-0 overflow-hidden select-none">
+              <div className="w-full md:w-[64%] lg:w-[66%] xl:w-[68%] relative flex flex-col items-center justify-between h-auto md:h-full shrink-0 bg-white dark:bg-[#080808] p-0 overflow-hidden select-none">
                 <div className="w-full h-full flex-1 flex flex-col items-center justify-center relative overflow-hidden bg-white dark:bg-[#080808] p-0 md:p-3 lg:p-4">
                   {activePhotoUrl ? (
-                    <div className="w-full h-full flex-1 flex items-start md:items-center justify-center relative overflow-hidden bg-white dark:bg-[#080808] p-0">
-                      <div 
-                        data-protected-media="true"
-                        onClick={() => setIsFullscreenLightbox(true)}
-                        title="Klik untuk melihat layar penuh"
-                        className="relative flex items-center justify-center bg-white dark:bg-[#080808] rounded-none md:rounded-3xl p-0 md:p-2 border-0 md:border md:border-zinc-200/70 dark:md:border-zinc-800/70 shadow-none md:shadow-xs w-full md:w-auto max-w-full max-h-full overflow-hidden cursor-zoom-in"
+                    <div
+                      ref={expQuickViewViewportRef}
+                      className={`w-full h-full flex-1 flex items-center relative overflow-hidden bg-white dark:bg-[#080808] p-0 ${
+                        allExpImages.length > 1 ? 'touch-pan-y select-none cursor-grab active:cursor-grabbing' : ''
+                      }`}
+                      onDragStart={(e) => e.preventDefault()}
+                      onTouchStart={(e) => {
+                        if (allExpImages.length > 1 && e.touches.length === 1) {
+                          beginSwipe(e.touches[0].clientX, e.touches[0].clientY, expQuickViewViewportRef.current);
+                        }
+                      }}
+                      onTouchMove={(e) => {
+                        if (allExpImages.length > 1 && e.touches.length === 1) {
+                          moveSwipe(e.touches[0].clientX, e.touches[0].clientY);
+                        }
+                      }}
+                      onTouchEnd={() => {
+                        if (allExpImages.length > 1) endSwipe();
+                      }}
+                      onTouchCancel={() => {
+                        if (allExpImages.length > 1) endSwipe();
+                      }}
+                      onMouseDown={(e) => {
+                        if (allExpImages.length > 1 && e.button === 0) {
+                          beginSwipe(e.clientX, e.clientY, expQuickViewViewportRef.current);
+                        }
+                      }}
+                      onMouseMove={(e) => {
+                        if (allExpImages.length > 1 && swipeStartXRef.current !== null) {
+                          moveSwipe(e.clientX, e.clientY);
+                        }
+                      }}
+                      onMouseUp={() => {
+                        if (allExpImages.length > 1 && swipeStartXRef.current !== null) endSwipe();
+                      }}
+                      onMouseLeave={() => {
+                        if (allExpImages.length > 1 && swipeStartXRef.current !== null) endSwipe();
+                      }}
+                    >
+                      <div
+                        className="flex items-center w-full h-full will-change-transform"
                         style={{
-                          aspectRatio: imageAspectRatio ? `${imageAspectRatio}` : undefined,
-                          maxWidth: '100%',
-                          maxHeight: '100%',
+                          transform: `translate3d(calc(${-currentPhotoIndex * 100}% + ${swipeOffsetX}px), 0, 0)`,
+                          transition: isSwiping ? 'none' : 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)',
                         }}
                       >
-                        {!isModalPhotoLoaded && (
-                          <div className="absolute inset-0 bg-zinc-100 dark:bg-zinc-900 rounded-none md:rounded-2xl pointer-events-none z-0" />
-                        )}
-                        <img 
-                          src={resolveProtectedArtworkUrl(activePhotoUrl)} 
-                          alt={selectedExp.header} 
-                          loading="eager"
-                          fetchPriority="high"
-                          decoding="sync"
-                          referrerPolicy="strict-origin-when-cross-origin"
-                          draggable={false}
-                          onLoad={(e) => {
-                            const el = e.currentTarget;
-                            const protectedPhotoUrl = resolveProtectedArtworkUrl(activePhotoUrl);
-                            if (el.naturalWidth && el.naturalHeight) {
-                              setImageAspectRatio(el.naturalWidth / el.naturalHeight);
-                              markImageLoaded(protectedPhotoUrl, el.naturalWidth, el.naturalHeight);
-                            }
-                            setIsModalPhotoLoaded(true);
-                          }}
-                          className={`w-full md:w-auto h-auto max-w-full max-h-none md:max-h-[82vh] object-contain block mx-auto rounded-none md:rounded-2xl relative z-10 bg-white dark:bg-[#080808] transition-opacity duration-150 ${
-                            isModalPhotoLoaded ? 'opacity-100' : 'opacity-0'
-                          }`}
-                          onError={(e) => {
-                            setIsModalPhotoLoaded(true);
-                            handleImageError(e);
-                          }}
-                        />
-                        <ArtworkWatermark src={resolveProtectedArtworkUrl(activePhotoUrl)} variant="detail" />
+                        {allExpImages.map((photoUrl, photoIdx) => {
+                          const protectedPhotoUrl = resolveProtectedArtworkUrl(photoUrl);
+                          const isNearActive = Math.abs(photoIdx - currentPhotoIndex) <= 1;
+                          return (
+                            <div
+                              key={`${photoUrl}-${photoIdx}`}
+                              className="w-full h-full shrink-0 flex items-center justify-center p-0 md:p-2"
+                            >
+                              <div
+                                data-protected-media="true"
+                                onClick={() => {
+                                  if (suppressClickAfterSwipeRef.current) return;
+                                  setIsFullscreenLightbox(true);
+                                }}
+                                title={allExpImages.length > 1 ? 'Geser kanan/kiri atau klik untuk layar penuh' : 'Klik untuk melihat layar penuh'}
+                                className="relative inline-flex items-center justify-center bg-white dark:bg-[#080808] rounded-none md:rounded-3xl p-0 md:p-2 border-0 md:border md:border-zinc-200/70 dark:md:border-zinc-800/70 shadow-none md:shadow-xs max-w-full max-h-full overflow-hidden cursor-zoom-in"
+                              >
+                                <img
+                                  src={protectedPhotoUrl}
+                                  alt={`${selectedExp.header}${allExpImages.length > 1 ? ` - Foto ${photoIdx + 1}` : ''}`}
+                                  loading={isNearActive ? 'eager' : 'lazy'}
+                                  fetchPriority={photoIdx === currentPhotoIndex ? 'high' : 'auto'}
+                                  decoding="async"
+                                  referrerPolicy="strict-origin-when-cross-origin"
+                                  draggable={false}
+                                  onLoad={(e) => {
+                                    const el = e.currentTarget;
+                                    if (el.naturalWidth && el.naturalHeight) {
+                                      markImageLoaded(protectedPhotoUrl, el.naturalWidth, el.naturalHeight);
+                                    }
+                                  }}
+                                  onError={handleImageError}
+                                  className="w-full md:w-auto h-auto max-w-full max-h-[75dvh] md:max-h-[82vh] object-contain block mx-auto rounded-none md:rounded-2xl relative z-10 bg-white dark:bg-[#080808] select-none"
+                                />
+                                <ArtworkWatermark src={protectedPhotoUrl} variant="detail" />
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
 
                       {/* Tombol Navigasi Sebelumnya (<) jika ada > 1 gambar */}
                       {allExpImages.length > 1 && (
                         <button
                           type="button"
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onTouchStart={(e) => e.stopPropagation()}
                           onClick={handlePrevPhoto}
                           className="absolute left-3 top-1/2 -translate-y-1/2 z-30 p-2.5 sm:p-3 rounded-full bg-black/75 hover:bg-black/95 text-white border border-white/20 transition-transform duration-150 shadow-xl active:scale-90 cursor-pointer flex items-center justify-center hover:scale-105"
                           title="Foto Sebelumnya (Panah Kiri)"
@@ -626,6 +768,8 @@ export default function Experience() {
                       {allExpImages.length > 1 && (
                         <button
                           type="button"
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onTouchStart={(e) => e.stopPropagation()}
                           onClick={handleNextPhoto}
                           className="absolute right-3 top-1/2 -translate-y-1/2 z-30 p-2.5 sm:p-3 rounded-full bg-black/75 hover:bg-black/95 text-white border border-white/20 transition-transform duration-150 shadow-xl active:scale-90 cursor-pointer flex items-center justify-center hover:scale-105"
                           title="Foto Selanjutnya (Panah Kanan)"
@@ -638,6 +782,8 @@ export default function Experience() {
                       {/* Tombol Perbesar Layar Penuh */}
                       <button
                         type="button"
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onTouchStart={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
                           setIsFullscreenLightbox(true);
@@ -651,7 +797,7 @@ export default function Experience() {
 
                       {/* Indikator Hitungan Foto jika > 1 */}
                       {allExpImages.length > 1 && (
-                        <div className="absolute top-3 right-14 sm:right-16 z-20 px-3 py-1.5 rounded-full bg-black/80 border border-white/20 text-white text-[10px] sm:text-xs font-bold flex items-center gap-1.5 shadow-md">
+                        <div className="absolute top-3 right-14 sm:right-16 z-20 px-3 py-1.5 rounded-full bg-black/80 border border-white/20 text-white text-[10px] sm:text-xs font-bold flex items-center gap-1.5 shadow-md pointer-events-none select-none">
                           <Camera className="w-3 h-3 text-white" />
                           <span>Foto {currentPhotoIndex + 1} dari {allExpImages.length}</span>
                         </div>
@@ -660,6 +806,8 @@ export default function Experience() {
                       {/* Tombol Bagikan */}
                       <button
                         type="button"
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onTouchStart={(e) => e.stopPropagation()}
                         onClick={(e) => handleShareExp(selectedExp, e)}
                         className="absolute bottom-3 right-3 z-20 px-3 py-2 rounded-full bg-black/85 hover:bg-black text-white border border-white/20 flex items-center gap-1.5 shadow-md cursor-pointer transition-transform duration-150 active:scale-90"
                         title="Bagikan Pengalaman"
@@ -676,7 +824,7 @@ export default function Experience() {
 
                   {/* Strip Thumbnail Foto Dokumentasi Langsung di Bawah Gambar Utama */}
                   {allExpImages.length > 1 && (
-                    <div className="w-full bg-zinc-50 dark:bg-[#0e0e10] border-t border-zinc-200/80 dark:border-zinc-800/80 p-2.5 flex items-center justify-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden shrink-0 z-20">
+                    <div className="w-full bg-zinc-50 dark:bg-[#0e0e10] p-2.5 flex items-center justify-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden shrink-0 z-20">
                       <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider shrink-0 mr-1 hidden sm:inline">
                         Galeri ({allExpImages.length}):
                       </span>
@@ -686,7 +834,6 @@ export default function Experience() {
                           type="button"
                           onClick={() => {
                             setActivePhotoUrl(img);
-                            setImageAspectRatio(null);
                           }}
                           className={`relative w-12 h-12 sm:w-14 sm:h-14 shrink-0 rounded-xl overflow-hidden border-2 transition-all cursor-pointer ${
                             activePhotoUrl === img 
@@ -739,7 +886,6 @@ export default function Experience() {
                             type="button"
                             onClick={() => {
                               setActivePhotoUrl(img);
-                              setImageAspectRatio(null);
                             }}
                             className={`relative w-12 h-12 sm:w-14 sm:h-14 shrink-0 rounded-xl overflow-hidden border-2 transition-all cursor-pointer ${
                               activePhotoUrl === img 
@@ -767,7 +913,7 @@ export default function Experience() {
                   </h3>
 
                   {/* Metadata Bar */}
-                  <div className="flex flex-wrap gap-2 text-[10px] md:text-xs font-medium mb-3 pb-3 border-b text-black dark:text-zinc-400 border-zinc-100 dark:border-zinc-800/50 w-full">
+                  <div className="flex flex-wrap gap-2 text-[10px] md:text-xs font-medium mb-4 pb-1 text-black dark:text-zinc-400 w-full">
                     {selectedExp.subtheme && (
                       <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full shadow-sm border bg-zinc-50 dark:bg-[#111111] border-zinc-100 dark:border-zinc-800/50">
                         <Briefcase className="w-3.5 h-3.5 text-black dark:text-white" />
@@ -821,7 +967,7 @@ export default function Experience() {
 
                   {/* Bagian Galeri Seluruh Foto Dokumentasi & Sertifikat */}
                   {allExpImages.length > 0 && (
-                    <div className="mt-2 mb-5 pt-4 border-t border-zinc-100 dark:border-zinc-800/60">
+                    <div className="mt-3 mb-5 pt-2">
                       <div className="flex items-center justify-between mb-2.5">
                         <h4 className="text-xs font-bold text-black dark:text-white flex items-center gap-1.5">
                           <Camera size={14} className="text-zinc-600 dark:text-zinc-400" />
@@ -841,7 +987,6 @@ export default function Experience() {
                               type="button"
                               onClick={() => {
                                 setActivePhotoUrl(img);
-                                setImageAspectRatio(null);
                                 if (window.innerWidth < 768) {
                                   modalRootRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
                                 }
@@ -894,7 +1039,7 @@ export default function Experience() {
                     const otherList = experiences.filter(e => e.id !== selectedExp.id);
                     if (otherList.length === 0) return null;
                     return (
-                      <div className="mt-4 pt-4 border-t border-zinc-100 dark:border-zinc-800/50">
+                      <div className="mt-4 pt-2">
                         <div className="flex items-center justify-between mb-3">
                           <h4 className="text-xs font-bold text-black dark:text-white flex items-center gap-1.5">
                             <Layers size={14} className="text-zinc-600 dark:text-zinc-400" />
@@ -942,7 +1087,7 @@ export default function Experience() {
                   })()}
 
                   {/* Tombol Bagikan Pengalaman Footer Modal */}
-                  <div className="mt-6 pt-4 border-t border-zinc-100 dark:border-zinc-800/40">
+                  <div className="mt-6 pt-2">
                     <button 
                       type="button"
                       onClick={(e) => handleShareExp(selectedExp, e)}
@@ -1037,24 +1182,87 @@ export default function Experience() {
             )}
 
             {/* Area Gambar Tengah */}
-            <div className="w-full flex-1 flex items-center justify-center p-2 sm:p-4 overflow-hidden">
+            <div
+              ref={expLightboxViewportRef}
+              className={`w-full flex-1 flex items-center overflow-hidden p-0 ${
+                allExpImages.length > 1 ? 'touch-pan-y select-none cursor-grab active:cursor-grabbing' : ''
+              }`}
+              onClick={(e) => e.stopPropagation()}
+              onDragStart={(e) => e.preventDefault()}
+              onTouchStart={(e) => {
+                if (allExpImages.length > 1 && e.touches.length === 1) {
+                  beginSwipe(e.touches[0].clientX, e.touches[0].clientY, expLightboxViewportRef.current);
+                }
+              }}
+              onTouchMove={(e) => {
+                if (allExpImages.length > 1 && e.touches.length === 1) {
+                  moveSwipe(e.touches[0].clientX, e.touches[0].clientY);
+                }
+              }}
+              onTouchEnd={() => {
+                if (allExpImages.length > 1) endSwipe();
+              }}
+              onTouchCancel={() => {
+                if (allExpImages.length > 1) endSwipe();
+              }}
+              onMouseDown={(e) => {
+                if (allExpImages.length > 1 && e.button === 0) {
+                  beginSwipe(e.clientX, e.clientY, expLightboxViewportRef.current);
+                }
+              }}
+              onMouseMove={(e) => {
+                if (allExpImages.length > 1 && swipeStartXRef.current !== null) {
+                  moveSwipe(e.clientX, e.clientY);
+                }
+              }}
+              onMouseUp={() => {
+                if (allExpImages.length > 1 && swipeStartXRef.current !== null) endSwipe();
+              }}
+              onMouseLeave={() => {
+                if (allExpImages.length > 1 && swipeStartXRef.current !== null) endSwipe();
+              }}
+            >
               <div
-                onClick={(e) => e.stopPropagation()}
-                data-protected-media="true"
-                className="relative inline-flex items-center justify-center"
+                className="flex items-center w-full h-full will-change-transform"
+                style={{
+                  transform: `translate3d(calc(${-currentPhotoIndex * 100}% + ${swipeOffsetX}px), 0, 0)`,
+                  transition: isSwiping ? 'none' : 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)',
+                }}
               >
-                <img
-                  src={resolveProtectedArtworkUrl(activePhotoUrl)}
-                  alt={selectedExp?.header || 'Foto Dokumentasi Pengalaman'}
-                  loading="eager"
-                  fetchPriority="high"
-                  decoding="sync"
-                  referrerPolicy="strict-origin-when-cross-origin"
-                  draggable={false}
-                  onError={handleImageError}
-                  className="w-auto h-auto max-w-full max-h-[82vh] md:max-h-[86vh] object-contain rounded-none md:rounded-lg shadow-2xl block mx-auto cursor-default"
-                />
-                <ArtworkWatermark src={resolveProtectedArtworkUrl(activePhotoUrl)} variant="lightbox" />
+                {allExpImages.map((photoUrl, photoIdx) => {
+                  const protectedPhotoUrl = resolveProtectedArtworkUrl(photoUrl);
+                  const isNearActive = Math.abs(photoIdx - currentPhotoIndex) <= 1;
+                  return (
+                    <div
+                      key={`exp-lb-${photoUrl}-${photoIdx}`}
+                      className="w-full h-full shrink-0 flex items-center justify-center p-2 sm:p-4"
+                      onClick={() => {
+                        if (!suppressClickAfterSwipeRef.current) {
+                          setIsFullscreenLightbox(false);
+                        }
+                      }}
+                    >
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        data-protected-media="true"
+                        className="relative inline-flex items-center justify-center max-w-full max-h-full"
+                      >
+                        <img
+                          src={protectedPhotoUrl}
+                          alt={`${selectedExp?.header || 'Foto Dokumentasi Pengalaman'}${allExpImages.length > 1 ? ` - Foto ${photoIdx + 1}` : ''}`}
+                          loading={isNearActive ? 'eager' : 'lazy'}
+                          fetchPriority={photoIdx === currentPhotoIndex ? 'high' : 'auto'}
+                          decoding="async"
+                          referrerPolicy="strict-origin-when-cross-origin"
+                          draggable={false}
+                          onError={handleImageError}
+                          className="w-auto h-auto max-w-full max-h-[82vh] md:max-h-[86vh] object-contain rounded-none md:rounded-lg shadow-2xl block mx-auto cursor-default select-none"
+                        />
+                        <ArtworkWatermark src={protectedPhotoUrl} variant="lightbox" />
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
@@ -1070,7 +1278,6 @@ export default function Experience() {
                     type="button"
                     onClick={() => {
                       setActivePhotoUrl(img);
-                      setImageAspectRatio(null);
                     }}
                     className={`relative w-12 h-12 sm:w-14 sm:h-14 shrink-0 rounded-lg overflow-hidden border-2 transition-all cursor-pointer ${
                       activePhotoUrl === img 

@@ -324,6 +324,18 @@ export function cleanProjects(projs: Project[]): Project[] {
 
 export function sortProjectsByRecency(projs: Project[]): Project[] {
   return [...(projs || [])].sort((a, b) => {
+    const hasOrderA = typeof a?.orderIndex === 'number' && Number.isFinite(a.orderIndex);
+    const hasOrderB = typeof b?.orderIndex === 'number' && Number.isFinite(b.orderIndex);
+    if (hasOrderA && hasOrderB) {
+      if ((a.orderIndex as number) !== (b.orderIndex as number)) {
+        return (a.orderIndex as number) - (b.orderIndex as number);
+      }
+    } else if (!hasOrderA && hasOrderB) {
+      return -1;
+    } else if (hasOrderA && !hasOrderB) {
+      return 1;
+    }
+
     const tA = getProjectCreationRecency(a);
     const tB = getProjectCreationRecency(b);
     if (tB !== tA) return tB - tA;
@@ -679,6 +691,10 @@ export function cleanSettings(settings: Partial<SiteSettings>): Partial<SiteSett
     );
   } else {
     cleaned.deletedMessageIds = [];
+  }
+
+  if (cleaned.defaultPortfolioLayout !== undefined) {
+    cleaned.defaultPortfolioLayout = cleaned.defaultPortfolioLayout === 'grid-2' ? 'grid-2' : 'grid-3';
   }
 
   return cleaned;
@@ -1109,6 +1125,35 @@ export async function patchProjectInBlob(payload: {
   const data = await parseApiJson<{ items?: Project[] }>(
     res,
     'Gagal memperbarui status karya di Vercel Blob'
+  );
+  setContentBlobError('projects', null);
+  const sorted = sortProjectsByRecency(cleanProjects(Array.isArray(data?.items) ? data.items : []));
+  hasHydratedProjects = true;
+  await saveStoredProjects(sorted);
+  projectCallbacks.forEach((fn) => {
+    try {
+      fn(sorted);
+    } catch {}
+  });
+  return sorted;
+}
+
+export async function reorderProjectsInBlob(
+  orderedIds: string[] | null
+): Promise<Project[]> {
+  const payload = orderedIds === null ? { resetOrder: true } : { orderedIds };
+  const res = await fetch('/api/portfolio', {
+    method: 'PUT',
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-admin-token': ADMIN_AUTH_TOKEN,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await parseApiJson<{ items?: Project[] }>(
+    res,
+    'Gagal menyimpan tata letak urutan karya ke Vercel Blob'
   );
   setContentBlobError('projects', null);
   const sorted = sortProjectsByRecency(cleanProjects(Array.isArray(data?.items) ? data.items : []));

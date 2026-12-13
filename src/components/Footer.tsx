@@ -21,11 +21,10 @@ export default function Footer() {
   };
 
   return (
-    <footer className="bg-zinc-50 dark:bg-[#0c0c0d] py-8 md:py-12 border-t border-zinc-200/80 dark:border-zinc-800/80 relative z-10 overflow-hidden transition-colors">
-      {/* Thin blue-purple-green gradient light at bottom edge, fading smoothly upward to top footer border */}
+    <footer className="bg-zinc-50/90 dark:bg-[#0c0c0d] py-10 md:py-14 relative z-10 overflow-hidden transition-colors">
+      {/* Thin blue-purple-green gradient light at bottom edge, fading smoothly upward */}
       <span className="footer-bottom-fade-glow" aria-hidden="true" />
       <span className="footer-bottom-horizon-glow" aria-hidden="true" />
-      <span className="footer-bottom-edge-line" aria-hidden="true" />
       <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-8 md:px-10 lg:px-14 xl:px-18 relative z-10">
         
         {/* Top Section: Balanced 12-Column Grid on Desktop */}
@@ -209,8 +208,8 @@ export default function Footer() {
           
         </div>
 
-        {/* Bottom Section: Clean Hairline Divider & Neat Alignment */}
-        <div className="pt-5 border-t border-zinc-200/80 dark:border-zinc-800/80 flex flex-col sm:flex-row justify-between items-center gap-3">
+        {/* Bottom Section: Clean Spacing & Neat Alignment */}
+        <div className="pt-6 flex flex-col sm:flex-row justify-between items-center gap-3">
           <button
             type="button"
             onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'admin' } }))}

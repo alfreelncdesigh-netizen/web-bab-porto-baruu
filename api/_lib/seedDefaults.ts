@@ -67,6 +67,7 @@ export interface SiteSettingsJsonData {
     collaboratorLoginEnabled: boolean;
     collaboratorAccounts: any[];
   };
+  defaultPortfolioLayout?: 'grid-3' | 'grid-2';
   savedAt: number;
   updatedAt: string;
   version: number;
@@ -185,6 +186,7 @@ export const DEFAULT_SITE_SETTINGS_SEED: SiteSettingsJsonData = {
       },
     ],
   },
+  defaultPortfolioLayout: 'grid-3',
   savedAt: Date.now(),
   updatedAt: new Date().toISOString(),
   version: 1,

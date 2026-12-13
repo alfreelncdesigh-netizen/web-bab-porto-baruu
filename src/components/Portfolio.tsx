@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence, type Variants } from 'framer-motion';
-import { ExternalLink, X, Check, Calendar, User, Share2, Copy, Layers, ArrowRight, Search, MessageCircle, Maximize2, Minimize2, Handshake, AlertTriangle, RefreshCw, Lock, Download } from 'lucide-react';
+import { ExternalLink, X, Check, Calendar, User, Share2, Copy, Layers, ArrowRight, Search, MessageCircle, Maximize2, Minimize2, Handshake, AlertTriangle, RefreshCw, Lock, Download, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Project } from '../types/project';
-import { getStoredProjects, cleanProjects, sortProjectsByRecency, subscribeProjectsRealtime, subscribeContentBlobErrors, fetchProjectsFromBlob } from '../lib/contentStorage';
+import { getStoredProjects, cleanProjects, sortProjectsByRecency, subscribeProjectsRealtime, subscribeContentBlobErrors, fetchProjectsFromBlob, getStoredSettings, subscribeSettingsRealtime } from '../lib/contentStorage';
 import { resolveImageUrl, resolveProtectedArtworkUrl, handleImageError, FALLBACK_IMAGE } from '../lib/imageResolver';
 import {
   isImageAlreadyLoaded,
@@ -316,24 +316,24 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [imageFitMode, setImageFitMode] = useState<'cover' | 'contain'>('contain');
-  const [imageAspectRatio, setImageAspectRatio] = useState<number | null>(null);
-  const [isModalImageLoaded, setIsModalImageLoaded] = useState(false);
   const [dominantPalette, setDominantPalette] = useState<DominantGradientPalette>(
     () => getFallbackDominantPalette()
   );
 
-  useEffect(() => {
-    setImageAspectRatio(null);
-  }, [selectedProject, activeImageIndex]);
-
-  // State & gesture refs untuk menggeser poster ke kanan/kiri dengan jari
+  // State & gesture refs untuk menggeser galeri karya kanan/kiri secara mulus (60/120fps track)
   const [swipeOffsetX, setSwipeOffsetX] = useState(0);
   const [isSwiping, setIsSwiping] = useState(false);
   const swipeStartXRef = useRef<number | null>(null);
   const swipeStartYRef = useRef<number | null>(null);
+  const swipeStartTimeRef = useRef<number>(0);
   const swipeAxisRef = useRef<'x' | 'y' | null>(null);
   const suppressClickAfterSwipeRef = useRef(false);
   const swipeOffsetRef = useRef(0);
+  const swipeRafRef = useRef<number | null>(null);
+  const activeViewportWidthRef = useRef<number>(360);
+  const quickViewViewportRef = useRef<HTMLDivElement | null>(null);
+  const lightboxViewportRef = useRef<HTMLDivElement | null>(null);
+  const thumbStripRef = useRef<HTMLDivElement | null>(null);
 
   const [isFullscreenLightbox, setIsFullscreenLightbox] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -350,6 +350,14 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
   // Mode Layout Kisi Portofolio: 'grid-3' (tampilan 3 karya) atau 'grid-2' (dua gambar kanan & kiri rasio asli)
   const [layoutMode, setLayoutMode] = useState<'grid-3' | 'grid-2'>(() => {
     try {
+      const hasVisitorOverride = localStorage.getItem('portfolio_layout_user_override') === '1';
+      if (hasVisitorOverride) {
+        const saved = localStorage.getItem('portfolio_layout_mode');
+        if (saved === 'grid-3' || saved === 'grid-2') return saved;
+        if (saved === 'single') return 'grid-2';
+      }
+      const adminDefault = getStoredSettings().defaultPortfolioLayout;
+      if (adminDefault === 'grid-3' || adminDefault === 'grid-2') return adminDefault;
       const saved = localStorage.getItem('portfolio_layout_mode');
       if (saved === 'grid-3' || saved === 'grid-2') return saved;
       if (saved === 'single') return 'grid-2';
@@ -361,8 +369,39 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
     setLayoutMode(mode);
     try {
       localStorage.setItem('portfolio_layout_mode', mode);
+      localStorage.setItem('portfolio_layout_user_override', '1');
     } catch {}
   };
+
+  useEffect(() => {
+    let isMounted = true;
+    const handleAdminDefaultLayout = (e: Event) => {
+      const nextMode = (e as CustomEvent<'grid-3' | 'grid-2'>).detail;
+      if (isMounted && (nextMode === 'grid-3' || nextMode === 'grid-2')) {
+        setLayoutMode(nextMode);
+      }
+    };
+    window.addEventListener('portfolio_default_layout_updated', handleAdminDefaultLayout);
+
+    const unsubSettings = subscribeSettingsRealtime((settings) => {
+      if (!isMounted) return;
+      const adminDefault = settings.defaultPortfolioLayout;
+      if (adminDefault !== 'grid-3' && adminDefault !== 'grid-2') return;
+      let hasVisitorOverride = false;
+      try {
+        hasVisitorOverride = localStorage.getItem('portfolio_layout_user_override') === '1';
+      } catch {}
+      if (!hasVisitorOverride) {
+        setLayoutMode(adminDefault);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      window.removeEventListener('portfolio_default_layout_updated', handleAdminDefaultLayout);
+      unsubSettings();
+    };
+  }, []);
 
   // Refs untuk navigasi dan auto-scroll ke paling atas
   const modalRootRef = useRef<HTMLDivElement>(null);
@@ -444,7 +483,12 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
     let isMounted = true;
 
     const getProjectsSignature = (items: Project[]) =>
-      items.map((p) => `${p.id}:${p.updatedAt || ''}:${p.image || ''}:${p.draft ? 1 : 0}`).join('|');
+      items
+        .map(
+          (p) =>
+            `${p.id}:${p.updatedAt || ''}:${p.orderIndex ?? ''}:${p.image || ''}:${Array.isArray(p.images) ? p.images.join(',') : ''}:${p.draft ? 1 : 0}`
+        )
+        .join('|');
 
     const fastLoadProjectImages = (items: Array<{ image?: string; draft?: boolean }>) => {
       const publicUrls = items
@@ -707,7 +751,6 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
     preloadProjectGallery(projectToOpen);
     const initialCachedPalette = getCachedDominantGradient(projectToOpen.image);
     setDominantPalette(initialCachedPalette || getFallbackDominantPalette());
-    setIsModalImageLoaded(isImageAlreadyLoaded(resolveProtectedArtworkUrl(projectToOpen.image)));
     setSelectedProject(projectToOpen);
     setActiveImageIndex(0);
     setImageFitMode('cover');
@@ -790,14 +833,31 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
   const activeImage = uniqueGalleryImages[activeImageIndex] || selectedProject?.image || '';
   const protectedActiveImage = resolveProtectedArtworkUrl(activeImage);
 
-  const beginSwipe = (clientX: number, clientY: number) => {
+  const goToPrevGalleryImage = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
     if (uniqueGalleryImages.length <= 1) return;
+    setActiveImageIndex((prev) => (prev > 0 ? prev - 1 : uniqueGalleryImages.length - 1));
+  };
+
+  const goToNextGalleryImage = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    if (uniqueGalleryImages.length <= 1) return;
+    setActiveImageIndex((prev) => (prev < uniqueGalleryImages.length - 1 ? prev + 1 : 0));
+  };
+
+  const beginSwipe = (clientX: number, clientY: number, viewportEl?: HTMLDivElement | null) => {
+    if (uniqueGalleryImages.length <= 1) return;
+    if (swipeRafRef.current !== null) {
+      cancelAnimationFrame(swipeRafRef.current);
+      swipeRafRef.current = null;
+    }
     swipeStartXRef.current = clientX;
     swipeStartYRef.current = clientY;
+    swipeStartTimeRef.current = performance.now();
+    activeViewportWidthRef.current = viewportEl?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 360) || 360;
     swipeAxisRef.current = null;
     swipeOffsetRef.current = 0;
     setSwipeOffsetX(0);
-    setIsSwiping(true);
   };
 
   const moveSwipe = (clientX: number, clientY: number) => {
@@ -812,33 +872,65 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
     const dy = clientY - swipeStartYRef.current;
 
     if (!swipeAxisRef.current) {
-      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-      swipeAxisRef.current = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      if (Math.abs(dx) >= Math.abs(dy) * 0.85) {
+        swipeAxisRef.current = 'x';
+        setIsSwiping(true);
+      } else {
+        swipeAxisRef.current = 'y';
+        return;
+      }
     }
 
     if (swipeAxisRef.current === 'x') {
-      const clamped = Math.max(-140, Math.min(140, dx));
-      swipeOffsetRef.current = clamped;
-      setSwipeOffsetX(clamped);
+      const atStart = activeImageIndex === 0 && dx > 0;
+      const atEnd = activeImageIndex === uniqueGalleryImages.length - 1 && dx < 0;
+      const maxDrag = Math.max(220, activeViewportWidthRef.current * 0.95);
+      const damped = atStart || atEnd ? dx * 0.28 : dx;
+      const nextOffset = Math.max(-maxDrag, Math.min(maxDrag, damped));
+      swipeOffsetRef.current = nextOffset;
+
+      if (swipeRafRef.current === null) {
+        swipeRafRef.current = requestAnimationFrame(() => {
+          swipeRafRef.current = null;
+          setSwipeOffsetX(swipeOffsetRef.current);
+        });
+      }
     }
   };
 
   const endSwipe = () => {
+    if (swipeRafRef.current !== null) {
+      cancelAnimationFrame(swipeRafRef.current);
+      swipeRafRef.current = null;
+    }
     const offset = swipeOffsetRef.current;
     const axis = swipeAxisRef.current;
+    const elapsed = Math.max(16, performance.now() - swipeStartTimeRef.current);
+    const velocity = offset / elapsed; // px per ms
+    const viewportW = activeViewportWidthRef.current || 360;
+    const distanceThreshold = Math.min(64, viewportW * 0.16);
+    const velocityThreshold = 0.28;
 
-    if (axis === 'x' && Math.abs(offset) >= 10) {
+    if (axis === 'x' && Math.abs(offset) >= 8) {
       suppressClickAfterSwipeRef.current = true;
       setTimeout(() => {
         suppressClickAfterSwipeRef.current = false;
-      }, 280);
+      }, 260);
     }
 
-    if (axis === 'x' && uniqueGalleryImages.length > 1 && Math.abs(offset) >= 36) {
-      if (offset < 0) {
-        setActiveImageIndex((prev) => (prev < uniqueGalleryImages.length - 1 ? prev + 1 : 0));
-      } else {
-        setActiveImageIndex((prev) => (prev > 0 ? prev - 1 : uniqueGalleryImages.length - 1));
+    if (axis === 'x' && uniqueGalleryImages.length > 1) {
+      const shouldNext =
+        (offset <= -distanceThreshold || (velocity <= -velocityThreshold && offset < -12)) &&
+        activeImageIndex < uniqueGalleryImages.length - 1;
+      const shouldPrev =
+        (offset >= distanceThreshold || (velocity >= velocityThreshold && offset > 12)) &&
+        activeImageIndex > 0;
+
+      if (shouldNext) {
+        setActiveImageIndex((prev) => Math.min(prev + 1, uniqueGalleryImages.length - 1));
+      } else if (shouldPrev) {
+        setActiveImageIndex((prev) => Math.max(prev - 1, 0));
       }
     }
 
@@ -850,6 +942,15 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
     setIsSwiping(false);
   };
 
+  useEffect(() => {
+    const container = thumbStripRef.current;
+    if (!container || uniqueGalleryImages.length <= 1) return;
+    const activeThumb = container.children[activeImageIndex] as HTMLElement | undefined;
+    if (activeThumb) {
+      activeThumb.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }, [activeImageIndex, uniqueGalleryImages.length]);
+
   // Ambil palet warna dominan secara sinkron (0ms delay) jika sudah disiapkan
   const effectiveDominantPalette = useMemo(() => {
     if (!activeImage) return getFallbackDominantPalette();
@@ -858,7 +959,6 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
 
   useEffect(() => {
     if (!activeImage) return;
-    setIsModalImageLoaded(isImageAlreadyLoaded(protectedActiveImage));
     if (uniqueGalleryImages.length > 1) {
       const nextIdx = (activeImageIndex + 1) % uniqueGalleryImages.length;
       const prevIdx = (activeImageIndex - 1 + uniqueGalleryImages.length) % uniqueGalleryImages.length;
@@ -1097,7 +1197,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                     return (
                       <motion.div 
                         variants={cardItemVariants}
-                        key={project.id ? `project-${project.id}-${index}` : `project-idx-${index}`} 
+                        key={project.id ? `project-${project.id}` : `project-idx-${index}`} 
                         className={`cv-auto group relative w-full ${layoutMode === 'grid-2' ? 'break-inside-avoid mb-3 sm:mb-4 md:mb-6' : 'break-inside-avoid mb-6 md:mb-7 lg:mb-8'} rounded-xl sm:rounded-2xl overflow-hidden cursor-pointer border hover:shadow-xl transition-shadow duration-200 ${cinematicCardClass}`} 
                         onMouseEnter={() => preloadProjectGallery(project)}
                         onTouchStart={() => preloadProjectGallery(project)}
@@ -1274,7 +1374,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                   - Carousel galeri jika memiliki lebih dari 1 gambar
               */}
               <div
-                className="w-full md:w-[64%] lg:w-[66%] xl:w-[68%] relative border-b md:border-b-0 md:border-r flex flex-col items-center justify-between h-auto md:h-full shrink-0 border-zinc-200/40 dark:border-zinc-800/70 p-0 overflow-hidden select-none"
+                className="w-full md:w-[64%] lg:w-[66%] xl:w-[68%] relative flex flex-col items-center justify-between h-auto md:h-full shrink-0 p-0 overflow-hidden select-none"
                 style={{ background: effectiveDominantPalette.backgroundGradient }}
               >
                 {/* Efek buram 20% & pendar warna gradasi sesuai warna dominan karya (1 layer GPU-composited agar ringan di device spek rendah) */}
@@ -1287,12 +1387,12 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                       alt=""
                       aria-hidden="true"
                       decoding="async"
-                      className="absolute inset-0 w-full h-full object-cover scale-110 opacity-35 blur-[20px] transform-gpu pointer-events-none select-none z-0"
+                      className="absolute inset-0 w-full h-full object-cover scale-110 opacity-35 blur-[20px] transform-gpu pointer-events-none select-none z-0 transition-opacity duration-300"
                     />
                   )}
                 <div
                   aria-hidden="true"
-                  className="absolute inset-0 pointer-events-none z-0"
+                  className="absolute inset-0 pointer-events-none z-0 transition-all duration-300"
                   style={{
                     background: `radial-gradient(circle at 22% 24%, ${effectiveDominantPalette.glowPrimary} 0%, transparent 62%), radial-gradient(circle at 78% 76%, ${effectiveDominantPalette.glowSecondary} 0%, transparent 62%), ${effectiveDominantPalette.backgroundGradient}`,
                     opacity: 0.78,
@@ -1303,164 +1403,206 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                   className="absolute inset-0 pointer-events-none z-0 bg-black/15"
                 />
 
-                <div className="w-full h-full flex-1 flex items-start md:items-center justify-center relative z-10 overflow-hidden bg-transparent p-0 md:p-3 lg:p-4">
+                <div className="w-full h-full flex-1 flex items-center justify-center relative z-10 overflow-hidden bg-transparent p-0 md:p-3 lg:p-4">
                   {activeImage ? (
-                    activeImage.includes('.pdf') || activeImage.includes('.ai') || activeImage.includes('.eps') ? (
-                      <div className="text-center p-8 bg-black/45 backdrop-blur-md rounded-2xl border border-white/20 shadow-xl my-auto max-w-sm">
-                        <p className="text-xs md:text-sm font-semibold mb-4 text-white">
-                          File ini adalah Dokumen / Vektor ({activeImage.split('.').pop()?.toUpperCase()})
-                        </p>
-                        {isAdminModeActive() ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              downloadMediaInAdmin(activeImage, selectedProject?.title || 'karya-dokumen').catch(() => {});
-                            }}
-                            className="px-6 py-3 text-xs font-semibold inline-flex items-center justify-center gap-2 rounded-full hover:opacity-90 active:scale-95 shadow-md bg-white text-black transition-all cursor-pointer"
-                          >
-                            <Download size={14} /> Unduh File Karya (Admin)
-                          </button>
-                        ) : (
-                          <div className="px-5 py-2.5 text-[11px] font-medium inline-flex items-center justify-center gap-2 rounded-full bg-white/10 text-white/90 border border-white/20 select-none">
-                            <Lock size={13} className="shrink-0" />
-                            <span>Dokumen karya terproteksi (khusus Mode Admin)</span>
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      /* Bingkai Gambar: Gradasi Warna Dominan + Efek Buram 20%, Bisa Digeser Kanan/Kiri dengan Jari */
+                    <div
+                      ref={quickViewViewportRef}
+                      className={`group/gallery w-full h-full flex items-center relative overflow-hidden bg-transparent p-0 ${
+                        uniqueGalleryImages.length > 1 ? 'touch-pan-y select-none cursor-grab active:cursor-grabbing' : ''
+                      }`}
+                      onDragStart={(e) => e.preventDefault()}
+                      onTouchStart={(e) => {
+                        if (uniqueGalleryImages.length > 1 && e.touches.length === 1) {
+                          beginSwipe(e.touches[0].clientX, e.touches[0].clientY, quickViewViewportRef.current);
+                        }
+                      }}
+                      onTouchMove={(e) => {
+                        if (uniqueGalleryImages.length > 1 && e.touches.length === 1) {
+                          moveSwipe(e.touches[0].clientX, e.touches[0].clientY);
+                        }
+                      }}
+                      onTouchEnd={() => {
+                        if (uniqueGalleryImages.length > 1) endSwipe();
+                      }}
+                      onTouchCancel={() => {
+                        if (uniqueGalleryImages.length > 1) endSwipe();
+                      }}
+                      onMouseDown={(e) => {
+                        if (uniqueGalleryImages.length > 1 && e.button === 0) {
+                          beginSwipe(e.clientX, e.clientY, quickViewViewportRef.current);
+                        }
+                      }}
+                      onMouseMove={(e) => {
+                        if (uniqueGalleryImages.length > 1 && swipeStartXRef.current !== null) {
+                          moveSwipe(e.clientX, e.clientY);
+                        }
+                      }}
+                      onMouseUp={() => {
+                        if (uniqueGalleryImages.length > 1 && swipeStartXRef.current !== null) endSwipe();
+                      }}
+                      onMouseLeave={() => {
+                        if (uniqueGalleryImages.length > 1 && swipeStartXRef.current !== null) endSwipe();
+                      }}
+                    >
+                      {/* Continuous GPU-composited horizontal carousel track */}
                       <div
-                        className={`w-full h-full flex items-start md:items-center justify-center relative overflow-hidden bg-transparent p-0 ${
-                          uniqueGalleryImages.length > 1 ? 'touch-pan-y select-none' : ''
-                        }`}
-                        onTouchStart={(e) => {
-                          if (uniqueGalleryImages.length > 1 && e.touches.length === 1) {
-                            beginSwipe(e.touches[0].clientX, e.touches[0].clientY);
-                          }
-                        }}
-                        onTouchMove={(e) => {
-                          if (uniqueGalleryImages.length > 1 && e.touches.length === 1) {
-                            moveSwipe(e.touches[0].clientX, e.touches[0].clientY);
-                          }
-                        }}
-                        onTouchEnd={() => {
-                          if (uniqueGalleryImages.length > 1) endSwipe();
-                        }}
-                        onTouchCancel={() => {
-                          if (uniqueGalleryImages.length > 1) endSwipe();
-                        }}
-                        onMouseDown={(e) => {
-                          if (uniqueGalleryImages.length > 1 && e.button === 0) {
-                            beginSwipe(e.clientX, e.clientY);
-                          }
-                        }}
-                        onMouseMove={(e) => {
-                          if (uniqueGalleryImages.length > 1 && isSwiping) {
-                            moveSwipe(e.clientX, e.clientY);
-                          }
-                        }}
-                        onMouseUp={() => {
-                          if (uniqueGalleryImages.length > 1 && isSwiping) endSwipe();
-                        }}
-                        onMouseLeave={() => {
-                          if (uniqueGalleryImages.length > 1 && isSwiping) endSwipe();
+                        className="flex items-center w-full h-full will-change-transform"
+                        style={{
+                          transform: `translate3d(calc(${-activeImageIndex * 100}% + ${swipeOffsetX}px), 0, 0)`,
+                          transition: isSwiping ? 'none' : 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)',
                         }}
                       >
-                        <div 
-                          data-protected-media="true"
-                          onClick={() => {
-                            if (suppressClickAfterSwipeRef.current) return;
-                            setIsFullscreenLightbox(true);
-                          }}
-                          title={uniqueGalleryImages.length > 1 ? 'Geser kanan/kiri untuk ganti gambar, atau klik untuk layar penuh' : 'Klik untuk melihat layar penuh'}
-                          className="relative flex items-center justify-center bg-transparent rounded-none md:rounded-3xl p-0 border-0 md:border md:border-white/20 shadow-none md:shadow-2xl w-full md:w-auto max-w-full max-h-full overflow-hidden cursor-zoom-in"
-                          style={{
-                            aspectRatio: imageAspectRatio
-                              ? `${imageAspectRatio}`
-                              : (selectedProject.imageWidth && selectedProject.imageHeight
-                                  ? `${selectedProject.imageWidth} / ${selectedProject.imageHeight}`
-                                  : undefined),
-                            maxWidth: '100%',
-                            maxHeight: '100%',
-                            transform: swipeOffsetX !== 0 ? `translate3d(${swipeOffsetX}px, 0, 0)` : undefined,
-                            transition: isSwiping ? 'none' : 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
-                          }}
-                        >
-                          {!isModalImageLoaded && (
-                            <div className="absolute inset-0 bg-white/10 backdrop-blur-md rounded-none md:rounded-2xl pointer-events-none z-0" />
-                          )}
-                          <img 
-                            src={protectedActiveImage} 
-                            alt={selectedProject.title}
-                            width={selectedProject.imageWidth || undefined}
-                            height={selectedProject.imageHeight || undefined}
-                            loading="eager"
-                            fetchPriority="high"
-                            decoding="sync"
-                            referrerPolicy="strict-origin-when-cross-origin"
-                            draggable={false}
-                            onLoad={(e) => {
-                              const el = e.currentTarget;
-                              if (el.naturalWidth && el.naturalHeight) {
-                                setImageAspectRatio(el.naturalWidth / el.naturalHeight);
-                                markImageLoaded(protectedActiveImage, el.naturalWidth, el.naturalHeight);
-                              }
-                              if (activeImage && !getCachedDominantGradient(activeImage)) {
-                                const directPalette = extractDominantGradientFromElement(el, activeImage);
-                                if (directPalette) {
-                                  setDominantPalette(directPalette);
-                                }
-                              }
-                              setIsModalImageLoaded(true);
-                            }}
-                            className={`w-full md:w-auto h-auto max-w-full max-h-none md:max-h-[88vh] object-contain block mx-auto rounded-none md:rounded-2xl relative z-10 bg-transparent transition-opacity duration-150 ${
-                              isModalImageLoaded ? 'opacity-100' : 'opacity-0'
-                            }`}
-                            onError={(e) => {
-                              setIsModalImageLoaded(true);
-                              handleImageError(e);
-                            }}
-                          />
-                          <ArtworkWatermark src={protectedActiveImage} variant="detail" />
-                        </div>
+                        {uniqueGalleryImages.map((slideImg, slideIdx) => {
+                          const isDoc =
+                            slideImg.includes('.pdf') ||
+                            slideImg.includes('.ai') ||
+                            slideImg.includes('.eps');
+                          const protectedSlideSrc = resolveProtectedArtworkUrl(slideImg);
+                          const isNearActive = Math.abs(slideIdx - activeImageIndex) <= 1;
 
-                        {/* Tombol Perbesar Layar Penuh */}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setIsFullscreenLightbox(true);
-                          }}
-                          className="absolute top-3 left-3 z-20 p-2 sm:p-2.5 rounded-full bg-white/95 hover:bg-white text-zinc-900 border border-zinc-200/80 hover:border-zinc-400 transition-transform duration-150 shadow-md active:scale-90 cursor-pointer flex items-center gap-1.5"
-                          title="Tampilan Layar Penuh"
-                        >
-                          <Maximize2 className="w-3.5 h-3.5 text-black" />
-                          <span className="text-[10px] font-semibold hidden sm:inline">Layar Penuh</span>
-                        </button>
-
-                        {/* Indikator Posisi & Jumlah Gambar di Pojok Kanan Atas Gambar Karya */}
-                        {uniqueGalleryImages.length > 1 && (
-                          <div
-                            aria-label={`Gambar ${activeImageIndex + 1} dari ${uniqueGalleryImages.length}`}
-                            className="absolute top-3 right-16 md:top-3 md:right-3 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/20 text-white text-[11px] font-semibold tabular-nums shadow-md pointer-events-none select-none"
-                          >
-                            <Layers className="w-3 h-3 shrink-0" />
-                            <span>{activeImageIndex + 1} / {uniqueGalleryImages.length}</span>
-                          </div>
-                        )}
-
-                        {/* Tombol Bagikan Gambar */}
-                        <button
-                          type="button"
-                          onClick={(e) => handleShareProject(selectedProject, e)}
-                          className="absolute bottom-3 right-3 z-20 px-3 py-2 rounded-full bg-black/85 hover:bg-black text-white border border-white/20 flex items-center gap-1.5 shadow-md cursor-pointer transition-transform duration-150 active:scale-90"
-                          title="Bagikan Karya"
-                        >
-                          <Share2 className="w-4 h-4 stroke-[1.8]" />
-                          <span className="text-xs font-semibold">Bagikan</span>
-                        </button>
+                          return (
+                            <div
+                              key={`${slideImg}-${slideIdx}`}
+                              className="w-full h-full shrink-0 flex items-center justify-center p-0 md:p-2"
+                            >
+                              {isDoc ? (
+                                <div className="text-center p-8 bg-black/45 backdrop-blur-md rounded-2xl border border-white/20 shadow-xl my-auto max-w-sm">
+                                  <p className="text-xs md:text-sm font-semibold mb-4 text-white">
+                                    File ini adalah Dokumen / Vektor ({slideImg.split('.').pop()?.toUpperCase()})
+                                  </p>
+                                  {isAdminModeActive() ? (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        downloadMediaInAdmin(slideImg, selectedProject?.title || 'karya-dokumen').catch(() => {});
+                                      }}
+                                      className="px-6 py-3 text-xs font-semibold inline-flex items-center justify-center gap-2 rounded-full hover:opacity-90 active:scale-95 shadow-md bg-white text-black transition-all cursor-pointer"
+                                    >
+                                      <Download size={14} /> Unduh File Karya (Admin)
+                                    </button>
+                                  ) : (
+                                    <div className="px-5 py-2.5 text-[11px] font-medium inline-flex items-center justify-center gap-2 rounded-full bg-white/10 text-white/90 border border-white/20 select-none">
+                                      <Lock size={13} className="shrink-0" />
+                                      <span>Dokumen karya terproteksi (khusus Mode Admin)</span>
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <div
+                                  data-protected-media="true"
+                                  onClick={() => {
+                                    if (suppressClickAfterSwipeRef.current) return;
+                                    setIsFullscreenLightbox(true);
+                                  }}
+                                  title={
+                                    uniqueGalleryImages.length > 1
+                                      ? 'Geser kanan/kiri untuk ganti gambar, atau klik untuk layar penuh'
+                                      : 'Klik untuk melihat layar penuh'
+                                  }
+                                  className="relative inline-flex items-center justify-center bg-transparent rounded-none md:rounded-3xl p-0 border-0 md:border md:border-white/20 shadow-none md:shadow-2xl max-w-full max-h-full overflow-hidden cursor-zoom-in"
+                                >
+                                  <img
+                                    src={protectedSlideSrc}
+                                    alt={`${selectedProject.title}${uniqueGalleryImages.length > 1 ? ` - Slide ${slideIdx + 1}` : ''}`}
+                                    width={slideIdx === 0 ? selectedProject.imageWidth || undefined : undefined}
+                                    height={slideIdx === 0 ? selectedProject.imageHeight || undefined : undefined}
+                                    loading={isNearActive ? 'eager' : 'lazy'}
+                                    fetchPriority={slideIdx === activeImageIndex ? 'high' : 'auto'}
+                                    decoding="async"
+                                    referrerPolicy="strict-origin-when-cross-origin"
+                                    draggable={false}
+                                    onLoad={(e) => {
+                                      const el = e.currentTarget;
+                                      if (el.naturalWidth && el.naturalHeight) {
+                                        markImageLoaded(protectedSlideSrc, el.naturalWidth, el.naturalHeight);
+                                      }
+                                      if (slideIdx === activeImageIndex && !getCachedDominantGradient(slideImg)) {
+                                        const directPalette = extractDominantGradientFromElement(el, slideImg);
+                                        if (directPalette) {
+                                          setDominantPalette(directPalette);
+                                        }
+                                      }
+                                    }}
+                                    onError={handleImageError}
+                                    className="w-full md:w-auto h-auto max-w-full max-h-[75dvh] md:max-h-[82vh] object-contain block mx-auto rounded-none md:rounded-2xl relative z-10 bg-transparent select-none"
+                                  />
+                                  <ArtworkWatermark src={protectedSlideSrc} variant="detail" />
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
-                    )
+
+                      {/* Tombol Navigasi Panah Kiri & Kanan untuk galeri multi-gambar */}
+                      {uniqueGalleryImages.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onTouchStart={(e) => e.stopPropagation()}
+                            onClick={goToPrevGalleryImage}
+                            className="hidden sm:flex absolute left-3 top-1/2 -translate-y-1/2 z-20 p-2.5 rounded-full bg-black/55 hover:bg-black/85 text-white border border-white/20 backdrop-blur-md shadow-lg transition-all duration-150 opacity-80 group-hover/gallery:opacity-100 hover:scale-105 active:scale-90 cursor-pointer items-center justify-center"
+                            aria-label="Gambar Sebelumnya"
+                            title="Gambar Sebelumnya (Panah Kiri)"
+                          >
+                            <ChevronLeft className="w-5 h-5" />
+                          </button>
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onTouchStart={(e) => e.stopPropagation()}
+                            onClick={goToNextGalleryImage}
+                            className="hidden sm:flex absolute right-3 top-1/2 -translate-y-1/2 z-20 p-2.5 rounded-full bg-black/55 hover:bg-black/85 text-white border border-white/20 backdrop-blur-md shadow-lg transition-all duration-150 opacity-80 group-hover/gallery:opacity-100 hover:scale-105 active:scale-90 cursor-pointer items-center justify-center"
+                            aria-label="Gambar Berikutnya"
+                            title="Gambar Berikutnya (Panah Kanan)"
+                          >
+                            <ChevronRight className="w-5 h-5" />
+                          </button>
+                        </>
+                      )}
+
+                      {/* Tombol Perbesar Layar Penuh */}
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onTouchStart={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setIsFullscreenLightbox(true);
+                        }}
+                        className="absolute top-3 left-3 z-20 p-2 sm:p-2.5 rounded-full bg-white/95 hover:bg-white text-zinc-900 border border-zinc-200/80 hover:border-zinc-400 transition-transform duration-150 shadow-md active:scale-90 cursor-pointer flex items-center gap-1.5"
+                        title="Tampilan Layar Penuh"
+                      >
+                        <Maximize2 className="w-3.5 h-3.5 text-black" />
+                        <span className="text-[10px] font-semibold hidden sm:inline">Layar Penuh</span>
+                      </button>
+
+                      {/* Indikator Posisi & Jumlah Gambar di Pojok Kanan Atas Gambar Karya */}
+                      {uniqueGalleryImages.length > 1 && (
+                        <div
+                          aria-label={`Gambar ${activeImageIndex + 1} dari ${uniqueGalleryImages.length}`}
+                          className="absolute top-3 right-16 md:top-3 md:right-3 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/20 text-white text-[11px] font-semibold tabular-nums shadow-md pointer-events-none select-none"
+                        >
+                          <Layers className="w-3 h-3 shrink-0" />
+                          <span>{activeImageIndex + 1} / {uniqueGalleryImages.length}</span>
+                        </div>
+                      )}
+
+                      {/* Tombol Bagikan Gambar */}
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onTouchStart={(e) => e.stopPropagation()}
+                        onClick={(e) => handleShareProject(selectedProject, e)}
+                        className="absolute bottom-3 right-3 z-20 px-3 py-2 rounded-full bg-black/85 hover:bg-black text-white border border-white/20 flex items-center gap-1.5 shadow-md cursor-pointer transition-transform duration-150 active:scale-90"
+                        title="Bagikan Karya"
+                      >
+                        <Share2 className="w-4 h-4 stroke-[1.8]" />
+                        <span className="text-xs font-semibold">Bagikan</span>
+                      </button>
+                    </div>
                   ) : (
                     <div className="w-full h-48 md:h-full bg-white/10 backdrop-blur-md animate-pulse rounded-none md:rounded-2xl" />
                   )}
@@ -1468,8 +1610,11 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
 
                 {/* Thumbnail Galeri (Jika terdapat lebih dari 1 gambar) */}
                 {uniqueGalleryImages.length > 1 && (
-                  <div className="w-full px-4 py-2.5 bg-black/25 backdrop-blur-md border-t border-white/15 relative z-10 shrink-0 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <div className="w-full px-4 py-2.5 bg-black/25 backdrop-blur-md relative z-10 shrink-0 flex items-center justify-between gap-3">
+                    <div
+                      ref={thumbStripRef}
+                      className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    >
                       {uniqueGalleryImages.map((img, idx) => {
                         const protectedThumbSrc = resolveProtectedArtworkUrl(img);
                         return (
@@ -1619,7 +1764,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                 </div>
 
                 {/* LAMPIRAN DAFTAR KARYA LAINNYA */}
-                <div className="mt-2 pt-4 border-t border-zinc-200/70 dark:border-zinc-800/70">
+                <div className="mt-4 pt-4">
                   <div className="flex items-center justify-between mb-3">
                     <h4 className="text-xs font-semibold tracking-wide text-black dark:text-white flex items-center gap-1.5">
                       <Layers size={14} className="text-zinc-500 dark:text-zinc-400" />
@@ -1673,7 +1818,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                 </div>
 
                 {/* Tombol Bagikan Karya Footer Modal */}
-                <div className="mt-6 pt-4 border-t border-zinc-100 dark:border-zinc-800/40">
+                <div className="mt-6 pt-2">
                   <button 
                     type="button"
                     onClick={(e) => handleShareProject(selectedProject, e)}
@@ -1747,14 +1892,42 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                 <span>{activeImageIndex + 1} / {uniqueGalleryImages.length}</span>
               </div>
             )}
+            {uniqueGalleryImages.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onClick={goToPrevGalleryImage}
+                  className="fixed left-3 sm:left-6 top-1/2 -translate-y-1/2 z-[310] p-3 sm:p-3.5 rounded-full bg-black/65 hover:bg-black/90 text-white border border-white/20 backdrop-blur-md transition-transform duration-150 hover:scale-105 active:scale-95 cursor-pointer shadow-2xl"
+                  aria-label="Gambar Sebelumnya"
+                  title="Gambar Sebelumnya"
+                >
+                  <ChevronLeft className="w-6 h-6 sm:w-7 sm:h-7" />
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onClick={goToNextGalleryImage}
+                  className="fixed right-3 sm:right-6 top-1/2 -translate-y-1/2 z-[310] p-3 sm:p-3.5 rounded-full bg-black/65 hover:bg-black/90 text-white border border-white/20 backdrop-blur-md transition-transform duration-150 hover:scale-105 active:scale-95 cursor-pointer shadow-2xl"
+                  aria-label="Gambar Berikutnya"
+                  title="Gambar Berikutnya"
+                >
+                  <ChevronRight className="w-6 h-6 sm:w-7 sm:h-7" />
+                </button>
+              </>
+            )}
             <div
-              className={`w-full h-full flex items-center justify-center p-1 sm:p-4 ${
-                uniqueGalleryImages.length > 1 ? 'touch-pan-y select-none' : ''
+              ref={lightboxViewportRef}
+              className={`w-full h-full flex items-center overflow-hidden p-0 ${
+                uniqueGalleryImages.length > 1 ? 'touch-pan-y select-none cursor-grab active:cursor-grabbing' : ''
               }`}
               onClick={(e) => e.stopPropagation()}
+              onDragStart={(e) => e.preventDefault()}
               onTouchStart={(e) => {
                 if (uniqueGalleryImages.length > 1 && e.touches.length === 1) {
-                  beginSwipe(e.touches[0].clientX, e.touches[0].clientY);
+                  beginSwipe(e.touches[0].clientX, e.touches[0].clientY, lightboxViewportRef.current);
                 }
               }}
               onTouchMove={(e) => {
@@ -1770,42 +1943,62 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
               }}
               onMouseDown={(e) => {
                 if (uniqueGalleryImages.length > 1 && e.button === 0) {
-                  beginSwipe(e.clientX, e.clientY);
+                  beginSwipe(e.clientX, e.clientY, lightboxViewportRef.current);
                 }
               }}
               onMouseMove={(e) => {
-                if (uniqueGalleryImages.length > 1 && isSwiping) {
+                if (uniqueGalleryImages.length > 1 && swipeStartXRef.current !== null) {
                   moveSwipe(e.clientX, e.clientY);
                 }
               }}
               onMouseUp={() => {
-                if (uniqueGalleryImages.length > 1 && isSwiping) endSwipe();
+                if (uniqueGalleryImages.length > 1 && swipeStartXRef.current !== null) endSwipe();
               }}
               onMouseLeave={() => {
-                if (uniqueGalleryImages.length > 1 && isSwiping) endSwipe();
+                if (uniqueGalleryImages.length > 1 && swipeStartXRef.current !== null) endSwipe();
               }}
             >
               <div
-                onClick={(e) => e.stopPropagation()}
-                data-protected-media="true"
-                className="relative inline-flex items-center justify-center"
+                className="flex items-center w-full h-full will-change-transform"
+                style={{
+                  transform: `translate3d(calc(${-activeImageIndex * 100}% + ${swipeOffsetX}px), 0, 0)`,
+                  transition: isSwiping ? 'none' : 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)',
+                }}
               >
-                <img
-                  src={protectedActiveImage}
-                  alt={selectedProject?.title || 'Karya Desain'}
-                  loading="eager"
-                  fetchPriority="high"
-                  decoding="sync"
-                  referrerPolicy="strict-origin-when-cross-origin"
-                  draggable={false}
-                  onError={handleImageError}
-                  style={{
-                    transform: swipeOffsetX !== 0 ? `translate3d(${swipeOffsetX}px, 0, 0)` : undefined,
-                    transition: isSwiping ? 'none' : 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
-                  }}
-                  className="w-auto h-auto max-w-full max-h-[96vh] md:max-h-[98vh] object-contain rounded-none md:rounded-lg shadow-2xl block mx-auto"
-                />
-                <ArtworkWatermark src={protectedActiveImage} variant="lightbox" />
+                {uniqueGalleryImages.map((slideImg, slideIdx) => {
+                  const protectedSlideSrc = resolveProtectedArtworkUrl(slideImg);
+                  const isNearActive = Math.abs(slideIdx - activeImageIndex) <= 1;
+                  return (
+                    <div
+                      key={`lightbox-${slideImg}-${slideIdx}`}
+                      className="w-full h-full shrink-0 flex items-center justify-center p-1 sm:p-4"
+                      onClick={() => {
+                        if (!suppressClickAfterSwipeRef.current) {
+                          setIsFullscreenLightbox(false);
+                        }
+                      }}
+                    >
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        data-protected-media="true"
+                        className="relative inline-flex items-center justify-center max-w-full max-h-full"
+                      >
+                        <img
+                          src={protectedSlideSrc}
+                          alt={`${selectedProject?.title || 'Karya Desain'}${uniqueGalleryImages.length > 1 ? ` - Slide ${slideIdx + 1}` : ''}`}
+                          loading={isNearActive ? 'eager' : 'lazy'}
+                          fetchPriority={slideIdx === activeImageIndex ? 'high' : 'auto'}
+                          decoding="async"
+                          referrerPolicy="strict-origin-when-cross-origin"
+                          draggable={false}
+                          onError={handleImageError}
+                          className="w-auto h-auto max-w-full max-h-[96vh] md:max-h-[98vh] object-contain rounded-none md:rounded-lg shadow-2xl block mx-auto select-none"
+                        />
+                        <ArtworkWatermark src={protectedSlideSrc} variant="lightbox" />
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </motion.div>

@@ -16,9 +16,15 @@ export default function HeroBannerCarousel({ banners = [] }: HeroBannerCarouselP
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isHovered, setIsHovered] = useState(false);
   const [containerWidth, setContainerWidth] = useState(1200);
+  const [dragOffsetX, setDragOffsetX] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const touchStartX = useRef<number | null>(null);
-  const touchEndX = useRef<number | null>(null);
+  const touchStartY = useRef<number | null>(null);
+  const touchAxis = useRef<'x' | 'y' | null>(null);
+  const touchDragRef = useRef(0);
+  const dragRafRef = useRef<number | null>(null);
+  const suppressClickRef = useRef(false);
 
   // Measure container width for responsive carousel layout
   useEffect(() => {
@@ -65,29 +71,76 @@ export default function HeroBannerCarousel({ banners = [] }: HeroBannerCarouselP
   const nextSlide = () => goToSlide(currentIndex + 1);
   const prevSlide = () => goToSlide(currentIndex - 1);
 
-  // Touch Swipe Handlers for mobile & tablet
+  // Smooth Touch Swipe Handlers with live 1:1 finger tracking
   const handleTouchStart = (e: React.TouchEvent) => {
-    touchStartX.current = e.targetTouches[0].clientX;
+    if (activeBanners.length <= 1 || e.touches.length !== 1) return;
+    if (dragRafRef.current !== null) {
+      cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    touchStartX.current = e.touches[0].clientX;
+    touchStartY.current = e.touches[0].clientY;
+    touchAxis.current = null;
+    touchDragRef.current = 0;
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
-    touchEndX.current = e.targetTouches[0].clientX;
+    if (touchStartX.current === null || touchStartY.current === null || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - touchStartX.current;
+    const dy = e.touches[0].clientY - touchStartY.current;
+
+    if (!touchAxis.current) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      if (Math.abs(dx) >= Math.abs(dy) * 0.85) {
+        touchAxis.current = 'x';
+        setIsDragging(true);
+      } else {
+        touchAxis.current = 'y';
+        return;
+      }
+    }
+
+    if (touchAxis.current === 'x') {
+      touchDragRef.current = dx;
+      if (dragRafRef.current === null) {
+        dragRafRef.current = requestAnimationFrame(() => {
+          dragRafRef.current = null;
+          setDragOffsetX(touchDragRef.current);
+        });
+      }
+    }
   };
 
   const handleTouchEnd = () => {
-    if (!touchStartX.current || !touchEndX.current) return;
-    const distance = touchStartX.current - touchEndX.current;
-    const minSwipeDistance = 45;
-    if (distance > minSwipeDistance) {
-      nextSlide();
-    } else if (distance < -minSwipeDistance) {
-      prevSlide();
+    if (dragRafRef.current !== null) {
+      cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    const dx = touchDragRef.current;
+    if (touchAxis.current === 'x' && Math.abs(dx) >= 10) {
+      suppressClickRef.current = true;
+      setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 240);
+    }
+    if (touchAxis.current === 'x') {
+      const threshold = Math.min(55, containerWidth * 0.14);
+      if (dx < -threshold) {
+        nextSlide();
+      } else if (dx > threshold) {
+        prevSlide();
+      }
     }
     touchStartX.current = null;
-    touchEndX.current = null;
+    touchStartY.current = null;
+    touchAxis.current = null;
+    touchDragRef.current = 0;
+    setDragOffsetX(0);
+    setIsDragging(false);
   };
 
   const handleBannerClick = (banner: HeroBanner, index: number) => {
+    if (suppressClickRef.current) return;
     // If user clicks a peek card on the left or right, bring it to center
     if (index !== currentIndex) {
       goToSlide(index);
@@ -186,9 +239,9 @@ export default function HeroBannerCarousel({ banners = [] }: HeroBannerCarouselP
           ) : (
             /* Multi-Banner Horizontal Promotional Card Carousel */
             <motion.div 
-              className="flex items-start will-change-transform"
-              animate={{ x: trackOffset }}
-              transition={{ type: "spring", stiffness: 260, damping: 28 }}
+              className="flex items-start will-change-transform touch-pan-y"
+              animate={{ x: trackOffset + dragOffsetX }}
+              transition={isDragging ? { duration: 0 } : { type: "spring", stiffness: 280, damping: 30 }}
               style={{ width: `${activeBanners.length * (slideWidth + gap)}px` }}
             >
               {activeBanners.map((banner, index) => {

@@ -13,6 +13,7 @@ export interface Project {
   link?: string;
   liveUrl?: string;
   aspectRatio?: string;
+  orderIndex?: number;
   draft?: boolean;
   totalHoursSpent?: string | number;
   toolsUsed?: string | string[];

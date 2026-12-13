@@ -132,7 +132,7 @@ export const ServiceSelectModal: React.FC<ServiceSelectModalProps> = ({
             className="relative w-full max-w-2xl bg-white dark:bg-[#111111] rounded-2xl md:rounded-3xl border border-zinc-200/80 dark:border-zinc-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh] z-10"
           >
             {/* Header */}
-            <div className="p-3 md:p-6 pb-2.5 md:pb-4 border-b border-zinc-100 dark:border-zinc-800/80 flex items-start justify-between shrink-0">
+            <div className="p-3 md:p-6 pb-2.5 md:pb-4 flex items-start justify-between shrink-0">
               <div>
                 <span className="block text-[10px] font-mono font-semibold tracking-[0.16em] uppercase text-zinc-400 dark:text-zinc-500 mb-1">
                   Layanan Desain
@@ -228,7 +228,7 @@ export const ServiceSelectModal: React.FC<ServiceSelectModalProps> = ({
             </div>
 
             {/* Footer note */}
-            <div className="p-3 md:p-4 px-4 md:px-6 bg-zinc-50 dark:bg-[#0E0E0E] border-t border-zinc-100 dark:border-zinc-800/80 flex items-center justify-between text-[10px] md:text-xs text-zinc-500 dark:text-zinc-400 shrink-0">
+            <div className="p-3 md:p-4 px-4 md:px-6 bg-zinc-50 dark:bg-[#0E0E0E] flex items-center justify-between text-[10px] md:text-xs text-zinc-500 dark:text-zinc-400 shrink-0">
               <span>Klik pada salah satu layanan untuk memilih langsung.</span>
               <button
                 type="button"

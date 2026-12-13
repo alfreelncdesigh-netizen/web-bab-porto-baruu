@@ -416,7 +416,7 @@ export default function Stats({
       className="w-full mx-auto px-4 sm:px-6 md:px-8 lg:px-12 xl:px-16 py-4 sm:py-6 md:py-8 scroll-mt-24 md:scroll-mt-32"
     >
       <div ref={statsRef} className="p-3.5 sm:p-5 md:p-6 rounded-3xl bg-[#F0EEEE] dark:bg-[#0A0A0A] relative">
-        <div id="stats-watermark" style={{ display: 'none' }} className="flex justify-between items-center w-full pb-4 border-b border-zinc-200 dark:border-zinc-800 mb-4">
+        <div id="stats-watermark" style={{ display: 'none' }} className="flex justify-between items-center w-full pb-4 mb-4">
           <h2 className="text-3xl md:text-4xl font-bold tracking-tight text-black dark:text-white">Statistik Web</h2>
           <div className="flex items-center">
             <BrandLogo className="h-8" />

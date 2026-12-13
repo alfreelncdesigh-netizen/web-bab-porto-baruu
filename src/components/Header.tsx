@@ -396,13 +396,8 @@ export default function Header({ setView, currentView }: HeaderProps) {
        if (!collabLogoSrc) return null;
        return (
         <>
-         {/* Garis pembatas vertikal antar logo: jarak simetris sama persis ke kedua logo */}
-         <span 
-          className="h-4 sm:h-5 md:h-5.5 w-[1.5px] bg-zinc-300 dark:bg-zinc-700 rounded-full shrink-0 select-none block"
-          aria-hidden="true"
-         />
          <div 
-          className="flex items-center animate-fadeIn shrink-0" 
+          className="flex items-center animate-fadeIn shrink-0 ml-1" 
           title={settings.collaboration?.partnerName ? `Kolaborasi dengan ${settings.collaboration.partnerName}` : 'Mitra Kolaborasi'}
          >
           <img 
@@ -794,7 +789,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
        })}
 
        {SHOW_CREATIVE_HUB_MENU && (
-       <div className="mt-1 pt-2 border-t border-zinc-200/70 dark:border-zinc-800/70 space-y-0.5">
+       <div className="mt-2 pt-2 space-y-0.5">
          <div className="px-3.5 py-1 text-[10px] font-mono uppercase tracking-wider text-zinc-400">
            Creative Workspace
          </div>

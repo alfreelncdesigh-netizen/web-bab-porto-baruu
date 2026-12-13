@@ -109,7 +109,7 @@ export default function CosmosPage() {
     <section className="min-h-screen py-6 sm:py-10 relative">
       <div className="w-full max-w-[1600px] mx-auto px-5 sm:px-8 md:px-10 lg:px-14">
         {/* Clean Editorial Header */}
-        <div className="flex flex-col gap-5 pb-6 border-b border-zinc-200 dark:border-zinc-800">
+        <div className="flex flex-col gap-5 pb-6">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div>
               <p className="text-[11px] font-mono uppercase tracking-[0.18em] text-[#1E3A8A] dark:text-blue-400 mb-2">
@@ -374,7 +374,7 @@ export default function CosmosPage() {
                   </div>
 
                   {/* Interactive Color Swatch Strip */}
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800 mt-auto">
+                  <div className="flex items-center justify-between gap-2 pt-2 mt-auto">
                     <div className="flex items-center gap-1">
                       {item.paletteHexes.map((hex) => (
                         <button
@@ -485,7 +485,7 @@ export default function CosmosPage() {
                   </div>
                 </div>
 
-                <div className="space-y-2 text-xs border-t border-zinc-100 dark:border-zinc-800 pt-3">
+                <div className="space-y-2 text-xs pt-2">
                   <div>
                     <span className="font-semibold text-zinc-900 dark:text-zinc-100">Tipografi: </span>
                     <span className="text-zinc-600 dark:text-zinc-400">
@@ -507,7 +507,7 @@ export default function CosmosPage() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 pt-3 border-t border-zinc-100 dark:border-zinc-800">
+              <div className="flex items-center gap-2 pt-2">
                 <a
                   href={selectedItem.cosmosSearchUrl}
                   target="_blank"

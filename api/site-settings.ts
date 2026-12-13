@@ -144,6 +144,8 @@ async function handleSiteSettings(req: ApiRequest, res: ServerResponse): Promise
               image: sanitizeStoredMediaUrl(p?.image),
             }))
           : [],
+        defaultPortfolioLayout:
+          data?.defaultPortfolioLayout === 'grid-2' ? 'grid-2' : 'grid-3',
         collaboration: {
           ...DEFAULT_SITE_SETTINGS_SEED.collaboration,
           ...(data?.collaboration || {}),
@@ -207,6 +209,10 @@ async function handleSiteSettings(req: ApiRequest, res: ServerResponse): Promise
           ...p,
           image: sanitizeStoredMediaUrl(p?.image),
         }));
+      }
+      if (sanitizedIncoming.defaultPortfolioLayout !== undefined) {
+        sanitizedIncoming.defaultPortfolioLayout =
+          sanitizedIncoming.defaultPortfolioLayout === 'grid-2' ? 'grid-2' : 'grid-3';
       }
       if (sanitizedIncoming.collaboration && typeof sanitizedIncoming.collaboration === 'object') {
         sanitizedIncoming.collaboration = {

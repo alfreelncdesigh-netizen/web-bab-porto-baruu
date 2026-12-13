@@ -207,7 +207,7 @@ export default function PantonePage() {
     <section className="min-h-screen py-6 sm:py-10 relative">
       <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-8 md:px-10 lg:px-14 xl:px-18">
         {/* Top Studio Header */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-zinc-200/80 dark:border-zinc-800/80">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6">
           <div>
             <div className="inline-flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.18em] text-zinc-500 dark:text-zinc-400 mb-2">
               <Palette className="w-3.5 h-3.5" />
@@ -368,7 +368,7 @@ export default function PantonePage() {
                   </div>
 
                   {/* Classic White/Dark Pantone Spec Label Footer */}
-                  <div className="p-6 sm:p-7 bg-white dark:bg-[#141416] border-t border-zinc-200/70 dark:border-zinc-800">
+                  <div className="p-6 sm:p-7 bg-white dark:bg-[#141416]">
                     <div className="text-xs font-extrabold tracking-[0.18em] uppercase text-zinc-950 dark:text-white mb-1">
                       PANTONE<sup className="text-[8px] ml-0.5">®</sup>
                     </div>
@@ -500,7 +500,7 @@ export default function PantonePage() {
                   </div>
 
                   {/* Actions */}
-                  <div className="pt-6 mt-6 border-t border-zinc-200/80 dark:border-zinc-800 flex flex-wrap items-center gap-3">
+                  <div className="pt-4 mt-4 flex flex-wrap items-center gap-3">
                     <a
                       href={activeCoty.officialUrl}
                       target="_blank"

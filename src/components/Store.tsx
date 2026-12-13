@@ -646,7 +646,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                 {/* DESKTOP STEP 1: Data Diri & Detail Produk */}
                 {step === 1 && (
                   <motion.div key="d-step1" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-8">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-200/80 dark:border-zinc-800/80 pb-4 mb-6">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 mb-6">
                       <div>
                         <span className="text-[11px] font-mono font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">Langkah 1 dari 3</span>
                         <h3 className="text-xl md:text-2xl lg:text-3xl font-black text-black dark:text-white tracking-tight mt-0.5">Data Diri & Detail Produk</h3>
@@ -658,7 +658,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                       {/* Kolom 1: Informasi Klien (Data Diri) */}
                       <div className="frosted-glass-card rounded-2xl md:rounded-[1.75rem] p-6 lg:p-7 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all flex flex-col justify-between">
                         <div>
-                          <div className="flex items-center pb-4 mb-5 border-b border-zinc-100 dark:border-zinc-800/80">
+                          <div className="flex items-center pb-2 mb-5">
                             <div className="flex items-center gap-3">
                               <div className="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
                                 <User className="w-5 h-5" />
@@ -706,7 +706,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                           </div>
                         </div>
 
-                        <div className="mt-6 pt-4 border-t border-zinc-100 dark:border-zinc-800/70 text-[11px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5">
+                        <div className="mt-6 pt-2 text-[11px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5">
                           <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                           <span>Data kontak Anda hanya digunakan untuk konfirmasi proyek.</span>
                         </div>
@@ -715,7 +715,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                       {/* Kolom 2: Spesifikasi Pesanan (Detail Produk) */}
                       <div className="frosted-glass-card rounded-2xl md:rounded-[1.75rem] p-6 lg:p-7 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all flex flex-col justify-between">
                         <div>
-                          <div className="flex items-center pb-4 mb-5 border-b border-zinc-100 dark:border-zinc-800/80">
+                          <div className="flex items-center pb-2 mb-5">
                             <div className="flex items-center gap-3">
                               <div className="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
                                 <LayoutTemplate className="w-5 h-5" />
@@ -809,7 +809,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                           </div>
                         </div>
 
-                        <div className="mt-6 pt-4 border-t border-zinc-100 dark:border-zinc-800/70 text-[11px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5">
+                        <div className="mt-6 pt-2 text-[11px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5">
                           <Info className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                           <span>Format & varian dapat disesuaikan kembali saat konsultasi.</span>
                         </div>
@@ -832,7 +832,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                 {/* DESKTOP STEP 2: Materi & Referensi */}
                 {step === 2 && (
                   <motion.div key="d-step2" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-8">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-200/80 dark:border-zinc-800/80 pb-4 mb-6">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 mb-6">
                       <div>
                         <span className="text-[11px] font-mono font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">Langkah 2 dari 3</span>
                         <h3 className="text-xl md:text-2xl lg:text-3xl font-black text-black dark:text-white tracking-tight mt-0.5">Materi & Referensi Desain</h3>
@@ -844,7 +844,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                       {/* Kolom 1: Materi Klien */}
                       <div className="frosted-glass-card rounded-2xl md:rounded-[1.75rem] p-6 lg:p-7 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all flex flex-col justify-between">
                         <div className="flex flex-col h-full">
-                          <div className="flex items-center pb-4 mb-5 border-b border-zinc-100 dark:border-zinc-800/80">
+                          <div className="flex items-center pb-2 mb-5">
                             <div className="flex items-center gap-3">
                               <div className="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
                                 <FileText className="w-5 h-5" />
@@ -894,7 +894,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                           </div>
                         </div>
 
-                        <div className="mt-6 pt-4 border-t border-zinc-100 dark:border-zinc-800/70 text-[11px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5">
+                        <div className="mt-6 pt-2 text-[11px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5">
                           <Info className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                           <span>Materi juga dapat dikirimkan secara fleksibel via WhatsApp saat konsultasi.</span>
                         </div>
@@ -903,7 +903,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                       {/* Kolom 2: Upload Gambar Referensi */}
                       <div className="frosted-glass-card rounded-2xl md:rounded-[1.75rem] p-6 lg:p-7 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all flex flex-col justify-between">
                         <div className="flex flex-col h-full">
-                          <div className="flex items-center pb-4 mb-5 border-b border-zinc-100 dark:border-zinc-800/80">
+                          <div className="flex items-center pb-2 mb-5">
                             <div className="flex items-center gap-3">
                               <div className="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
                                 <UploadCloud className="w-5 h-5" />
@@ -957,7 +957,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                           </div>
                         </div>
 
-                        <div className="mt-6 pt-4 border-t border-zinc-100 dark:border-zinc-800/70 text-[11px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5">
+                        <div className="mt-6 pt-2 text-[11px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5">
                           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                           <span>Contoh gambar referensi mempermudah keselarasan hasil visual.</span>
                         </div>
@@ -985,7 +985,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                 {/* DESKTOP STEP 3: Waktu & Konfirmasi */}
                 {step === 3 && (
                   <motion.div key="d-step3" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-8">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-200/80 dark:border-zinc-800/80 pb-4 mb-6">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 mb-6">
                       <div>
                         <span className="text-[11px] font-mono font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">Langkah 3 dari 3</span>
                         <h3 className="text-xl md:text-2xl lg:text-3xl font-black text-black dark:text-white tracking-tight mt-0.5">Waktu & Konfirmasi Pesanan</h3>
@@ -997,7 +997,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                       {/* Kolom 1: Pengaturan Waktu & Harga */}
                       <div className="frosted-glass-card rounded-2xl md:rounded-[1.75rem] p-6 lg:p-7 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all flex flex-col justify-between">
                         <div>
-                          <div className="flex items-center pb-4 mb-5 border-b border-zinc-100 dark:border-zinc-800/80">
+                          <div className="flex items-center pb-2 mb-5">
                             <div className="flex items-center gap-3">
                               <div className="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
                                 <Calendar className="w-5 h-5" />
@@ -1041,7 +1041,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                           </div>
                         </div>
 
-                        <div className="mt-6 pt-4 border-t border-zinc-100 dark:border-zinc-800/70 text-[11px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5">
+                        <div className="mt-6 pt-2 text-[11px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5">
                           <Clock className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                           <span>Pengerjaan dimulai segera setelah detail pesanan disepakati bersama.</span>
                         </div>
@@ -1050,7 +1050,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                       {/* Kolom 2: Konfirmasi & Pembayaran */}
                       <div className="frosted-glass-card rounded-2xl md:rounded-[1.75rem] p-6 lg:p-7 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all flex flex-col justify-between">
                         <div>
-                          <div className="flex items-center pb-4 mb-5 border-b border-zinc-100 dark:border-zinc-800/80">
+                          <div className="flex items-center pb-2 mb-5">
                             <div className="flex items-center gap-3">
                               <div className="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
                                 <Wallet className="w-5 h-5" />
@@ -1080,7 +1080,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                                   <ArrowRight className="w-3.5 h-3.5" />
                                 </div>
                               </div>
-                              <div className="pt-2 border-t border-zinc-200/60 dark:border-zinc-800 flex items-center flex-wrap gap-2 text-[10px]">
+                              <div className="pt-2 flex items-center flex-wrap gap-2 text-[10px]">
                                 <span className="font-semibold text-zinc-400">Tersedia:</span>
                                 <span className="font-bold text-[#00529C] dark:text-blue-400">BRI</span>
                                 <span className="w-1 h-1 rounded-full bg-zinc-300 dark:bg-zinc-700"></span>
@@ -1111,7 +1111,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                                   <div className="text-xs text-zinc-400 italic">Pilih jenis layanan untuk melihat estimasi...</div>
                                 )}
                               </div>
-                              <div className="pt-2.5 border-t border-zinc-200 dark:border-zinc-800 flex justify-between items-center">
+                              <div className="pt-2.5 flex justify-between items-center">
                                 <span className="text-xs font-bold text-black dark:text-white">Total Estimasi</span>
                                 <span className={`text-base font-black ${!formData.deadline ? 'text-zinc-400 dark:text-zinc-500 text-xs italic' : 'text-blue-600 dark:text-blue-400'}`}>
                                   {!formData.deadline ? "Pilih deadline dahulu" : formatIDR(getPriceBreakdown().total)}
@@ -1134,7 +1134,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                           </div>
                         </div>
 
-                        <div className="mt-6 pt-4 border-t border-zinc-100 dark:border-zinc-800/70 text-[11px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5">
+                        <div className="mt-6 pt-2 text-[11px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5">
                           <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                           <span>Pemesanan terintegrasi langsung ke WhatsApp resmi Alfreelnc.</span>
                         </div>
@@ -1160,7 +1160,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                 {/* MOBILE STEP 1: Data Diri */}
                 {step === 1 && (
                   <motion.div key="m-step1" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="frosted-glass-card rounded-2xl p-3.5 sm:p-5 space-y-3.5 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all">
-                    <div className="flex items-center justify-between pb-2.5 border-b border-zinc-100 dark:border-zinc-800/80">
+                    <div className="flex items-center justify-between pb-2">
                       <div className="flex items-center gap-2">
                         <div className="w-7 h-7 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
                           <User className="w-3.5 h-3.5" />
@@ -1208,7 +1208,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                       </div>
                     </div>
 
-                    <div className="pt-2 flex items-center gap-2 border-t border-zinc-100 dark:border-zinc-800/60">
+                    <div className="pt-2 flex items-center gap-2">
                       {formData.jenisLayanan && (
                         <button type="button" onClick={() => setShowCancelPopup(true)} className="h-9 px-3 flex items-center justify-center gap-1 bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-400 border border-red-200/50 dark:border-red-900/40 rounded-xl text-xs font-bold hover:bg-red-100 transition-colors shrink-0">
                           Batal Order
@@ -1224,7 +1224,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                 {/* MOBILE STEP 2: Detail Produk */}
                 {step === 2 && (
                   <motion.div key="m-step2" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="frosted-glass-card rounded-2xl p-3.5 sm:p-5 space-y-3.5 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all">
-                    <div className="flex items-center justify-between pb-2.5 border-b border-zinc-100 dark:border-zinc-800/80">
+                    <div className="flex items-center justify-between pb-2">
                       <div className="flex items-center gap-2">
                         <div className="w-7 h-7 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
                           <LayoutTemplate className="w-3.5 h-3.5" />
@@ -1306,7 +1306,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                       </div>
                     </div>
 
-                    <div className="pt-2 flex items-center justify-between gap-2 border-t border-zinc-100 dark:border-zinc-800/60">
+                    <div className="pt-2 flex items-center justify-between gap-2">
                       <button type="button" onClick={prevStep} className="h-9 px-3 flex items-center justify-center gap-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded-xl text-xs font-bold transition-all shrink-0">
                         <ArrowLeft className="w-3.5 h-3.5" /> Sebelumnya
                       </button>
@@ -1327,7 +1327,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                 {/* MOBILE STEP 3: Waktu & Harga */}
                 {step === 3 && (
                   <motion.div key="m-step3" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="frosted-glass-card rounded-2xl p-3.5 sm:p-5 space-y-3.5 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all">
-                    <div className="flex items-center justify-between pb-2.5 border-b border-zinc-100 dark:border-zinc-800/80">
+                    <div className="flex items-center justify-between pb-2">
                       <div className="flex items-center gap-2">
                         <div className="w-7 h-7 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
                           <Calendar className="w-3.5 h-3.5" />
@@ -1375,7 +1375,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                       )}
                     </div>
 
-                    <div className="pt-2 flex items-center justify-between gap-2 border-t border-zinc-100 dark:border-zinc-800/60">
+                    <div className="pt-2 flex items-center justify-between gap-2">
                       <button type="button" onClick={prevStep} className="h-9 px-3 flex items-center justify-center gap-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded-xl text-xs font-bold transition-all shrink-0">
                         <ArrowLeft className="w-3.5 h-3.5" /> Sebelumnya
                       </button>
@@ -1396,7 +1396,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                 {/* MOBILE STEP 4: Materi & Referensi */}
                 {step === 4 && (
                   <motion.div key="m-step4" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="frosted-glass-card rounded-2xl p-3.5 sm:p-5 space-y-3.5 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all">
-                    <div className="flex items-center justify-between pb-2.5 border-b border-zinc-100 dark:border-zinc-800/80">
+                    <div className="flex items-center justify-between pb-2">
                       <div className="flex items-center gap-2">
                         <div className="w-7 h-7 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
                           <FileText className="w-3.5 h-3.5" />
@@ -1473,7 +1473,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                       </div>
                     </div>
 
-                    <div className="pt-2 flex items-center justify-between gap-2 border-t border-zinc-100 dark:border-zinc-800/60">
+                    <div className="pt-2 flex items-center justify-between gap-2">
                       <button type="button" onClick={prevStep} className="h-9 px-3 flex items-center justify-center gap-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded-xl text-xs font-bold transition-all shrink-0">
                         <ArrowLeft className="w-3.5 h-3.5" /> Sebelumnya
                       </button>
@@ -1494,7 +1494,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                 {/* MOBILE STEP 5: Konfirmasi Akhir */}
                 {step === 5 && (
                   <motion.div key="m-step5" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="frosted-glass-card rounded-2xl p-3.5 sm:p-5 shadow-xs space-y-3.5 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all">
-                    <div className="flex items-center justify-between pb-2.5 border-b border-zinc-100 dark:border-zinc-800/80">
+                    <div className="flex items-center justify-between pb-2">
                       <div className="flex items-center gap-2">
                         <div className="w-7 h-7 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
                           <Wallet className="w-3.5 h-3.5" />
@@ -1527,7 +1527,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                             <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform shrink-0" />
                           </div>
                         </div>
-                        <div className="pt-1.5 border-t border-zinc-200/50 dark:border-zinc-800/80 flex items-center flex-wrap gap-1.5 text-[9px]">
+                        <div className="pt-1.5 flex items-center flex-wrap gap-1.5 text-[9px]">
                           <span className="font-bold text-[#00529C] dark:text-blue-400">BRI</span>
                           <span className="w-0.5 h-0.5 rounded-full bg-zinc-300 dark:bg-zinc-700"></span>
                           <span className="font-bold text-[#118EEA] dark:text-sky-400">DANA</span>
@@ -1554,7 +1554,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                             <div className="text-[10px] text-zinc-400 italic">Pilih jenis layanan untuk melihat estimasi...</div>
                           )}
                         </div>
-                        <div className="pt-1.5 border-t border-zinc-200 dark:border-zinc-800 flex justify-between items-center">
+                        <div className="pt-1.5 flex justify-between items-center">
                           <span className="text-xs font-bold text-black dark:text-white">Total Estimasi</span>
                           <span className={`text-xs font-black ${!formData.deadline ? 'text-zinc-400 dark:text-zinc-500 italic' : 'text-blue-600 dark:text-blue-400'}`}>
                             {!formData.deadline ? "Pilih deadline" : formatIDR(getPriceBreakdown().total)}
@@ -1575,7 +1575,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                       </div>
                     </div>
 
-                    <div className="pt-2 flex items-center justify-between gap-2 border-t border-zinc-100 dark:border-zinc-800/60">
+                    <div className="pt-2 flex items-center justify-between gap-2">
                       <button type="button" onClick={prevStep} className="h-9.5 px-3.5 flex items-center justify-center gap-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded-xl text-xs font-bold transition-all shrink-0">
                         <ArrowLeft className="w-3.5 h-3.5" /> Kembali
                       </button>
@@ -1656,7 +1656,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                       </div>
 
                       {/* Tombol Aksi CTA */}
-                      <div className="pt-3 mt-1 border-t border-zinc-100 dark:border-zinc-800/60">
+                      <div className="pt-2 mt-1">
                         {isStoreLink ? (
                           <button
                             type="button"
@@ -1709,7 +1709,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
               className="bg-white dark:bg-[#111111] rounded-2xl md:rounded-3xl p-4 md:p-6 w-full max-w-lg md:max-w-xl border border-zinc-200 dark:border-zinc-800 shadow-2xl relative my-auto max-h-[90vh] flex flex-col"
             >
               {/* Header */}
-              <div className="flex items-start justify-between mb-4 md:mb-5 pb-3 border-b border-zinc-100 dark:border-zinc-800/80">
+              <div className="flex items-start justify-between mb-4 md:mb-5 pb-2">
                 <div>
                   <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 text-[10px] md:text-xs font-semibold mb-1.5 border border-emerald-200/50 dark:border-emerald-800/50">
                     <ShieldCheck className="w-3.5 h-3.5" />
@@ -1830,7 +1830,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                   </div>
                 </div>
               </div>
-              <div className="mt-4 pt-3 border-t border-zinc-100 dark:border-zinc-800/80 flex flex-col gap-3">
+              <div className="mt-4 pt-2 flex flex-col gap-3">
                 <button 
                   type="button" 
                   disabled={isUploading || isSubmitting}
@@ -1849,7 +1849,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                 </button>
               </div>
               {/* Bottom Notice */}
-              <div className="mt-4 pt-3 border-t border-zinc-100 dark:border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left">
+              <div className="mt-3 pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left">
                 
                 <button
                   type="button"

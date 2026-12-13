@@ -6,7 +6,7 @@ export default function PrivacyPolicyPage() {
     >
       <div className="w-full max-w-3xl mx-auto px-6 sm:px-8">
         {/* Document Header */}
-        <header className="pb-8 border-b border-zinc-200/80 dark:border-zinc-800/80 space-y-2.5">
+        <header className="pb-6 space-y-2.5">
           <p className="text-[11px] font-mono uppercase tracking-[0.18em] text-[#1E3A8A] dark:text-blue-400">
             Albianfreelnc Creative Hub
           </p>
@@ -22,7 +22,7 @@ export default function PrivacyPolicyPage() {
         </header>
 
         {/* Policy Sections */}
-        <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70 text-sm text-zinc-700 dark:text-zinc-300 leading-[1.75]">
+        <div className="space-y-2 text-sm text-zinc-700 dark:text-zinc-300 leading-[1.75]">
           {/* 1. Introduction */}
           <article className="py-7 space-y-3">
             <h2 className="text-base sm:text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">

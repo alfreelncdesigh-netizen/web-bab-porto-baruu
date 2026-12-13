@@ -77,6 +77,7 @@ export interface SiteSettings {
   cvRole?: string;
   cvSections?: CvSectionItem[];
   collaboration?: CollaborationConfig;
+  defaultPortfolioLayout?: 'grid-3' | 'grid-2';
   savedAt?: number;
   updatedAt?: string;
   version?: number;

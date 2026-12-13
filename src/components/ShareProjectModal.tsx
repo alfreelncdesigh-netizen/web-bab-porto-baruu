@@ -201,7 +201,7 @@ export default function ShareProjectModal({
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}
-          <div className="flex items-start justify-between gap-3 pb-4 border-b border-zinc-100 dark:border-zinc-800/80">
+          <div className="flex items-start justify-between gap-3 pb-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-2xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-900 dark:text-white shrink-0">
                 <Share2 className="w-5 h-5" />
@@ -280,7 +280,7 @@ export default function ShareProjectModal({
           </div>
 
           {/* Direct Link Copy Input */}
-          <div className="mt-5 pt-4 border-t border-zinc-100 dark:border-zinc-800/80">
+          <div className="mt-5 pt-2">
             <label className="block text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 mb-2">
               Atau Salin Tautan Langsung:
             </label>

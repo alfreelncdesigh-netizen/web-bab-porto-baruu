@@ -332,7 +332,7 @@ export default function Contact() {
           </div>
          </div>
 
-         <div className="relative z-10 pt-2.5 border-t border-zinc-200/60 dark:border-zinc-800/60 flex items-center justify-between text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+         <div className="relative z-10 pt-3 flex items-center justify-between text-xs font-semibold text-zinc-900 dark:text-zinc-100">
           <span>{channel.cta}</span>
           <ArrowUpRight className="w-4 h-4 text-zinc-500 group-hover/shape:text-black dark:group-hover/shape:text-white group-hover/shape:translate-x-0.5 group-hover/shape:-translate-y-0.5 transition-transform duration-200" />
          </div>
@@ -429,7 +429,7 @@ export default function Contact() {
       variants={sectionContentItem}
       className="mt-6 sm:mt-8 bg-zinc-50/90 dark:bg-[#121214] border border-zinc-200/80 dark:border-zinc-800/80 rounded-2xl sm:rounded-3xl p-5 sm:p-8 md:p-10 text-left"
     >
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-5 border-b border-zinc-200/70 dark:border-zinc-800/70">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4">
         <div>
           <h3 className="text-base sm:text-xl font-bold text-zinc-950 dark:text-white tracking-tight flex items-center gap-2.5">
             <MessageSquare className="w-5 h-5 text-zinc-500 dark:text-zinc-400" />
