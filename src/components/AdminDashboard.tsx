@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { 
   Menu, X, Lock, LogOut, Image as ImageIcon, FileText, Settings, 
   ShoppingCart, Briefcase, BarChart3, User, Mail, Archive, Tag, 
-  Eye, EyeOff, ShieldCheck, Search, Upload, Check, Copy, Loader2, AlertCircle, Download
+  Eye, EyeOff, ShieldCheck, Search, Upload, Check, Copy, Loader2, AlertCircle, Download, Bot
 } from 'lucide-react';
 import { doc, getDoc, setDoc, getDocs, query, collection, where, orderBy, limit } from 'firebase/firestore';
 
@@ -34,6 +34,13 @@ import {
 import { resolveImageUrl, handleImageError } from '../lib/imageResolver';
 import { fetchSettingsFromBlob, getStoredSettings } from '../lib/contentStorage';
 import { downloadMediaInAdmin } from '../lib/contentProtection';
+import AdminChatbot from './AdminChatbot';
+import {
+  type AssistantContextSection,
+  processAndAutoBlurImageBeforeUpload,
+  publishAdminAiError,
+  publishAdminAiReport,
+} from '../lib/aiAssistantClient';
 
 type AdminUploadFolder = 'works' | 'experiences' | 'blogs' | 'promos' | 'about' | 'cv' | 'settings';
 
@@ -59,6 +66,8 @@ export default function AdminDashboard() {
   const [loginMode, setLoginMode] = useState<'credentials' | 'google'>('credentials');
   const [activeAdminName, setActiveAdminName] = useState('albian');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isAiPanelOpen, setIsAiPanelOpen] = useState(false);
+  const [aiUnreadCount, setAiUnreadCount] = useState(0);
 
   // Quick Vercel Blob image uploader states
   const quickUploadInputRef = useRef<HTMLInputElement | null>(null);
@@ -68,6 +77,15 @@ export default function AdminDashboard() {
   const [lastUploadedUrl, setLastUploadedUrl] = useState<string | null>(null);
   const [copiedAssetUrl, setCopiedAssetUrl] = useState<string | null>(null);
   const [cachedMediaList, setCachedMediaList] = useState<StoredMediaRecord[]>([]);
+
+  useEffect(() => {
+    const handleOpenAi = () => {
+      setIsAiPanelOpen(true);
+      setAiUnreadCount(0);
+    };
+    window.addEventListener('admin_ai_open_chatbot', handleOpenAi);
+    return () => window.removeEventListener('admin_ai_open_chatbot', handleOpenAi);
+  }, []);
 
   const loadCloudUploadedMedia = async () => {
     try {
@@ -457,15 +475,53 @@ export default function AdminDashboard() {
     setUploadAssetError(null);
 
     try {
-      const rawUrl = await compressAndUpload(file, uploadFolder, 1400, 0.82, 25000);
+      let fileToUpload = file;
+      const mappedSection: AssistantContextSection | null =
+        uploadFolder === 'works'
+          ? 'portfolio'
+          : uploadFolder === 'cv'
+          ? 'cv'
+          : uploadFolder === 'experiences'
+          ? 'experience'
+          : null;
+
+      let processedInfo: Awaited<ReturnType<typeof processAndAutoBlurImageBeforeUpload>> | null = null;
+      if (mappedSection) {
+        processedInfo = await processAndAutoBlurImageBeforeUpload({
+          file,
+          context: mappedSection,
+        });
+        fileToUpload = processedInfo.fileToUpload;
+      }
+
+      const rawUrl = await compressAndUpload(fileToUpload, uploadFolder, 1400, 0.82, 25000);
       const persistedUrl = await ensurePersistedAssetUrl(rawUrl, uploadFolder);
       if (!persistedUrl || persistedUrl.startsWith('blob:') || persistedUrl.startsWith('data:')) {
         throw new Error('Gagal mendapatkan URL publik Vercel Blob yang valid.');
       }
 
-      await recordMediaPermanently(persistedUrl, file.name, file.size, uploadFolder);
+      await recordMediaPermanently(persistedUrl, file.name, fileToUpload.size, uploadFolder);
       setLastUploadedUrl(persistedUrl);
       await loadCloudUploadedMedia();
+
+      if (mappedSection && processedInfo) {
+        if (processedInfo.analysis) {
+          publishAdminAiReport({
+            id: `quick_${Date.now()}`,
+            timestamp: Date.now(),
+            section: mappedSection,
+            fileName: file.name,
+            uploadedUrl: persistedUrl,
+            previewDataUrl: processedInfo.previewDataUrl,
+            originalFile: processedInfo.originalFile,
+            blurredCount: processedInfo.blurredCount,
+            activeRegionIds: processedInfo.analysis.sensitiveRegions.map((r) => r.id),
+            analysis: processedInfo.analysis,
+          });
+        } else if (processedInfo.analysisError) {
+          publishAdminAiError(mappedSection, processedInfo.analysisError, file.name);
+        }
+      }
     } catch (err: any) {
       setUploadAssetError(err?.message || 'Gagal mengunggah gambar ke Vercel Blob.');
     } finally {
@@ -639,13 +695,38 @@ export default function AdminDashboard() {
           </h2>
         </div>
         
-        {/* Active Admin Badge */}
-        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-zinc-100 dark:bg-[#141414] border border-zinc-200/80 dark:border-zinc-800 text-xs font-mono font-semibold text-zinc-800 dark:text-zinc-200 self-start sm:self-auto shadow-xs">
-          <span className={`inline-block rounded-full h-2 w-2 ${adminRole === 'collaborator' ? 'bg-indigo-500' : 'bg-emerald-500'}`}></span>
-          <ShieldCheck size={14} className={adminRole === 'collaborator' ? "text-indigo-500" : "text-emerald-500"} />
-          <span className="truncate max-w-[190px] sm:max-w-none">
-            {adminRole === 'collaborator' ? `Kolaborator: ${activeAdminName}` : `Admin: ${activeAdminName}`}
-          </span>
+        {/* Active Admin Badge & Docked AI Assistant Toggle */}
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setIsAiPanelOpen((prev) => {
+                const next = !prev;
+                if (next) setAiUnreadCount(0);
+                return next;
+              });
+            }}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              isAiPanelOpen
+                ? 'bg-black text-white border-black dark:bg-white dark:text-black dark:border-white'
+                : 'bg-white dark:bg-[#141414] border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 hover:border-zinc-400 dark:hover:border-zinc-600'
+            }`}
+          >
+            <Bot size={15} className="shrink-0" />
+            <span>Asisten AI</span>
+            {!isAiPanelOpen && aiUnreadCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-black text-[10px] font-bold tabular-nums leading-none">
+                {aiUnreadCount}
+              </span>
+            )}
+          </button>
+
+          <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-zinc-100 dark:bg-[#141414] border border-zinc-200/80 dark:border-zinc-800 text-xs font-mono font-semibold text-zinc-800 dark:text-zinc-200">
+            <ShieldCheck size={14} className={adminRole === 'collaborator' ? "text-indigo-500" : "text-emerald-500"} />
+            <span className="truncate max-w-[180px] sm:max-w-none">
+              {adminRole === 'collaborator' ? `Kolaborator: ${activeAdminName}` : `Admin: ${activeAdminName}`}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -1092,6 +1173,25 @@ export default function AdminDashboard() {
             </motion.div>
           </AnimatePresence>
         </main>
+
+        {/* Panel Asisten AI terintegrasi di layout workspace agar tidak menutupi elemen di belakangnya */}
+        <AdminChatbot
+          activeSection={
+            activeTab === 'portfolio'
+              ? 'portfolio'
+              : activeTab === 'cv'
+              ? 'cv'
+              : activeTab === 'experience'
+              ? 'experience'
+              : 'general'
+          }
+          isOpen={isAiPanelOpen}
+          onOpenChange={(open) => {
+            setIsAiPanelOpen(open);
+            if (open) setAiUnreadCount(0);
+          }}
+          onUnreadChange={setAiUnreadCount}
+        />
       </div>
     </section>
   );

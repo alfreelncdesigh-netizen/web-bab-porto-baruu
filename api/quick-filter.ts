@@ -31,6 +31,13 @@ import {
   searchGoogleFonts,
 } from './_lib/googleFontsService.js';
 import { searchCosmosReferences } from './_lib/cosmosService.js';
+import {
+  AiServiceError,
+  analyzeDesignImage,
+  chatWithAdminAssistant,
+  fetchImageAsBase64ForAdmin,
+  recommendWorkMetadata,
+} from './_lib/aiAssistantService.js';
 
 function normalizeQuickFilterRecord(raw: any, existing?: any): any {
   const id = String(raw?.id ?? existing?.id ?? `qfa_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`).trim();
@@ -286,6 +293,73 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
       return;
     }
 
+    if (resource === 'ai-assistant') {
+      if (method !== 'POST') {
+        sendJson(res, 405, { error: 'Method tidak diizinkan untuk AI Assistant. Gunakan POST.' });
+        return;
+      }
+
+      if (!isAdminAuthorized(req)) {
+        sendJson(res, 401, {
+          error: 'Akses ditolak: AI Assistant hanya tersedia untuk administrator yang terotorisasi.',
+          code: 'UNAUTHORIZED',
+        });
+        return;
+      }
+
+      const body = await readJsonBody(req);
+      const action = String(body?.action || 'analyze').toLowerCase().trim();
+
+      if (action === 'analyze') {
+        const result = await analyzeDesignImage({
+          imageBase64: String(body?.imageBase64 || ''),
+          mimeType: body?.mimeType ? String(body.mimeType) : undefined,
+          context: body?.context,
+          currentTitle: body?.currentTitle ? String(body.currentTitle) : undefined,
+          fileName: body?.fileName ? String(body.fileName) : undefined,
+          includeTitleSuggestion: Boolean(body?.includeTitleSuggestion),
+        });
+        sendJson(res, 200, { ok: true, result });
+        return;
+      }
+
+      if (action === 'recommend-meta') {
+        const result = await recommendWorkMetadata({
+          target: body?.target,
+          scope: body?.scope,
+          images: Array.isArray(body?.images) ? body.images : [],
+          currentTitle: body?.currentTitle ? String(body.currentTitle) : undefined,
+          category: body?.category ? String(body.category) : undefined,
+          role: body?.role ? String(body.role) : undefined,
+          currentDescription: body?.currentDescription ? String(body.currentDescription) : undefined,
+        });
+        sendJson(res, 200, { ok: true, result });
+        return;
+      }
+
+      if (action === 'chat') {
+        const chatResult = await chatWithAdminAssistant({
+          messages: Array.isArray(body?.messages) ? body.messages : [],
+          activeSection: body?.activeSection,
+          draftContext: body?.draftContext,
+          lastAnalysis: body?.lastAnalysis,
+          imageBase64: body?.imageBase64 ? String(body.imageBase64) : undefined,
+          mimeType: body?.mimeType ? String(body.mimeType) : undefined,
+        });
+        sendJson(res, 200, { ok: true, ...chatResult });
+        return;
+      }
+
+      if (action === 'fetch-image') {
+        const fetched = await fetchImageAsBase64ForAdmin(String(body?.imageUrl || ''));
+        sendJson(res, 200, { ok: true, ...fetched });
+        return;
+      }
+
+      sendJson(res, 400, { error: `Action AI tidak dikenali: "${action}".` });
+      return;
+    }
+
     if (method === 'GET') {
       const { data } = await readJsonFromBlob<ItemsJsonData>(
         BLOB_PATHS.QUICK_FILTER,
@@ -401,8 +475,18 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
 
     sendJson(res, 405, { error: 'Method tidak diizinkan.' });
   } catch (err: any) {
-    const status = err instanceof BlobStoreError ? err.statusCode : 500;
-    const code = err instanceof BlobStoreError ? err.code : 'QUICK_FILTER_ERROR';
+    const status =
+      err instanceof AiServiceError
+        ? err.statusCode
+        : err instanceof BlobStoreError
+        ? err.statusCode
+        : 500;
+    const code =
+      err instanceof AiServiceError
+        ? err.code
+        : err instanceof BlobStoreError
+        ? err.code
+        : 'QUICK_FILTER_ERROR';
     logSafeApiError('API QUICK FILTER ERROR', err);
     sendJson(res, status, {
       error: err?.message || 'Gagal mengakses data Quick Filter.',

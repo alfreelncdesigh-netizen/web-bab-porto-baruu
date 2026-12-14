@@ -20,6 +20,15 @@ import { resolveImageUrl, handleImageError } from '../lib/imageResolver';
 import { recordCollaboratorActivity } from '../lib/collaboratorLogger';
 import { useAdminSaveState } from '../hooks/useAdminSaveState';
 import { downloadMediaInAdmin } from '../lib/contentProtection';
+import {
+  type AdminAiApplySuggestionDetail,
+  type AdminAiReplaceImageDetail,
+  processAndAutoBlurImageBeforeUpload,
+  publishAdminAiContext,
+  publishAdminAiError,
+  publishAdminAiReport,
+} from '../lib/aiAssistantClient';
+import { loadFileFromExistingImageUrl } from '../lib/sensitiveBlur';
 
 export default function ExperienceAdmin() {
   const [experiences, setExperiences] = useState<any[]>(() => getStoredExperiences());
@@ -62,6 +71,72 @@ export default function ExperienceAdmin() {
     return () => {
       isMounted = false;
       window.removeEventListener('user_experiences_updated', handleUpdate);
+    };
+  }, []);
+
+  useEffect(() => {
+    publishAdminAiContext('experience', {
+      header: editingItem?.header || '',
+      subtheme: editingItem?.subtheme || '',
+      description: editingItem?.description || '',
+    });
+  }, [editingItem?.id, editingItem?.header, editingItem?.subtheme, editingItem?.description]);
+
+  useEffect(() => {
+    const handleApplySuggestion = (e: Event) => {
+      const detail = (e as CustomEvent).detail as AdminAiApplySuggestionDetail;
+      if (!detail || detail.section !== 'experience') return;
+      setEditingItem((prev: any) => {
+        if (!prev) return prev;
+        if (detail.field === 'header' || detail.field === 'title') {
+          showToast(`Header pengalaman diperbarui: "${detail.value}"`);
+          return { ...prev, header: detail.value };
+        }
+        if (detail.field === 'description') {
+          showToast('Deskripsi pengalaman diperbarui oleh Asisten AI.');
+          return { ...prev, description: detail.value };
+        }
+        return prev;
+      });
+    };
+
+    const handleReplaceImage = async (e: Event) => {
+      const detail = (e as CustomEvent).detail as AdminAiReplaceImageDetail;
+      if (!detail || detail.section !== 'experience') return;
+      try {
+        setUploading(true);
+        setUploadProgressText('Memperbarui area blur gambar & mengunggah ulang...');
+        const rawUrl = await compressAndUpload(detail.newFile, 'experiences', 1200, 0.8, 25000);
+        const finalUrl = await ensurePersistedAssetUrl(rawUrl, 'experiences');
+        if (!finalUrl || finalUrl.startsWith('blob:')) {
+          throw new Error('Gagal mengunggah ulang gambar pengalaman.');
+        }
+
+        setEditingItem((prev: any) => {
+          if (!prev) return prev;
+          const imgs = Array.isArray(prev.images) ? prev.images : [];
+          const replaced = imgs.map((u: string) => (u === detail.oldUrl ? finalUrl : u));
+          if (!replaced.includes(finalUrl)) replaced.push(finalUrl);
+          return {
+            ...prev,
+            images: replaced,
+            image: replaced[0] || '',
+          };
+        });
+        showToast('Gambar pengalaman diperbarui sesuai pengaturan blur terbaru.');
+      } catch (err: any) {
+        showToast(err?.message || 'Gagal memperbarui blur gambar pengalaman.', 'error');
+      } finally {
+        setUploading(false);
+        setUploadProgressText('');
+      }
+    };
+
+    window.addEventListener('admin_ai_apply_suggestion', handleApplySuggestion);
+    window.addEventListener('admin_ai_replace_image', handleReplaceImage);
+    return () => {
+      window.removeEventListener('admin_ai_apply_suggestion', handleApplySuggestion);
+      window.removeEventListener('admin_ai_replace_image', handleReplaceImage);
     };
   }, []);
 
@@ -258,17 +333,27 @@ export default function ExperienceAdmin() {
 
     setUploading(true);
     let successCount = 0;
-    const newUrls: string[] = [];
+    const uploadedEntries: Array<{
+      url: string;
+      fileName: string;
+      processed: Awaited<ReturnType<typeof processAndAutoBlurImageBeforeUpload>>;
+    }> = [];
     let lastErrorMsg = '';
 
     for (let i = 0; i < fileList.length; i++) {
       const file = fileList[i];
-      setUploadProgressText(`Mengompres & Mengunggah ke Vercel Blob (${i + 1}/${fileList.length})...`);
+      setUploadProgressText(`AI Memeriksa & Mengunggah ke Vercel Blob (${i + 1}/${fileList.length})...`);
       try {
-        const rawUrl = await compressAndUpload(file, 'experiences', 1200, 0.8, 25000);
+        const processed = await processAndAutoBlurImageBeforeUpload({
+          file,
+          context: 'experience',
+          currentTitle: editingItem.header || '',
+          onStage: (s) => setUploadProgressText(`(${i + 1}/${fileList.length}) ${s}`),
+        });
+        const rawUrl = await compressAndUpload(processed.fileToUpload, 'experiences', 1200, 0.8, 25000);
         const url = await ensurePersistedAssetUrl(rawUrl, 'experiences');
         if (url && typeof url === 'string' && url.trim() && !url.startsWith('blob:')) {
-          newUrls.push(url.trim());
+          uploadedEntries.push({ url: url.trim(), fileName: file.name, processed });
           successCount++;
         }
       } catch (err: any) {
@@ -276,6 +361,8 @@ export default function ExperienceAdmin() {
         console.error(`Gagal mengunggah file ${file.name}:`, err);
       }
     }
+
+    const newUrls = uploadedEntries.map((item) => item.url);
 
     try {
       if (newUrls.length > 0) {
@@ -287,19 +374,67 @@ export default function ExperienceAdmin() {
           });
         }
 
+        const detectedHeader =
+          uploadedEntries.find((e) => e.processed.analysis?.detectedTitle)?.processed.analysis
+            ?.detectedTitle || '';
+        let didAutoFillHeader = false;
+
         setEditingItem((prev: any) => {
           if (!prev) return prev;
           const currentImages = Array.isArray(prev.images)
             ? prev.images.filter((img: any) => typeof img === 'string' && img.trim())
             : (prev.image ? [prev.image] : []);
           const mergedImages = [...currentImages, ...newUrls];
+          const shouldAutoHeader = !String(prev.header || '').trim() && Boolean(detectedHeader);
+          if (shouldAutoHeader) {
+            didAutoFillHeader = true;
+          }
           return {
             ...prev,
+            header: shouldAutoHeader ? detectedHeader : prev.header,
             images: mergedImages,
             image: mergedImages[0] || ''
           };
         });
-        showToast(`${successCount} gambar berhasil diunggah ke Vercel Blob!`);
+
+        let totalBlurred = 0;
+        let totalTypos = 0;
+        uploadedEntries.forEach((entry, idx) => {
+          const proc = entry.processed;
+          if (proc.analysis) {
+            totalBlurred += proc.blurredCount;
+            totalTypos += proc.analysis.typos.length;
+            publishAdminAiReport({
+              id: `exp_${Date.now()}_${idx}`,
+              timestamp: Date.now() + idx,
+              section: 'experience',
+              fileName: entry.fileName,
+              uploadedUrl: entry.url,
+              previewDataUrl: proc.previewDataUrl,
+              originalFile: proc.originalFile,
+              blurredCount: proc.blurredCount,
+              activeRegionIds: proc.analysis.sensitiveRegions.map((r) => r.id),
+              analysis: proc.analysis,
+              autoAppliedTitle:
+                didAutoFillHeader && proc.analysis.detectedTitle === detectedHeader
+                  ? detectedHeader
+                  : undefined,
+            });
+          } else if (proc.analysisError) {
+            publishAdminAiError('experience', proc.analysisError, entry.fileName);
+          }
+        });
+
+        const notes: string[] = [];
+        if (totalBlurred > 0) notes.push(`${totalBlurred} data sensitif di-blur otomatis`);
+        if (totalTypos > 0) notes.push(`${totalTypos} typo terdeteksi`);
+        if (didAutoFillHeader) notes.push(`header "${detectedHeader}" diisi otomatis`);
+
+        showToast(
+          notes.length > 0
+            ? `${successCount} gambar diunggah (${notes.join(', ')}).`
+            : `${successCount} gambar berhasil diunggah ke Vercel Blob!`
+        );
       } else {
         showToast(lastErrorMsg || "Gagal mengunggah gambar ke Vercel Blob.", "error");
       }
@@ -318,7 +453,46 @@ export default function ExperienceAdmin() {
 
     try {
       const persistedUrl = await ensurePersistedAssetUrl(rawUrl, 'experiences');
-      const finalUrl = persistedUrl && !persistedUrl.startsWith('blob:') ? persistedUrl : rawUrl;
+      let finalUrl = persistedUrl && !persistedUrl.startsWith('blob:') ? persistedUrl : rawUrl;
+
+      try {
+        const fetchedFile = await loadFileFromExistingImageUrl(finalUrl);
+        const processed = await processAndAutoBlurImageBeforeUpload({
+          file: fetchedFile,
+          context: 'experience',
+          currentTitle: editingItem.header || '',
+        });
+        if (processed.blurredCount > 0) {
+          const uploadedBlurUrl = await compressAndUpload(
+            processed.fileToUpload,
+            'experiences',
+            1200,
+            0.8,
+            25000
+          );
+          const persistedBlur = await ensurePersistedAssetUrl(uploadedBlurUrl, 'experiences');
+          if (persistedBlur && !persistedBlur.startsWith('blob:')) {
+            finalUrl = persistedBlur;
+          }
+        }
+        if (processed.analysis) {
+          publishAdminAiReport({
+            id: `exp_url_${Date.now()}`,
+            timestamp: Date.now(),
+            section: 'experience',
+            fileName: fetchedFile.name,
+            uploadedUrl: finalUrl,
+            previewDataUrl: processed.previewDataUrl,
+            originalFile: processed.originalFile,
+            blurredFile: processed.blurredCount > 0 ? processed.fileToUpload : undefined,
+            blurredCount: processed.blurredCount,
+            activeRegionIds: processed.analysis.sensitiveRegions.map((r) => r.id),
+            analysis: processed.analysis,
+          });
+        }
+      } catch {
+        // Fallback aman jika URL eksternal tidak dapat diproxy
+      }
 
       if (!editingItem.isNew && editingItem.id && !finalUrl.startsWith('data:')) {
         await patchExperienceInBlob({

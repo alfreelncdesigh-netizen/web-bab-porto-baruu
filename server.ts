@@ -1210,6 +1210,11 @@ app.all('/api/cosmos', (req: Request, res: Response): void => {
   void quickFilterHandler(req as any, res);
 });
 
+app.all('/api/ai-assistant', (req: Request, res: Response): void => {
+  req.query = { ...(req.query || {}), resource: 'ai-assistant' };
+  void quickFilterHandler(req as any, res);
+});
+
 app.all('/api/blog-comments', (req: Request, res: Response): void => {
   req.query = { ...(req.query || {}), resource: 'comments' };
   void blogsHandler(req as any, res);

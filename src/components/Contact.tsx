@@ -200,6 +200,7 @@ export default function Contact() {
 
  const waLink = "https://wa.me/6282394549268";
  const instagramLink = "https://www.instagram.com/albianfreelnc_design?bqrl=aTBxOHRwZDNka3pv";
+ const threadsLink = "https://www.threads.com/@albii_vr";
  const emailLink = "mailto:alfreelnc.desigh@gmail.com";
 
  const contactChannels = [
@@ -236,6 +237,22 @@ export default function Contact() {
     auraBgClass: 'bg-pink-500/10 dark:bg-fuchsia-500/10',
     iconBoxClass: 'border-pink-200/60 dark:border-pink-500/20 shadow-[0_0_14px_-4px_rgba(221,42,123,0.18)]',
     innerTintClass: 'contact-inner-ig',
+  },
+  {
+    id: 'threads',
+    label: 'Threads',
+    title: 'Kunjungi Threads Resmi',
+    href: threadsLink,
+    external: true,
+    iconAlt: 'Logo Threads',
+    cta: 'Buka Threads',
+    gradientClass: 'contact-gradient-threads',
+    delayClass: 'contact-orbit-delay-4',
+    glowClass:
+      'shadow-[0_4px_20px_-4px_rgba(24,24,27,0.14)] hover:shadow-[0_8px_28px_-2px_rgba(24,24,27,0.22)] dark:shadow-[0_4px_22px_-4px_rgba(255,255,255,0.10)] dark:hover:shadow-[0_8px_30px_-2px_rgba(255,255,255,0.18)]',
+    auraBgClass: 'bg-zinc-500/10 dark:bg-zinc-400/10',
+    iconBoxClass: 'border-zinc-300/70 dark:border-zinc-700/70 shadow-[0_0_14px_-4px_rgba(24,24,27,0.14)]',
+    innerTintClass: 'contact-inner-threads',
   },
   {
     id: 'email',
@@ -278,10 +295,10 @@ export default function Contact() {
      </h2>
     </motion.div>
 
-    {/* 1. Contact Channels (WhatsApp, Instagram, Email) — Animated Icon-Matched Gradient Borders & Glow */}
+    {/* 1. Contact Channels (WhatsApp, Instagram, Threads, Email) — Animated Icon-Matched Gradient Borders & Glow */}
     <motion.div 
      variants={childGridContainer}
-     className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5 mb-6"
+     className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5 mb-6"
     >
      {contactChannels.map((channel) => (
       <motion.div
@@ -317,13 +334,27 @@ export default function Contact() {
          />
          <div className="relative z-10 flex items-center gap-3.5">
           <div className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white dark:bg-[#0A0A0C] border flex items-center justify-center shrink-0 transition-transform duration-200 group-hover/shape:scale-105 ${channel.iconBoxClass}`}>
-           <img
-            src={channel.iconSrc}
-            alt={channel.iconAlt}
-            className="w-6 h-6 sm:w-6.5 sm:h-6.5 object-contain rounded-md select-none"
-            loading="lazy"
-            decoding="async"
-           />
+           {channel.id === 'threads' ? (
+            <svg
+             viewBox="0 0 192 192"
+             aria-label={channel.iconAlt}
+             role="img"
+             className="w-5.5 h-5.5 sm:w-6 sm:h-6 text-zinc-950 dark:text-white select-none"
+            >
+             <path
+              fill="currentColor"
+              d="M141.537 88.9883C140.71 88.5919 139.87 88.2104 139.019 87.8451C137.537 60.5382 122.616 44.905 97.5619 44.745C97.4484 44.7443 97.3355 44.7443 97.222 44.7443C82.2364 44.7443 69.7731 51.1409 62.102 62.7807L75.881 72.2328C81.6116 63.5383 90.6052 61.6848 97.2286 61.6848C97.3051 61.6848 97.3819 61.6848 97.4576 61.6855C105.707 61.7381 111.932 64.1366 115.961 68.814C118.893 72.2193 120.854 76.925 121.825 82.8638C114.511 81.6207 106.601 81.2385 98.145 81.7233C74.3247 83.0954 59.0111 96.9879 60.0396 116.292C60.5615 126.084 65.4397 134.508 73.775 140.011C80.8224 144.663 89.899 146.938 99.3323 146.423C111.79 145.74 121.563 140.987 128.381 132.296C133.559 125.696 136.834 117.143 138.28 106.366C144.217 109.949 148.617 114.664 151.047 120.332C155.179 129.967 155.42 145.8 142.501 158.708C131.182 170.016 117.576 174.908 97.0135 175.059C74.2042 174.89 56.9538 167.575 45.7381 153.317C35.2355 139.966 29.8077 120.682 29.6052 96C29.8077 71.3178 35.2355 52.0336 45.7381 38.6827C56.9538 24.4249 74.2039 17.11 97.0132 16.9405C119.988 17.1113 137.539 24.4614 149.184 38.788C154.894 45.8136 159.199 54.6488 162.037 64.9503L178.184 60.6422C174.744 47.9622 169.331 37.0357 161.965 27.974C147.036 9.60668 125.202 0.195148 97.0695 0H96.9569C68.8816 0.19447 47.2921 9.6418 32.7883 28.0793C19.8819 44.4864 13.2244 67.3157 13.0007 95.9325L13 96L13.0007 96.0675C13.2244 124.684 19.8819 147.514 32.7883 163.921C47.2921 182.358 68.8816 191.806 96.9569 192H97.0695C122.03 191.827 139.624 185.292 154.118 170.811C173.081 151.866 172.51 128.119 166.26 113.541C161.776 103.087 153.227 94.5962 141.537 88.9883ZM98.4405 129.507C88.0005 130.095 77.1544 125.409 76.6196 115.372C76.2232 107.93 81.9158 99.626 99.0812 98.6368C101.047 98.5234 102.976 98.468 104.871 98.468C111.106 98.468 116.939 99.0737 122.242 100.233C120.264 124.935 108.662 128.946 98.4405 129.507Z"
+             />
+            </svg>
+           ) : (
+            <img
+             src={channel.iconSrc}
+             alt={channel.iconAlt}
+             className="w-6 h-6 sm:w-6.5 sm:h-6.5 object-contain rounded-md select-none"
+             loading="lazy"
+             decoding="async"
+            />
+           )}
           </div>
           <div className="min-w-0 flex-1">
            <h3 className="text-sm sm:text-base font-bold text-zinc-950 dark:text-white tracking-tight leading-snug">
@@ -342,179 +373,179 @@ export default function Contact() {
      ))}
     </motion.div>
 
-    {/* 2. Form Kontak Minimalis (2 Kolom Responsive untuk Nama & Email) */}
+    {/* 2. Kolom Pesan Tertulis & Komentar Pengunjung (Digabung dalam Satu Ruang Terpadu) */}
     <motion.div 
      variants={sectionContentItem}
-     className="bg-zinc-50/90 dark:bg-[#121214] border border-zinc-200/80 dark:border-zinc-800/80 rounded-2xl sm:rounded-3xl p-5 sm:p-8 md:p-10"
+     className="bg-zinc-50/90 dark:bg-[#121214] border border-zinc-200/80 dark:border-zinc-800/80 rounded-2xl sm:rounded-3xl p-5 sm:p-8 md:p-10 text-left"
     >
-     <div className="text-left mb-6">
-      <h3 className="text-base sm:text-xl font-bold text-zinc-950 dark:text-white tracking-tight leading-snug">
-       Tinggalkan Pesan Tertulis
-      </h3>
-      <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1.5 leading-[1.7]">
-       Lebih nyaman lewat pesan tertulis? Silakan isi data di bawah, nanti akan saya balas secepatnya.
-      </p>
-     </div>
-
-     <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-5 text-left">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
-       <div>
-        <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-300 mb-2">
-         {t('contact.name')}
-        </label>
-        <FastInput 
-         type="text" 
-         name="name" 
-         required 
-         value={formData.name} 
-         onChange={(e) => setFormData(prev => ({...prev, name: e.target.value}))} 
-         className="w-full min-h-[44px] bg-white dark:bg-[#0A0A0C] border border-zinc-200 dark:border-zinc-800 rounded-xl px-4 py-3 text-sm focus:border-black dark:focus:border-white outline-none transition-colors text-black dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600" 
-         placeholder="Nama atau nama brand kamu" 
-        />
+     <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+      {/* Kiri: Formulir Pesan / Komentar */}
+      <div className="lg:col-span-6">
+       <div className="text-left mb-5">
+        <h3 className="text-base sm:text-xl font-bold text-zinc-950 dark:text-white tracking-tight leading-snug">
+         Tinggalkan Pesan &amp; Komentar
+        </h3>
+        <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1.5 leading-[1.6]">
+         Sampaikan pertanyaan, kebutuhan proyek, atau komentar Anda melalui formulir di bawah.
+        </p>
        </div>
-       
-       <div>
-        <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-300 mb-2">
-         {t('contact.email')}
-        </label>
-        <FastInput 
-         type="email" 
-         name="email" 
-         required 
-         value={formData.email} 
-         onChange={(e) => setFormData(prev => ({...prev, email: e.target.value}))} 
-         className="w-full min-h-[44px] bg-white dark:bg-[#0A0A0C] border border-zinc-200 dark:border-zinc-800 rounded-xl px-4 py-3 text-sm focus:border-black dark:focus:border-white outline-none transition-colors text-black dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600" 
-         placeholder="nama@email.com" 
-        />
-       </div>
-      </div>
-      
-      <div>
-       <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-300 mb-2">
-        {t('contact.message')}
-       </label>
-       <FastTextarea 
-        name="message" 
-        required 
-        rows={4} 
-        value={formData.message} 
-        onChange={(e) => setFormData(prev => ({...prev, message: e.target.value}))} 
-        className="w-full bg-white dark:bg-[#0A0A0C] border border-zinc-200 dark:border-zinc-800 rounded-xl px-4 py-3 text-sm focus:border-black dark:focus:border-white outline-none transition-colors text-black dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600 resize-none" 
-        placeholder="Jelaskan kebutuhan proyek atau pertanyaan Anda..." 
-       />
-      </div>
-      
-      <button 
-       type="submit" 
-       disabled={isSubmitting || isSuccess} 
-       className={`w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-7 py-3 text-xs sm:text-sm font-semibold rounded-xl border transition-all active:scale-[0.98] duration-200 cursor-pointer ${
-        isSuccess 
-         ? 'bg-emerald-600 text-white border-emerald-600 cursor-default' 
-         : 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white hover:opacity-90 disabled:opacity-70 disabled:cursor-not-allowed'
-       }`}
-      >
-       {isSubmitting ? (
-        'Mengirim...'
-       ) : isSuccess ? (
-        <><Check size={16} /> {t('contact.success')}</>
-       ) : (
-        <><Send size={15} /> {t('contact.send')}</>
-       )}
-      </button>
-     </form>
-    </motion.div>
 
-    {/* Kolom Semua Komentar Pengunjung di Bawah Kolom Pesan */}
-    <motion.div 
-      variants={sectionContentItem}
-      className="mt-6 sm:mt-8 bg-zinc-50/90 dark:bg-[#121214] border border-zinc-200/80 dark:border-zinc-800/80 rounded-2xl sm:rounded-3xl p-5 sm:p-8 md:p-10 text-left"
-    >
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4">
+       <form onSubmit={handleSubmit} className="space-y-4 text-left">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+         <div>
+          <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-300 mb-1.5">
+           {t('contact.name')}
+          </label>
+          <FastInput 
+           type="text" 
+           name="name" 
+           required 
+           value={formData.name} 
+           onChange={(e) => setFormData(prev => ({...prev, name: e.target.value}))} 
+           className="w-full min-h-[44px] bg-white dark:bg-[#0A0A0C] border border-zinc-200 dark:border-zinc-800 rounded-xl px-4 py-2.5 text-sm focus:border-black dark:focus:border-white outline-none transition-colors text-black dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600" 
+           placeholder="Nama atau nama brand kamu" 
+          />
+         </div>
+         
+         <div>
+          <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-300 mb-1.5">
+           {t('contact.email')}
+          </label>
+          <FastInput 
+           type="email" 
+           name="email" 
+           required 
+           value={formData.email} 
+           onChange={(e) => setFormData(prev => ({...prev, email: e.target.value}))} 
+           className="w-full min-h-[44px] bg-white dark:bg-[#0A0A0C] border border-zinc-200 dark:border-zinc-800 rounded-xl px-4 py-2.5 text-sm focus:border-black dark:focus:border-white outline-none transition-colors text-black dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600" 
+           placeholder="nama@email.com" 
+          />
+         </div>
+        </div>
+        
         <div>
-          <h3 className="text-base sm:text-xl font-bold text-zinc-950 dark:text-white tracking-tight flex items-center gap-2.5">
-            <MessageSquare className="w-5 h-5 text-zinc-500 dark:text-zinc-400" />
-            <span>Semua Komentar &amp; Pesan</span>
-            <span className="text-sm text-zinc-400 dark:text-zinc-500 font-mono tabular-nums font-normal">
-              ({messages.length})
-            </span>
-          </h3>
+         <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-300 mb-1.5">
+          {t('contact.message')}
+         </label>
+         <FastTextarea 
+          name="message" 
+          required 
+          rows={4} 
+          value={formData.message} 
+          onChange={(e) => setFormData(prev => ({...prev, message: e.target.value}))} 
+          className="w-full bg-white dark:bg-[#0A0A0C] border border-zinc-200 dark:border-zinc-800 rounded-xl px-4 py-3 text-sm focus:border-black dark:focus:border-white outline-none transition-colors text-black dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600 resize-none" 
+          placeholder="Jelaskan kebutuhan proyek, pesan, atau komentar Anda..." 
+         />
         </div>
+        
+        <button 
+         type="submit" 
+         disabled={isSubmitting || isSuccess} 
+         className={`w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-7 py-3 text-xs sm:text-sm font-semibold rounded-xl border transition-all active:scale-[0.98] duration-200 cursor-pointer ${
+          isSuccess 
+           ? 'bg-emerald-600 text-white border-emerald-600 cursor-default' 
+           : 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white hover:opacity-90 disabled:opacity-70 disabled:cursor-not-allowed'
+         }`}
+        >
+         {isSubmitting ? (
+          'Mengirim...'
+         ) : isSuccess ? (
+          <><Check size={16} /> {t('contact.success')}</>
+         ) : (
+          <><Send size={15} /> {t('contact.send')}</>
+         )}
+        </button>
+       </form>
       </div>
 
-      {loadingMessages ? (
-        <div className="py-12 flex flex-col items-center justify-center gap-3 text-zinc-400">
-          <div className="w-6 h-6 border-2 border-zinc-400 border-t-transparent rounded-full animate-spin" />
-          <p className="text-xs">Memuat daftar komentar...</p>
-        </div>
-      ) : messages.length === 0 ? (
-        <div className="py-12 px-4 text-center flex flex-col items-center justify-center">
-          <div className="w-12 h-12 rounded-2xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-400 mb-3">
-            <MessageSquare className="w-6 h-6" />
-          </div>
-          <p className="text-xs sm:text-sm font-semibold text-zinc-700 dark:text-zinc-300">
-            Belum ada komentar yang masuk
-          </p>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-sm">
-            Jadilah yang pertama menuliskan pesan melalui formulir di atas.
-          </p>
-        </div>
-      ) : (
-        <div className="mt-6 space-y-3.5">
-          <div className="space-y-3 pr-1 sm:pr-2 custom-scrollbar">
-            {(showAllComments ? messages : messages.slice(0, 3)).map((msg, index) => {
-              const initial = (msg.name && msg.name.trim().length > 0) ? msg.name.trim().charAt(0).toUpperCase() : 'U';
-              return (
-                <div 
-                  key={msg.id ? `comment-${msg.id}-${index}` : `comment-idx-${index}`}
-                  className="p-4 rounded-2xl bg-white dark:bg-[#0A0A0C] border border-zinc-200/80 dark:border-zinc-800/80 hover:border-zinc-300 dark:hover:border-zinc-700 transition-colors"
-                >
-                  <div className="flex items-start gap-3.5">
-                    <div className="w-9 h-9 rounded-xl bg-zinc-950 text-white dark:bg-zinc-100 dark:text-black flex items-center justify-center font-bold text-xs shrink-0 select-none mt-0.5">
-                      {initial}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h4 className="text-xs sm:text-sm font-bold text-zinc-950 dark:text-white truncate">
-                          {msg.name || 'Pengunjung Anonim'}
-                        </h4>
-                        <div className="inline-flex items-center gap-1 text-zinc-400 dark:text-zinc-500 text-[11px] font-medium shrink-0 tabular-nums">
-                          <Clock className="w-3 h-3 text-zinc-400 shrink-0" />
-                          <span>{formatCommentDate(msg.dateAdded)}</span>
-                        </div>
-                      </div>
-                      <p className="text-xs sm:text-[13.5px] text-zinc-700 dark:text-zinc-300 leading-[1.75] mt-1.5 whitespace-pre-wrap break-words">
-                        {msg.message}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+      {/* Kanan: Daftar Semua Komentar & Pesan Pengunjung */}
+      <div className="lg:col-span-6 flex flex-col">
+       <div className="flex items-center justify-between gap-3 mb-4">
+        <h3 className="text-base sm:text-xl font-bold text-zinc-950 dark:text-white tracking-tight flex items-center gap-2.5">
+         <MessageSquare className="w-5 h-5 text-zinc-500 dark:text-zinc-400" />
+         <span>Semua Komentar &amp; Pesan</span>
+         <span className="text-sm text-zinc-400 dark:text-zinc-500 font-mono tabular-nums font-normal">
+          ({messages.length})
+         </span>
+        </h3>
+       </div>
 
-          {messages.length > 3 && (
-            <div className="pt-2 flex justify-center">
-              <button
-                type="button"
-                onClick={() => setShowAllComments(prev => !prev)}
-                className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white dark:bg-[#0A0A0C] border border-zinc-200 dark:border-zinc-800 hover:border-zinc-950 dark:hover:border-white text-xs font-semibold text-zinc-800 dark:text-zinc-200 transition-all active:scale-95 cursor-pointer"
-              >
-                {showAllComments ? (
-                  <>
-                    <ChevronUp className="w-4 h-4 text-zinc-600 dark:text-zinc-300" />
-                    <span>Tampilkan Lebih Sedikit (3 Terbaru)</span>
-                  </>
-                ) : (
-                  <>
-                    <ChevronDown className="w-4 h-4 text-zinc-600 dark:text-zinc-300" />
-                    <span>Lihat Komentar Lainnya (+{messages.length - 3} komentar)</span>
-                  </>
-                )}
-              </button>
-            </div>
-          )}
+       {loadingMessages ? (
+        <div className="py-12 flex flex-col items-center justify-center gap-3 text-zinc-400 rounded-2xl bg-white/60 dark:bg-[#0A0A0C]/60">
+         <div className="w-6 h-6 border-2 border-zinc-400 border-t-transparent rounded-full animate-spin" />
+         <p className="text-xs">Memuat daftar komentar...</p>
         </div>
-      )}
+       ) : messages.length === 0 ? (
+        <div className="py-12 px-4 text-center flex flex-col items-center justify-center rounded-2xl bg-white/60 dark:bg-[#0A0A0C]/60">
+         <div className="w-12 h-12 rounded-2xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-400 mb-3">
+          <MessageSquare className="w-6 h-6" />
+         </div>
+         <p className="text-xs sm:text-sm font-semibold text-zinc-700 dark:text-zinc-300">
+          Belum ada komentar yang masuk
+         </p>
+         <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-sm">
+          Jadilah yang pertama menuliskan pesan atau komentar melalui formulir di samping.
+         </p>
+        </div>
+       ) : (
+        <div className="space-y-3">
+         <div className="space-y-2.5 lg:max-h-[380px] lg:overflow-y-auto pr-0.5 sm:pr-1.5 custom-scrollbar">
+          {(showAllComments ? messages : messages.slice(0, 3)).map((msg, index) => {
+           const initial = (msg.name && msg.name.trim().length > 0) ? msg.name.trim().charAt(0).toUpperCase() : 'U';
+           return (
+            <div 
+             key={msg.id ? `comment-${msg.id}-${index}` : `comment-idx-${index}`}
+             className="p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-[#0A0A0C] border border-zinc-200/80 dark:border-zinc-800/80 hover:border-zinc-300 dark:hover:border-zinc-700 transition-colors"
+            >
+             <div className="flex items-start gap-3">
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-zinc-950 text-white dark:bg-zinc-100 dark:text-black flex items-center justify-center font-bold text-xs shrink-0 select-none mt-0.5">
+               {initial}
+              </div>
+              <div className="min-w-0 flex-1">
+               <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs sm:text-sm font-bold text-zinc-950 dark:text-white truncate">
+                 {msg.name || 'Pengunjung Anonim'}
+                </h4>
+                <div className="inline-flex items-center gap-1 text-zinc-400 dark:text-zinc-500 text-[11px] font-medium shrink-0 tabular-nums">
+                 <Clock className="w-3 h-3 text-zinc-400 shrink-0" />
+                 <span>{formatCommentDate(msg.dateAdded)}</span>
+                </div>
+               </div>
+               <p className="text-xs sm:text-[13.5px] text-zinc-700 dark:text-zinc-300 leading-[1.55] mt-1 whitespace-pre-wrap break-words">
+                {msg.message}
+               </p>
+              </div>
+             </div>
+            </div>
+           );
+          })}
+         </div>
+
+         {messages.length > 3 && (
+          <div className="pt-1 flex justify-center lg:justify-start">
+           <button
+            type="button"
+            onClick={() => setShowAllComments(prev => !prev)}
+            className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white dark:bg-[#0A0A0C] border border-zinc-200 dark:border-zinc-800 hover:border-zinc-950 dark:hover:border-white text-xs font-semibold text-zinc-800 dark:text-zinc-200 transition-all active:scale-95 cursor-pointer"
+           >
+            {showAllComments ? (
+             <>
+              <ChevronUp className="w-4 h-4 text-zinc-600 dark:text-zinc-300" />
+              <span>Tampilkan Lebih Sedikit (3 Terbaru)</span>
+             </>
+            ) : (
+             <>
+              <ChevronDown className="w-4 h-4 text-zinc-600 dark:text-zinc-300" />
+              <span>Lihat Komentar Lainnya (+{messages.length - 3} komentar)</span>
+             </>
+            )}
+           </button>
+          </div>
+         )}
+        </div>
+       )}
+      </div>
+     </div>
     </motion.div>
 
    </div>

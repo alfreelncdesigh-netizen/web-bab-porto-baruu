@@ -24,6 +24,20 @@ import { compressAndUpload, ensurePersistedAssetUrl, validatePortfolioImageFile,
 import { recordCollaboratorActivity } from '../lib/collaboratorLogger';
 import { useAdminSaveState } from '../hooks/useAdminSaveState';
 import { downloadMediaInAdmin, downloadGalleryInAdmin } from '../lib/contentProtection';
+import { Sparkles, ScanSearch } from 'lucide-react';
+import {
+  type AdminAiApplySuggestionDetail,
+  type AdminAiReplaceImageDetail,
+  type WorkMetadataRecommendationResult,
+  processAndAutoBlurImageBeforeUpload,
+  publishAdminAiContext,
+  publishAdminAiError,
+  publishAdminAiReport,
+  publishAdminExistingWorks,
+  recommendWorkMetadata,
+} from '../lib/aiAssistantClient';
+import { loadFileFromExistingImageUrl } from '../lib/sensitiveBlur';
+import { scanAndAutoBlurExistingProject } from '../lib/existingWorkScanner';
 
 function getGalleryImageList(proj?: Project | null): string[] {
   if (!proj) return [];
@@ -61,7 +75,26 @@ export default function PortfolioAdmin() {
     () => getStoredSettings().defaultPortfolioLayout || 'grid-3'
   );
   const [savingGridSetting, setSavingGridSetting] = useState(false);
+  const [scanningProjectId, setScanningProjectId] = useState<string | null>(null);
+  const [scanningImageUrl, setScanningImageUrl] = useState<string | null>(null);
+  const [selectedSlideUrl, setSelectedSlideUrl] = useState<string | null>(null);
+  const [scanPickerProject, setScanPickerProject] = useState<Project | null>(null);
 
+  // Rekomendasi Judul & Deskripsi On-Demand (hanya muncul saat kolom diklik)
+  const [isTitleInputActive, setIsTitleInputActive] = useState(false);
+  const [isTitleMenuExpanded, setIsTitleMenuExpanded] = useState(false);
+  const [loadingTitleRec, setLoadingTitleRec] = useState(false);
+  const [titleRecResult, setTitleRecResult] = useState<WorkMetadataRecommendationResult | null>(null);
+  const [titleRecError, setTitleRecError] = useState<string | null>(null);
+
+  const [isDescInputActive, setIsDescInputActive] = useState(false);
+  const [isDescMenuExpanded, setIsDescMenuExpanded] = useState(false);
+  const [loadingDescRec, setLoadingDescRec] = useState(false);
+  const [descRecResult, setDescRecResult] = useState<WorkMetadataRecommendationResult | null>(null);
+  const [descRecError, setDescRecError] = useState<string | null>(null);
+
+  const titleFieldRef = useRef<HTMLDivElement | null>(null);
+  const descFieldRef = useRef<HTMLDivElement | null>(null);
   const savingRef = useRef(false);
   const editingBaseUpdatedAtRef = useRef<number | undefined>(undefined);
   const { isSaved, markSaved, resetSaveState } = useAdminSaveState(editingProject);
@@ -106,6 +139,207 @@ export default function PortfolioAdmin() {
       setLayoutDraftProjects(projects);
     }
   }, [projects, hasOrderChanges]);
+
+  useEffect(() => {
+    publishAdminExistingWorks(
+      projects.map((p) => ({
+        id: String(p.id),
+        title: p.title || 'Tanpa Judul',
+        category: p.category || 'UI/UX',
+        image: p.image || '',
+        images: getGalleryImageList(p),
+        updatedAt: p.updatedAt,
+        draft: p.draft,
+      }))
+    );
+  }, [projects]);
+
+  useEffect(() => {
+    setSelectedSlideUrl(null);
+    setIsTitleInputActive(false);
+    setIsTitleMenuExpanded(false);
+    setTitleRecResult(null);
+    setTitleRecError(null);
+    setIsDescInputActive(false);
+    setIsDescMenuExpanded(false);
+    setDescRecResult(null);
+    setDescRecError(null);
+  }, [editingProject?.id]);
+
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (titleFieldRef.current && !titleFieldRef.current.contains(target)) {
+        setIsTitleInputActive(false);
+        setIsTitleMenuExpanded(false);
+      }
+      if (descFieldRef.current && !descFieldRef.current.contains(target)) {
+        setIsDescInputActive(false);
+        setIsDescMenuExpanded(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  useEffect(() => {
+    publishAdminAiContext('portfolio', {
+      projectId: editingProject ? String(editingProject.id) : undefined,
+      title: editingProject?.title || '',
+      category: editingProject?.category || '',
+      role: editingProject?.role || '',
+      description: editingProject?.description || '',
+      image: editingProject?.image || '',
+      images: editingProject ? getGalleryImageList(editingProject) : [],
+    });
+  }, [
+    editingProject?.id,
+    editingProject?.title,
+    editingProject?.category,
+    editingProject?.role,
+    editingProject?.description,
+    editingProject?.image,
+    editingProject?.images,
+  ]);
+
+  useEffect(() => {
+    const handleApplySuggestion = async (e: Event) => {
+      const detail = (e as CustomEvent).detail as AdminAiApplySuggestionDetail;
+      if (!detail || detail.section !== 'portfolio') return;
+
+      let updatedOpen = false;
+      setEditingProject((prev) => {
+        if (!prev) return prev;
+        if (detail.projectId && String(prev.id) !== String(detail.projectId)) return prev;
+        updatedOpen = true;
+        if (detail.field === 'title') {
+          showToast(`Judul karya diperbarui: "${detail.value}"`);
+          return { ...prev, title: detail.value };
+        }
+        if (detail.field === 'description') {
+          showToast('Deskripsi karya diperbarui oleh Asisten AI.');
+          return { ...prev, description: detail.value };
+        }
+        return prev;
+      });
+
+      if (!updatedOpen && detail.projectId && detail.field === 'title') {
+        const match = getStoredProjects().find((p) => String(p.id) === String(detail.projectId));
+        if (match) {
+          try {
+            const res = await saveProjectToBlob(
+              { ...match, title: detail.value, updatedAt: Date.now() },
+              { baseUpdatedAt: match.updatedAt }
+            );
+            setProjects(res.items);
+            showToast(`Judul karya "${detail.value}" disimpan ke web.`);
+          } catch {}
+        }
+      }
+    };
+
+    const handleReplaceImage = async (e: Event) => {
+      const detail = (e as CustomEvent).detail as AdminAiReplaceImageDetail;
+      if (!detail || detail.section !== 'portfolio') return;
+      try {
+        setUploading(true);
+        setUploadStatusText('Memperbarui area blur gambar & mengunggah ulang...');
+        const res = await uploadPortfolioImageToVercelBlob(detail.newFile);
+        setEditingProject((prev) => {
+          if (!prev) return prev;
+          const current = getGalleryImageList(prev);
+          const replaced = current.map((u) => (u === detail.oldUrl ? res.url : u));
+          if (!replaced.includes(res.url)) replaced.unshift(res.url);
+          return {
+            ...prev,
+            image: prev.image === detail.oldUrl ? res.url : replaced[0] || res.url,
+            images: replaced,
+          };
+        });
+        showToast('Gambar karya diperbarui sesuai pengaturan blur terbaru.');
+      } catch (err: any) {
+        showToast(err?.message || 'Gagal memperbarui gambar blur.', 'error');
+      } finally {
+        setUploading(false);
+        setUploadStatusText('');
+      }
+    };
+
+    const handleProjectImagesUpdated = (e: Event) => {
+      const detail = (e as CustomEvent).detail as {
+        projectId: string;
+        image: string;
+        images: string[];
+      };
+      if (!detail?.projectId) return;
+      setEditingProject((prev) => {
+        if (!prev || String(prev.id) !== String(detail.projectId)) return prev;
+        return {
+          ...prev,
+          image: detail.image,
+          images: detail.images,
+        };
+      });
+    };
+
+    const handleAddFileFromChatbot = async (e: Event) => {
+      const detail = (e as CustomEvent).detail as { file: File; detectedTitle?: string };
+      if (!detail?.file) return;
+      try {
+        setUploading(true);
+        setUploadStatusText('Mengunggah gambar ter-blur dari Chatbot...');
+        const res = await uploadPortfolioImageToVercelBlob(detail.file);
+        setEditingProject((prev) => {
+          if (!prev) {
+            const siteSettings = getStoredSettings();
+            return {
+              id: Date.now().toString(),
+              title: detail.detectedTitle || '',
+              category: 'UI/UX',
+              image: res.url,
+              images: [res.url],
+              imageWidth: res.width,
+              imageHeight: res.height,
+              description: '',
+              date: '',
+              role: '',
+              aspectRatio: '',
+              draft: false,
+              isCollaboration: false,
+              collaborationPartner: siteSettings.collaboration?.partnerName || '',
+              collaborationLogo: siteSettings.collaboration?.partnerLogo || '',
+              collaborationText: siteSettings.collaboration?.collaborationText ?? '',
+            };
+          }
+          const current = getGalleryImageList(prev);
+          const merged = current.includes(res.url) ? current : [...current, res.url];
+          return {
+            ...prev,
+            title: prev.title?.trim() ? prev.title : detail.detectedTitle || prev.title,
+            image: merged[0] || res.url,
+            images: merged,
+          };
+        });
+        showToast('Gambar dari Chatbot berhasil ditambahkan ke form Karya!');
+      } catch (err: any) {
+        showToast(err?.message || 'Gagal menambahkan gambar dari Chatbot.', 'error');
+      } finally {
+        setUploading(false);
+        setUploadStatusText('');
+      }
+    };
+
+    window.addEventListener('admin_ai_apply_suggestion', handleApplySuggestion);
+    window.addEventListener('admin_ai_replace_image', handleReplaceImage);
+    window.addEventListener('admin_ai_project_images_updated', handleProjectImagesUpdated);
+    window.addEventListener('admin_ai_add_file_to_portfolio', handleAddFileFromChatbot);
+    return () => {
+      window.removeEventListener('admin_ai_apply_suggestion', handleApplySuggestion);
+      window.removeEventListener('admin_ai_replace_image', handleReplaceImage);
+      window.removeEventListener('admin_ai_project_images_updated', handleProjectImagesUpdated);
+      window.removeEventListener('admin_ai_add_file_to_portfolio', handleAddFileFromChatbot);
+    };
+  }, []);
 
   const refreshProjectsList = async () => {
     try {
@@ -406,15 +640,34 @@ export default function PortfolioAdmin() {
     setUploading(true);
 
     try {
-      const uploadedResults: Array<{ url: string; width: number; height: number }> = [];
+      const uploadedResults: Array<{
+        url: string;
+        width: number;
+        height: number;
+        fileName: string;
+        processed: Awaited<ReturnType<typeof processAndAutoBlurImageBeforeUpload>>;
+      }> = [];
 
       for (let i = 0; i < fileList.length; i++) {
         const file = fileList[i];
         const prefixLabel = fileList.length > 1 ? `(${i + 1}/${fileList.length}) ` : '';
-        const res = await uploadPortfolioImageToVercelBlob(file, (stage) => {
+        const processed = await processAndAutoBlurImageBeforeUpload({
+          file,
+          context: 'portfolio',
+          currentTitle: editingProject.title,
+          onStage: (stage) => setUploadStatusText(`${prefixLabel}${stage}`),
+        });
+
+        const res = await uploadPortfolioImageToVercelBlob(processed.fileToUpload, (stage) => {
           setUploadStatusText(`${prefixLabel}${stage}`);
         });
-        uploadedResults.push({ url: res.url, width: res.width, height: res.height });
+        uploadedResults.push({
+          url: res.url,
+          width: res.width,
+          height: res.height,
+          fileName: file.name,
+          processed,
+        });
       }
 
       if (uploadedResults.length === 0) {
@@ -442,8 +695,40 @@ export default function PortfolioAdmin() {
         };
       });
 
+      // Terbitkan laporan AI (typo & auto-blur data sensitif saja, tanpa rekomendasi judul) ke Chatbot
+      let totalBlurred = 0;
+      let totalTypos = 0;
+      uploadedResults.forEach((item, idx) => {
+        const proc = item.processed;
+        if (proc.analysis) {
+          totalBlurred += proc.blurredCount;
+          totalTypos += proc.analysis.typos.length;
+          publishAdminAiReport({
+            id: `port_${Date.now()}_${idx}`,
+            timestamp: Date.now() + idx,
+            section: 'portfolio',
+            projectId: String(editingProject.id),
+            fileName: item.fileName,
+            uploadedUrl: item.url,
+            previewDataUrl: proc.previewDataUrl,
+            originalFile: proc.originalFile,
+            blurredCount: proc.blurredCount,
+            activeRegionIds: proc.analysis.sensitiveRegions.map((r) => r.id),
+            analysis: proc.analysis,
+          });
+        } else if (proc.analysisError) {
+          publishAdminAiError('portfolio', proc.analysisError, item.fileName);
+        }
+      });
+
+      const toastNotes: string[] = [];
+      if (totalBlurred > 0) toastNotes.push(`${totalBlurred} data sensitif di-blur otomatis`);
+      if (totalTypos > 0) toastNotes.push(`${totalTypos} typo terdeteksi`);
+
       showToast(
-        fileList.length === 1
+        toastNotes.length > 0
+          ? `Gambar diunggah (${toastNotes.join(', ')}).`
+          : fileList.length === 1
           ? "Gambar WebP berhasil ditambahkan ke galeri! Geser urutan di bawah jika perlu, lalu klik Simpan."
           : `${uploadedResults.length} gambar WebP berhasil ditambahkan! Geser urutan Ke-1 s/d Terakhir di bawah lalu klik Simpan.`
       );
@@ -503,29 +788,170 @@ export default function PortfolioAdmin() {
     });
   };
 
-  const handleAddGalleryUrl = () => {
+  const handleScanProjectWithAi = async (project: Project, targetImageUrl?: string) => {
+    const pid = String(project.id);
+    if (scanningProjectId || uploading) return;
+
+    const gallery = getGalleryImageList(project);
+    if (gallery.length === 0 && !targetImageUrl) {
+      showToast('Karya ini belum memiliki gambar untuk dipindai.', 'error');
+      return;
+    }
+
+    // Jika memiliki > 1 gambar dan user belum memilih gambar spesifik, tampilkan pemilih 1 gambar
+    if (!targetImageUrl && gallery.length > 1) {
+      setScanPickerProject(project);
+      return;
+    }
+
+    const chosenImageUrl = targetImageUrl || gallery[0];
+    setScanPickerProject(null);
+    setScanningProjectId(pid);
+    setScanningImageUrl(chosenImageUrl);
+    if (editingProject && String(editingProject.id) === pid) {
+      setUploadStatusText('AI sedang memindai 1 gambar terpilih (typo & data sensitif)...');
+    }
+
+    try {
+      const res = await scanAndAutoBlurExistingProject({
+        project,
+        targetImageUrl: chosenImageUrl,
+        autoSaveIfPersisted: true,
+        onStage: (s) => setUploadStatusText(s),
+      });
+
+      const notes: string[] = [];
+      if (res.totalBlurred > 0) notes.push(`${res.totalBlurred} data sensitif di-blur & diperbarui`);
+      if (res.totalTypos > 0) notes.push(`${res.totalTypos} typo ditemukan`);
+      showToast(
+        notes.length > 0
+          ? `Pemindaian 1 gambar selesai (${notes.join(', ')}).`
+          : `Pemindaian 1 gambar selesai: gambar terpilih aman & rapi.`
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Gagal memindai gambar dengan Asisten AI.', 'error');
+    } finally {
+      setScanningProjectId(null);
+      setScanningImageUrl(null);
+      setUploadStatusText('');
+    }
+  };
+
+  const handleRecommendMetadata = async (
+    target: 'title' | 'description',
+    scope: 'single' | 'carousel',
+    singleImageUrl?: string
+  ) => {
+    if (!editingProject) return;
+    const gallery = getGalleryImageList(editingProject);
+    const chosenUrls =
+      scope === 'carousel' && gallery.length > 1
+        ? gallery
+        : singleImageUrl
+        ? [singleImageUrl]
+        : gallery.length > 0
+        ? [gallery[0]]
+        : [];
+
+    if (target === 'title') {
+      setLoadingTitleRec(true);
+      setTitleRecError(null);
+    } else {
+      setLoadingDescRec(true);
+      setDescRecError(null);
+    }
+
+    try {
+      const result = await recommendWorkMetadata({
+        target,
+        scope,
+        imageUrls: chosenUrls,
+        currentTitle: editingProject.title,
+        category: editingProject.category,
+        role: editingProject.role,
+        currentDescription: editingProject.description,
+      });
+
+      if (target === 'title') {
+        setTitleRecResult(result);
+        setIsTitleMenuExpanded(true);
+      } else {
+        setDescRecResult(result);
+        setIsDescMenuExpanded(true);
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Gagal meminta rekomendasi AI.';
+      if (target === 'title') setTitleRecError(msg);
+      else setDescRecError(msg);
+    } finally {
+      if (target === 'title') setLoadingTitleRec(false);
+      else setLoadingDescRec(false);
+    }
+  };
+
+  const handleAddGalleryUrl = async () => {
     const trimmed = newGalleryUrl.trim();
-    if (!trimmed) return;
+    if (!trimmed || !editingProject) return;
     if (trimmed.startsWith('blob:')) {
       showToast("URL blob sementara tidak valid.", "error");
       return;
     }
     setUploadError(null);
+    setNewGalleryUrl('');
+
+    let finalUrl = trimmed;
+    try {
+      setUploading(true);
+      setUploadStatusText('AI memeriksa URL gambar (typo & data sensitif)...');
+      const fetchedFile = await loadFileFromExistingImageUrl(trimmed);
+      const processed = await processAndAutoBlurImageBeforeUpload({
+        file: fetchedFile,
+        context: 'portfolio',
+        currentTitle: editingProject.title,
+        onStage: (s) => setUploadStatusText(s),
+      });
+      if (processed.blurredCount > 0) {
+        setUploadStatusText('Mengunggah gambar yang sudah di-blur otomatis ke Vercel Blob...');
+        const uploaded = await uploadPortfolioImageToVercelBlob(processed.fileToUpload);
+        finalUrl = uploaded.url;
+      }
+      if (processed.analysis) {
+        publishAdminAiReport({
+          id: `url_${Date.now()}`,
+          timestamp: Date.now(),
+          section: 'portfolio',
+          projectId: String(editingProject.id),
+          fileName: fetchedFile.name,
+          uploadedUrl: finalUrl,
+          previewDataUrl: processed.previewDataUrl,
+          originalFile: processed.originalFile,
+          blurredFile: processed.blurredCount > 0 ? processed.fileToUpload : undefined,
+          blurredCount: processed.blurredCount,
+          activeRegionIds: processed.analysis.sensitiveRegions.map((r) => r.id),
+          analysis: processed.analysis,
+        });
+      }
+    } catch {
+      // Tetap lanjut menambahkan URL jika CORS eksternal tidak bisa diproxy
+    } finally {
+      setUploading(false);
+      setUploadStatusText('');
+    }
+
     setEditingProject((prev) => {
       if (!prev) return null;
       const list = getGalleryImageList(prev);
-      if (list.includes(trimmed)) {
+      if (list.includes(finalUrl)) {
         showToast("Gambar tersebut sudah ada di galeri karya ini.");
         return prev;
       }
-      const next = [...list, trimmed];
+      const next = [...list, finalUrl];
       return {
         ...prev,
-        image: next[0] || trimmed,
+        image: next[0] || finalUrl,
         images: next,
       };
     });
-    setNewGalleryUrl('');
   };
 
   // --- Kontrol Tata Letak & Urutan Karya di Portofolio ---
@@ -696,16 +1122,133 @@ export default function PortfolioAdmin() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-8">
             <div className="space-y-6">
-              <div>
-                <label className="text-[10px] font-bold text-black dark:text-zinc-400 mb-2 block">Judul Karya</label>
+              <div ref={titleFieldRef} className="relative">
+                <label className="text-[10px] font-bold text-black dark:text-zinc-400 mb-2 block">
+                  Judul Karya
+                </label>
                 <input
                   type="text"
                   required
                   value={editingProject.title}
+                  onFocus={() => setIsTitleInputActive(true)}
+                  onClick={() => setIsTitleInputActive(true)}
                   onChange={e => setEditingProject({ ...editingProject, title: e.target.value })}
                   className="w-full bg-transparent border-b border-zinc-300 dark:border-zinc-800/50 py-3 text-sm focus:border-black dark:focus:border-sky-400 outline-none transition-colors text-black dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600"
                   placeholder="CONTOH: POSTER PAMERAN"
                 />
+
+                {/* Opsi Rekomendasi Judul hanya muncul saat kolom judul diklik */}
+                {isTitleInputActive && (() => {
+                  const galleryImgs = getGalleryImageList(editingProject);
+                  const activeSlideUrl =
+                    selectedSlideUrl && galleryImgs.includes(selectedSlideUrl)
+                      ? selectedSlideUrl
+                      : galleryImgs[0];
+                  const activeSlideIdx = activeSlideUrl ? galleryImgs.indexOf(activeSlideUrl) : 0;
+
+                  return (
+                    <div className="mt-2.5 p-3 rounded-xl bg-white dark:bg-[#111115] border border-zinc-200 dark:border-zinc-800 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          disabled={loadingTitleRec}
+                          onClick={() => {
+                            if (galleryImgs.length <= 1) {
+                              setIsTitleMenuExpanded(true);
+                              void handleRecommendMetadata('title', 'single', activeSlideUrl);
+                            } else {
+                              setIsTitleMenuExpanded((v) => !v);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 text-white dark:bg-white dark:text-black text-[11px] font-semibold hover:opacity-85 transition-opacity cursor-pointer disabled:opacity-50"
+                        >
+                          {loadingTitleRec ? (
+                            <Loader2 size={12} className="animate-spin" />
+                          ) : (
+                            <Sparkles size={12} />
+                          )}
+                          <span>Rekomendasi Judul AI</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsTitleInputActive(false);
+                            setIsTitleMenuExpanded(false);
+                          }}
+                          className="p-1 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+                          aria-label="Tutup opsi rekomendasi judul"
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+
+                      {isTitleMenuExpanded && galleryImgs.length > 1 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-zinc-100 dark:border-zinc-800/80">
+                          <button
+                            type="button"
+                            disabled={loadingTitleRec}
+                            onClick={() => handleRecommendMetadata('title', 'single', activeSlideUrl)}
+                            className="px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-[10px] font-semibold text-zinc-800 dark:text-zinc-200 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            Dari 1 Gambar (Slide #{activeSlideIdx + 1})
+                          </button>
+                          <button
+                            type="button"
+                            disabled={loadingTitleRec}
+                            onClick={() => handleRecommendMetadata('title', 'carousel')}
+                            className="px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            Dari Semua Gambar Carousel ({galleryImgs.length})
+                          </button>
+                        </div>
+                      )}
+
+                      {loadingTitleRec && (
+                        <div className="flex items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                          <Loader2 size={12} className="animate-spin shrink-0" />
+                          <span>Menganalisis karya &amp; menetapkan 1 judul paling cocok...</span>
+                        </div>
+                      )}
+
+                      {titleRecError && (
+                        <p className="text-[11px] text-red-600 dark:text-red-400">{titleRecError}</p>
+                      )}
+
+                      {!loadingTitleRec && titleRecResult?.bestTitle && (
+                        <div className="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-200/80 dark:border-zinc-800 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
+                              Judul Paling Cocok ({titleRecResult.scope === 'carousel' ? 'Semua Carousel' : '1 Gambar'})
+                            </span>
+                          </div>
+                          <p className="text-xs font-bold text-black dark:text-white">
+                            {titleRecResult.bestTitle}
+                          </p>
+                          {titleRecResult.titleReason && (
+                            <p className="text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                              {titleRecResult.titleReason}
+                            </p>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingProject((prev) =>
+                                prev ? { ...prev, title: titleRecResult.bestTitle! } : prev
+                              );
+                              setIsTitleMenuExpanded(false);
+                              setIsTitleInputActive(false);
+                              showToast(`Judul "${titleRecResult.bestTitle}" diterapkan.`);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-black text-white dark:bg-white dark:text-black text-[10px] font-semibold hover:opacity-85 cursor-pointer"
+                          >
+                            <Check size={11} />
+                            <span>Terapkan Judul</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="grid grid-cols-2 gap-4">
@@ -919,18 +1462,48 @@ export default function PortfolioAdmin() {
                             : 'Unggah atau tambahkan beberapa gambar untuk membuat galeri slide yang bisa digeser.'}
                         </span>
                       </div>
-                      <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black text-white dark:bg-white dark:text-black text-[10px] font-semibold hover:opacity-85 transition-opacity shrink-0">
-                        <Plus size={12} />
-                        <span>Tambah Gambar</span>
-                        <input
-                          type="file"
-                          multiple
-                          accept="image/jpeg, image/png, image/webp, .jpg, .jpeg, .png, .webp"
-                          onChange={handleImageUpload}
-                          disabled={uploading}
-                          className="hidden"
-                        />
-                      </label>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {galleryImages.length > 0 && (() => {
+                          const targetSlideUrl =
+                            selectedSlideUrl && galleryImages.includes(selectedSlideUrl)
+                              ? selectedSlideUrl
+                              : galleryImages[0];
+                          const targetSlideIdx = galleryImages.indexOf(targetSlideUrl);
+                          return (
+                            <button
+                              type="button"
+                              disabled={Boolean(scanningProjectId) || uploading}
+                              onClick={() => handleScanProjectWithAi(editingProject, targetSlideUrl)}
+                              className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-semibold transition-colors disabled:opacity-50"
+                              title={`Analisis typo & blur otomatis data sensitif hanya pada Slide #${targetSlideIdx + 1}`}
+                            >
+                              {scanningProjectId === String(editingProject.id) &&
+                              scanningImageUrl === targetSlideUrl ? (
+                                <Loader2 size={12} className="animate-spin" />
+                              ) : (
+                                <ScanSearch size={12} />
+                              )}
+                              <span>
+                                {galleryImages.length > 1
+                                  ? `Pindai Slide #${targetSlideIdx + 1}`
+                                  : 'Pindai & Blur AI'}
+                              </span>
+                            </button>
+                          );
+                        })()}
+                        <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black text-white dark:bg-white dark:text-black text-[10px] font-semibold hover:opacity-85 transition-opacity shrink-0">
+                          <Plus size={12} />
+                          <span>Tambah Gambar</span>
+                          <input
+                            type="file"
+                            multiple
+                            accept="image/jpeg, image/png, image/webp, .jpg, .jpeg, .png, .webp"
+                            onChange={handleImageUpload}
+                            disabled={uploading}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
                     </div>
 
                     {galleryImages.length > 0 && (
@@ -940,6 +1513,10 @@ export default function PortfolioAdmin() {
                           const isLast = idx === galleryImages.length - 1 && galleryImages.length > 1;
                           const isDragged = draggedImageIdx === idx;
                           const isDropTarget = dragOverImageIdx === idx && draggedImageIdx !== null && draggedImageIdx !== idx;
+                          const isSelectedForScan =
+                            (selectedSlideUrl && galleryImages.includes(selectedSlideUrl)
+                              ? selectedSlideUrl
+                              : galleryImages[0]) === imgUrl;
 
                           return (
                             <motion.div
@@ -947,6 +1524,7 @@ export default function PortfolioAdmin() {
                               layout
                               transition={{ type: 'spring', stiffness: 420, damping: 32 }}
                               draggable={!uploading}
+                              onClick={() => setSelectedSlideUrl(imgUrl)}
                               onDragStart={() => setDraggedImageIdx(idx)}
                               onDragOver={(e) => {
                                 e.preventDefault();
@@ -967,12 +1545,14 @@ export default function PortfolioAdmin() {
                                 setDraggedImageIdx(null);
                                 setDragOverImageIdx(null);
                               }}
-                              className={`relative rounded-xl border p-1.5 bg-white dark:bg-[#0D0D0F] transition-all select-none ${
+                              className={`relative rounded-xl border p-1.5 bg-white dark:bg-[#0D0D0F] transition-all select-none cursor-pointer ${
                                 isDropTarget
                                   ? 'border-indigo-500 ring-2 ring-indigo-500/40 scale-[1.02]'
-                                  : isPrimary
-                                    ? 'border-emerald-500/70 dark:border-emerald-500/60 shadow-xs'
-                                    : 'border-zinc-200 dark:border-zinc-800'
+                                  : isSelectedForScan && galleryImages.length > 1
+                                    ? 'border-indigo-500 dark:border-indigo-400 ring-1 ring-indigo-500/30'
+                                    : isPrimary
+                                      ? 'border-emerald-500/70 dark:border-emerald-500/60 shadow-xs'
+                                      : 'border-zinc-200 dark:border-zinc-800'
                               } ${isDragged ? 'opacity-45 scale-95' : 'opacity-100'}`}
                             >
                               {/* Header Slot Urutan */}
@@ -998,7 +1578,10 @@ export default function PortfolioAdmin() {
 
                                 <button
                                   type="button"
-                                  onClick={() => removeProjectImageAt(idx)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    removeProjectImageAt(idx);
+                                  }}
                                   title={`Hapus Gambar Ke-${idx + 1}`}
                                   className="p-1 rounded-md text-zinc-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
                                 >
@@ -1014,21 +1597,40 @@ export default function PortfolioAdmin() {
                                   className="w-full h-full object-cover pointer-events-none"
                                   onError={handleImageError}
                                 />
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    try {
-                                      await downloadMediaInAdmin(imgUrl, `${editingProject.title || 'karya'}-${idx + 1}`);
-                                      showToast(`Gambar Ke-${idx + 1} berhasil diunduh.`);
-                                    } catch (err: any) {
-                                      showToast(err?.message || 'Gagal mengunduh gambar.', 'error');
-                                    }
-                                  }}
-                                  title={`Unduh Gambar Ke-${idx + 1}`}
-                                  className="absolute bottom-1.5 right-1.5 p-1 rounded-md bg-black/70 text-white hover:bg-black transition-colors cursor-pointer"
-                                >
-                                  <Download size={11} />
-                                </button>
+                                <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(scanningProjectId) || uploading}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedSlideUrl(imgUrl);
+                                      void handleScanProjectWithAi(editingProject, imgUrl);
+                                    }}
+                                    title={`Pindai Hanya Gambar Ke-${idx + 1} (Typo & Auto-Blur)`}
+                                    className="p-1 rounded-md bg-indigo-600/90 text-white hover:bg-indigo-700 transition-colors cursor-pointer disabled:opacity-50"
+                                  >
+                                    {scanningImageUrl === imgUrl ? (
+                                      <Loader2 size={11} className="animate-spin" />
+                                    ) : (
+                                      <ScanSearch size={11} />
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        await downloadMediaInAdmin(imgUrl, `${editingProject.title || 'karya'}-${idx + 1}`);
+                                        showToast(`Gambar Ke-${idx + 1} berhasil diunduh.`);
+                                      } catch (err: any) {
+                                        showToast(err?.message || 'Gagal mengunduh gambar.', 'error');
+                                      }
+                                    }}
+                                    title={`Unduh Gambar Ke-${idx + 1}`}
+                                    className="p-1 rounded-md bg-black/70 text-white hover:bg-black transition-colors cursor-pointer"
+                                  >
+                                    <Download size={11} />
+                                  </button>
+                                </div>
                               </div>
 
                               {/* Kontrol Geser Kiri / Kanan / Jadikan Ke-1 */}
@@ -1109,15 +1711,143 @@ export default function PortfolioAdmin() {
             </div>
           </div>
 
-          <div>
-            <label className="text-[10px] font-bold text-black dark:text-zinc-400 mb-2 block">Deskripsi Karya</label>
+          <div ref={descFieldRef} className="relative">
+            <label className="text-[10px] font-bold text-black dark:text-zinc-400 mb-2 block">
+              Deskripsi Karya
+            </label>
             <textarea
               placeholder="CERITAKAN TENTANG PROYEK INI, LATAR BELAKANG, ATAU PROSES DESAINNYA..."
               rows={5}
               value={editingProject.description}
+              onFocus={() => setIsDescInputActive(true)}
+              onClick={() => setIsDescInputActive(true)}
               onChange={e => setEditingProject({ ...editingProject, description: e.target.value })}
               className="w-full bg-transparent border-b border-zinc-300 dark:border-zinc-800/50 py-3 text-sm focus:border-black dark:focus:border-sky-400 outline-none transition-colors text-black dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600 resize-y leading-relaxed font-medium"
             />
+
+            {/* Opsi Rekomendasi Deskripsi AI saat kolom deskripsi diklik */}
+            {isDescInputActive && (() => {
+              const galleryImgs = getGalleryImageList(editingProject);
+              const activeSlideUrl =
+                selectedSlideUrl && galleryImgs.includes(selectedSlideUrl)
+                  ? selectedSlideUrl
+                  : galleryImgs[0];
+              const activeSlideIdx = activeSlideUrl ? galleryImgs.indexOf(activeSlideUrl) : 0;
+
+              return (
+                <div className="mt-2.5 p-3 rounded-xl bg-white dark:bg-[#111115] border border-zinc-200 dark:border-zinc-800 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      disabled={loadingDescRec}
+                      onClick={() => {
+                        if (galleryImgs.length <= 1) {
+                          setIsDescMenuExpanded(true);
+                          void handleRecommendMetadata('description', 'single', activeSlideUrl);
+                        } else {
+                          setIsDescMenuExpanded((v) => !v);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 text-white dark:bg-white dark:text-black text-[11px] font-semibold hover:opacity-85 transition-opacity cursor-pointer disabled:opacity-50"
+                    >
+                      {loadingDescRec ? (
+                        <Loader2 size={12} className="animate-spin" />
+                      ) : (
+                        <Sparkles size={12} />
+                      )}
+                      <span>Rekomendasi Deskripsi AI</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsDescInputActive(false);
+                        setIsDescMenuExpanded(false);
+                      }}
+                      className="p-1 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+                      aria-label="Tutup opsi rekomendasi deskripsi"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+
+                  {isDescMenuExpanded && galleryImgs.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-zinc-100 dark:border-zinc-800/80">
+                      <button
+                        type="button"
+                        disabled={loadingDescRec}
+                        onClick={() => handleRecommendMetadata('description', 'single', activeSlideUrl)}
+                        className="px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-[10px] font-semibold text-zinc-800 dark:text-zinc-200 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        Dari 1 Gambar (Slide #{activeSlideIdx + 1})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={loadingDescRec}
+                        onClick={() => handleRecommendMetadata('description', 'carousel')}
+                        className="px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        Dari Semua Gambar Carousel ({galleryImgs.length})
+                      </button>
+                    </div>
+                  )}
+
+                  {loadingDescRec && (
+                    <div className="flex items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                      <Loader2 size={12} className="animate-spin shrink-0" />
+                      <span>Menyusun rekomendasi deskripsi karya...</span>
+                    </div>
+                  )}
+
+                  {descRecError && (
+                    <p className="text-[11px] text-red-600 dark:text-red-400">{descRecError}</p>
+                  )}
+
+                  {!loadingDescRec && descRecResult?.recommendedDescription && (
+                    <div className="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-200/80 dark:border-zinc-800 space-y-2">
+                      <span className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400 block">
+                        Rekomendasi Deskripsi ({descRecResult.scope === 'carousel' ? 'Semua Carousel' : '1 Gambar'})
+                      </span>
+                      <p className="text-xs text-zinc-800 dark:text-zinc-200 leading-relaxed whitespace-pre-wrap">
+                        {descRecResult.recommendedDescription}
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingProject((prev) =>
+                              prev
+                                ? { ...prev, description: descRecResult.recommendedDescription! }
+                                : prev
+                            );
+                            setIsDescMenuExpanded(false);
+                            setIsDescInputActive(false);
+                            showToast('Deskripsi karya diterapkan.');
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-black text-white dark:bg-white dark:text-black text-[10px] font-semibold hover:opacity-85 cursor-pointer"
+                        >
+                          <Check size={11} />
+                          <span>Terapkan Deskripsi</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={loadingDescRec}
+                          onClick={() =>
+                            handleRecommendMetadata(
+                              'description',
+                              descRecResult.scope,
+                              activeSlideUrl
+                            )
+                          }
+                          className="px-2.5 py-1.5 rounded-lg bg-zinc-200 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 text-[10px] font-semibold hover:bg-zinc-300 dark:hover:bg-zinc-700 cursor-pointer"
+                        >
+                          Buat Ulang
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           {/* FITUR KOLABORASI KARYA */}
@@ -1628,7 +2358,21 @@ export default function PortfolioAdmin() {
                 </div>
 
                 {/* Mobile Action Buttons Bar */}
-                <div className="pt-2.5 border-t border-zinc-100 dark:border-zinc-800/60 grid grid-cols-5 gap-1.5">
+                <div className="pt-2.5 border-t border-zinc-100 dark:border-zinc-800/60 grid grid-cols-6 gap-1">
+                  <button
+                    type="button"
+                    disabled={Boolean(scanningProjectId)}
+                    onClick={() => handleScanProjectWithAi(project)}
+                    className="flex items-center justify-center gap-1 py-2.5 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-600 hover:text-white rounded-xl text-xs font-semibold transition-all active:scale-95 disabled:opacity-50"
+                    title="Analisis Typo & Auto-Blur AI"
+                  >
+                    {scanningProjectId === String(project.id) ? (
+                      <Loader2 size={13} className="animate-spin" />
+                    ) : (
+                      <ScanSearch size={13} />
+                    )}
+                    <span className="text-[10px]">AI</span>
+                  </button>
                   <button
                     onClick={() => {
                       resetSaveState();
@@ -1753,6 +2497,19 @@ export default function PortfolioAdmin() {
                     <td className="p-4 md:p-5 flex justify-end gap-2 items-center">
                       <button
                         type="button"
+                        disabled={Boolean(scanningProjectId)}
+                        onClick={() => handleScanProjectWithAi(project)}
+                        className="w-9 h-9 flex items-center justify-center bg-indigo-50 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-600 hover:text-white rounded-xl transition-all active:scale-95 cursor-pointer shadow-2xs disabled:opacity-50"
+                        title="Analisis Typo & Auto-Blur Data Sensitif (AI)"
+                      >
+                        {scanningProjectId === String(project.id) ? (
+                          <Loader2 size={14} className="animate-spin" />
+                        ) : (
+                          <ScanSearch size={14} />
+                        )}
+                      </button>
+                      <button
+                        type="button"
                         onClick={async () => {
                           try {
                             const count = await downloadGalleryInAdmin(project.title || 'karya', [project.image, ...(project.images || [])]);
@@ -1847,6 +2604,59 @@ export default function PortfolioAdmin() {
         onConfirm={handleConfirmDelete}
         onClose={() => !isDeleting && setProjectToDelete(null)}
       />
+
+      {/* Modal Pemilih 1 Gambar untuk Dipindai AI (saat karya memiliki banyak slide) */}
+      {scanPickerProject && (
+        <div
+          className="fixed inset-0 z-[120] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setScanPickerProject(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white dark:bg-[#111114] border border-zinc-200 dark:border-zinc-800 p-4 sm:p-5 space-y-3.5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-bold text-black dark:text-white">
+                  Pilih 1 Gambar untuk Dipindai AI
+                </h4>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  Karya &ldquo;{scanPickerProject.title || 'Tanpa Judul'}&rdquo; memiliki beberapa slide. Hanya gambar yang Anda pilih yang akan dipindai typo &amp; blur otomatis.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setScanPickerProject(null)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-black dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                aria-label="Tutup pemilih gambar"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5 max-h-64 overflow-y-auto pr-1">
+              {getGalleryImageList(scanPickerProject).map((imgUrl, idx) => (
+                <button
+                  key={imgUrl}
+                  type="button"
+                  onClick={() => void handleScanProjectWithAi(scanPickerProject, imgUrl)}
+                  className="group relative aspect-[4/3] rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-800 hover:border-indigo-500 focus:outline-none cursor-pointer bg-zinc-100 dark:bg-zinc-900"
+                >
+                  <img
+                    src={resolveImageUrl(imgUrl)}
+                    alt={`Slide #${idx + 1}`}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-150"
+                    onError={handleImageError}
+                  />
+                  <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-semibold">
+                    Slide #{idx + 1}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

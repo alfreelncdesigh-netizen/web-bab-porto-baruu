@@ -474,6 +474,7 @@ html[data-low-spec="true"] .animate-shimmer {
   .contact-orbit-spinner,
   .contact-inner-wa,
   .contact-inner-ig,
+  .contact-inner-threads,
   .contact-inner-mail {
     animation: none;
   }
@@ -514,6 +515,10 @@ html[data-low-spec="true"] .animate-shimmer {
   animation-delay: -4.3s;
 }
 
+.contact-orbit-delay-4 {
+  animation-delay: -1.1s;
+}
+
 .contact-gradient-wa {
   background: conic-gradient(
     from 0deg,
@@ -537,6 +542,30 @@ html[data-low-spec="true"] .animate-shimmer {
     #515bd4 290deg,
     #dd2a7b 330deg,
     #f58529 360deg
+  );
+}
+
+.contact-gradient-threads {
+  background: conic-gradient(
+    from 0deg,
+    #18181b 0deg,
+    #52525b 75deg,
+    #a1a1aa 155deg,
+    #27272a 235deg,
+    #71717a 305deg,
+    #18181b 360deg
+  );
+}
+
+.dark .contact-gradient-threads {
+  background: conic-gradient(
+    from 0deg,
+    #52525b 0deg,
+    #d4d4d8 75deg,
+    #ffffff 155deg,
+    #71717a 235deg,
+    #e4e4e7 305deg,
+    #52525b 360deg
   );
 }
 
@@ -631,6 +660,26 @@ html[data-low-spec="true"] .animate-shimmer {
     rgba(221, 42, 123, 0.06) 52%,
     rgba(129, 52, 175, 0.032) 72%,
     transparent 88%
+  );
+}
+
+.contact-inner-threads {
+  background-image: radial-gradient(
+    82% 72% at 68% 30%,
+    rgba(24, 24, 27, 0.055) 0%,
+    rgba(113, 113, 122, 0.024) 48%,
+    transparent 78%
+  );
+  animation: contactInnerWaMove 3.7s ease-in-out infinite;
+  will-change: transform;
+}
+
+.dark .contact-inner-threads {
+  background-image: radial-gradient(
+    82% 72% at 68% 30%,
+    rgba(255, 255, 255, 0.06) 0%,
+    rgba(161, 161, 170, 0.025) 48%,
+    transparent 78%
   );
 }
 

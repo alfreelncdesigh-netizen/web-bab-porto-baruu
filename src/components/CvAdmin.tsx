@@ -8,6 +8,14 @@ import { uploadImageToStorage, ensurePersistedAssetUrl } from '../lib/storageUpl
 import ConfirmModal from './ConfirmModal';
 import { FastInput, FastTextarea } from './FastInput';
 import { useAdminSaveState } from '../hooks/useAdminSaveState';
+import {
+  type AdminAiApplySuggestionDetail,
+  type AdminAiReplaceImageDetail,
+  processAndAutoBlurImageBeforeUpload,
+  publishAdminAiContext,
+  publishAdminAiError,
+  publishAdminAiReport,
+} from '../lib/aiAssistantClient';
 
 export default function CvAdmin() {
   const [settings, setSettings] = useState<any>(() => {
@@ -71,6 +79,91 @@ export default function CvAdmin() {
     setTimeout(() => setToast(null), 3000);
   };
 
+  useEffect(() => {
+    const sec = settings.cvSections?.[targetSectionIndex];
+    publishAdminAiContext('cv', {
+      title: sec?.title || settings.fullName || '',
+      role: settings.cvRole || '',
+      description: sec?.content || '',
+    });
+  }, [targetSectionIndex, settings.fullName, settings.cvRole, settings.cvSections]);
+
+  useEffect(() => {
+    const handleApplySuggestion = (e: Event) => {
+      const detail = (e as CustomEvent).detail as AdminAiApplySuggestionDetail;
+      if (!detail || detail.section !== 'cv') return;
+      setSettings((prev: any) => {
+        const secs = Array.isArray(prev.cvSections) ? [...prev.cvSections] : [];
+        if (!secs[targetSectionIndex]) return prev;
+        if (detail.field === 'description') {
+          secs[targetSectionIndex] = { ...secs[targetSectionIndex], content: detail.value };
+          showToast('Konten blok CV diperbarui oleh Asisten AI.');
+          return { ...prev, cvSections: secs };
+        }
+        if (detail.field === 'title') {
+          secs[targetSectionIndex] = { ...secs[targetSectionIndex], title: detail.value };
+          showToast('Judul blok CV diperbarui oleh Asisten AI.');
+          return { ...prev, cvSections: secs };
+        }
+        return prev;
+      });
+    };
+
+    const handleReplaceImage = async (e: Event) => {
+      const detail = (e as CustomEvent).detail as AdminAiReplaceImageDetail;
+      if (!detail || detail.section !== 'cv') return;
+      try {
+        setIsImageUploading(true);
+        setUploadStatusText('Memperbarui area blur gambar CV & mengunggah ulang...');
+        const { blob, file: webpFile } = await compressImageToWebP(detail.newFile, 800, 0.78);
+        const filename = `cv_reblur_${Date.now()}.webp`;
+        const uploadedUrl = await uploadImageToStorage(blob || webpFile, filename, undefined, 'cv');
+        const persistedUrl = await ensurePersistedAssetUrl(uploadedUrl, 'cv');
+        if (!persistedUrl || persistedUrl.startsWith('blob:')) {
+          throw new Error('Gagal mengunggah ulang gambar CV.');
+        }
+
+        let updatedSettingsSnapshot: any = null;
+        setSettings((prev: any) => {
+          const nextSections = (prev.cvSections || []).map((sec: any) => {
+            const imgs = Array.isArray(sec.images) ? sec.images : [];
+            if (!imgs.includes(detail.oldUrl)) return sec;
+            return {
+              ...sec,
+              images: imgs.map((u: string) => (u === detail.oldUrl ? persistedUrl : u)),
+            };
+          });
+          const nextPdf = prev.cvPdfFile === detail.oldUrl ? persistedUrl : prev.cvPdfFile;
+          updatedSettingsSnapshot = {
+            ...prev,
+            cvPdfFile: nextPdf,
+            cvSections: nextSections,
+            savedAt: Date.now(),
+          };
+          return updatedSettingsSnapshot;
+        });
+
+        if (updatedSettingsSnapshot) {
+          await saveStoredSettings(updatedSettingsSnapshot);
+          markSaved(updatedSettingsSnapshot);
+        }
+        showToast('Gambar CV diperbarui sesuai pengaturan blur terbaru.');
+      } catch (err: any) {
+        showToast(err?.message || 'Gagal memperbarui blur gambar CV.', 'error');
+      } finally {
+        setIsImageUploading(false);
+        setUploadStatusText('');
+      }
+    };
+
+    window.addEventListener('admin_ai_apply_suggestion', handleApplySuggestion);
+    window.addEventListener('admin_ai_replace_image', handleReplaceImage);
+    return () => {
+      window.removeEventListener('admin_ai_apply_suggestion', handleApplySuggestion);
+      window.removeEventListener('admin_ai_replace_image', handleReplaceImage);
+    };
+  }, [targetSectionIndex]);
+
   const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -83,7 +176,18 @@ export default function CvAdmin() {
     const isPng = file.type === 'image/png';
     setUploading(true);
     try {
-      const cleanUrl = await uploadImageToStorage(file, file.name, undefined, 'cv');
+      let fileToUpload = file;
+      let processedInfo: Awaited<ReturnType<typeof processAndAutoBlurImageBeforeUpload>> | null = null;
+      if (isPng) {
+        processedInfo = await processAndAutoBlurImageBeforeUpload({
+          file,
+          context: 'cv',
+          currentTitle: settings.fullName || 'Dokumen CV',
+        });
+        fileToUpload = processedInfo.fileToUpload;
+      }
+
+      const cleanUrl = await uploadImageToStorage(fileToUpload, file.name, undefined, 'cv');
       const persistedUrl = await ensurePersistedAssetUrl(cleanUrl, 'cv');
       if (!persistedUrl || persistedUrl.startsWith('blob:')) {
         throw new Error("Gagal memperoleh URL publik file CV dari Vercel Blob.");
@@ -92,7 +196,33 @@ export default function CvAdmin() {
       await saveStoredSettings(nextSettings);
       setSettings(nextSettings);
       markSaved(nextSettings);
-      showToast(isPng ? "File CV (PNG) berhasil diunggah & disimpan ke Vercel Blob!" : "File CV (PDF) berhasil diunggah & disimpan ke Vercel Blob!");
+
+      if (isPng && processedInfo) {
+        if (processedInfo.analysis) {
+          publishAdminAiReport({
+            id: `cv_doc_${Date.now()}`,
+            timestamp: Date.now(),
+            section: 'cv',
+            fileName: file.name,
+            uploadedUrl: persistedUrl,
+            previewDataUrl: processedInfo.previewDataUrl,
+            originalFile: processedInfo.originalFile,
+            blurredCount: processedInfo.blurredCount,
+            activeRegionIds: processedInfo.analysis.sensitiveRegions.map((r) => r.id),
+            analysis: processedInfo.analysis,
+          });
+        } else if (processedInfo.analysisError) {
+          publishAdminAiError('cv', processedInfo.analysisError, file.name);
+        }
+      }
+
+      showToast(
+        isPng && processedInfo && processedInfo.blurredCount > 0
+          ? `File CV (PNG) diunggah dengan ${processedInfo.blurredCount} data sensitif otomatis di-blur!`
+          : isPng
+          ? "File CV (PNG) berhasil diunggah & disimpan ke Vercel Blob!"
+          : "File CV (PDF) berhasil diunggah & disimpan ke Vercel Blob!"
+      );
     } catch (err: any) {
       showToast(err?.message || "Gagal mengunggah atau menyimpan file CV.", "error");
     } finally {
@@ -244,12 +374,17 @@ export default function CvAdmin() {
       const fileList = Array.from(files);
       let completedCount = 0;
 
-      // 1 & 2. KOMPRESI CLIENT-SIDE (WebP, 75-80%, max-width 800px) & PARALLEL UPLOAD VIA Promise.all ke Firebase Storage (/cv/)
+      // 1 & 2. SCAN TYPO + AUTO-BLUR DATA SENSITIF + KOMPRESI WEBP + UPLOAD
       const uploadPromises = fileList.map(async (file, idx) => {
-        // Kompresi otomatis di browser dengan Canvas toBlob WebP
-        const { blob, file: webpFile } = await compressImageToWebP(file, 800, 0.78);
+        const processed = await processAndAutoBlurImageBeforeUpload({
+          file,
+          context: 'cv',
+          currentTitle: settings.cvSections?.[destIndex]?.title || '',
+          onStage: (s) => setUploadStatusText(s),
+        });
 
-        // Upload ke aset website / Firebase Storage (folder /cv/) untuk mendapatkan URL publik permanen
+        const { blob, file: webpFile } = await compressImageToWebP(processed.fileToUpload, 800, 0.78);
+
         const filename = `cv_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 6)}.webp`;
         const uploadedUrl = await uploadImageToStorage(blob || webpFile, filename, undefined, 'cv');
         const persistedUrl = await ensurePersistedAssetUrl(uploadedUrl, 'cv');
@@ -258,11 +393,14 @@ export default function CvAdmin() {
         setUploadStatusText(`Menyimpan Foto ke Aset Website (${completedCount}/${fileList.length})...`);
         setSaveProgressText(`Menyimpan Foto ke Aset Website (${completedCount}/${fileList.length})...`);
 
-        return persistedUrl;
+        return { persistedUrl, fileName: file.name, processed };
       });
 
-      const uploadedUrls = await Promise.all(uploadPromises);
-      const validUrls = uploadedUrls.filter((u): u is string => typeof u === 'string' && u.trim().length > 0 && !u.startsWith('blob:'));
+      const uploadedResults = await Promise.all(uploadPromises);
+      const validResults = uploadedResults.filter(
+        (item) => typeof item.persistedUrl === 'string' && item.persistedUrl.trim().length > 0 && !item.persistedUrl.startsWith('blob:')
+      );
+      const validUrls = validResults.map((r) => r.persistedUrl);
 
       if (validUrls.length > 0) {
         setUploadStatusText("Menyimpan ke Vercel Blob...");
@@ -293,7 +431,41 @@ export default function CvAdmin() {
         await saveStoredSettings(updatedSettings);
         setSettings(updatedSettings);
         markSaved(updatedSettings);
-        showToast(`${validUrls.length} foto berhasil diunggah & disimpan ke Vercel Blob!`, "success");
+
+        let totalBlurred = 0;
+        let totalTypos = 0;
+        validResults.forEach((item, idx) => {
+          const proc = item.processed;
+          if (proc.analysis) {
+            totalBlurred += proc.blurredCount;
+            totalTypos += proc.analysis.typos.length;
+            publishAdminAiReport({
+              id: `cv_${Date.now()}_${idx}`,
+              timestamp: Date.now() + idx,
+              section: 'cv',
+              fileName: item.fileName,
+              uploadedUrl: item.persistedUrl,
+              previewDataUrl: proc.previewDataUrl,
+              originalFile: proc.originalFile,
+              blurredCount: proc.blurredCount,
+              activeRegionIds: proc.analysis.sensitiveRegions.map((r) => r.id),
+              analysis: proc.analysis,
+            });
+          } else if (proc.analysisError) {
+            publishAdminAiError('cv', proc.analysisError, item.fileName);
+          }
+        });
+
+        const notes: string[] = [];
+        if (totalBlurred > 0) notes.push(`${totalBlurred} data sensitif di-blur otomatis`);
+        if (totalTypos > 0) notes.push(`${totalTypos} typo terdeteksi`);
+
+        showToast(
+          notes.length > 0
+            ? `${validUrls.length} foto CV diunggah (${notes.join(', ')}).`
+            : `${validUrls.length} foto berhasil diunggah & disimpan ke Vercel Blob!`,
+          "success"
+        );
       } else {
         throw new Error("Gagal memperoleh URL foto dari Vercel Blob.");
       }
