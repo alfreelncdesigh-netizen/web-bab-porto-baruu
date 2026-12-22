@@ -1454,28 +1454,31 @@ const VaultVerticalFeedModal = ({
 
   const toggleComments = useCallback(
     (item: SecretVaultItem) => {
+      const opening = !openCommentsIds.has(item.id);
       setOpenCommentsIds((prev) => {
         const next = new Set(prev);
-        const opening = !next.has(item.id);
-        if (opening) {
-          next.add(item.id);
-          if (!item.comments || item.comments.length === 0) {
-            onFetchComments(item);
-          }
-          window.requestAnimationFrame(() => {
-            const idx = items.findIndex((x) => x.id === item.id);
-            const node = idx >= 0 ? slideRefs.current[idx] : null;
-            if (node) {
-              node.scrollTo({ top: node.clientHeight * 0.48, behavior: 'smooth' });
-            }
-          });
-        } else {
+        if (next.has(item.id)) {
           next.delete(item.id);
+        } else {
+          next.add(item.id);
         }
         return next;
       });
+
+      if (opening) {
+        if (!item.comments || item.comments.length === 0) {
+          onFetchComments(item);
+        }
+        window.requestAnimationFrame(() => {
+          const idx = items.findIndex((x) => x.id === item.id);
+          const node = idx >= 0 ? slideRefs.current[idx] : null;
+          if (node) {
+            node.scrollTo({ top: node.clientHeight * 0.48, behavior: 'smooth' });
+          }
+        });
+      }
     },
-    [items, onFetchComments]
+    [items, onFetchComments, openCommentsIds]
   );
 
   // Jump immediately to the clicked post when opening the feed
