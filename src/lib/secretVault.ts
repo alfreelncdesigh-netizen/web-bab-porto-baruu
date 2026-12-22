@@ -1,16 +1,29 @@
-// Isolated Secret Lock Vault — Zero connection to public site, Firestore, Vercel Blob, or /api/*
+// Isolated Secret Lock Vault — Zero connection to public site, Firestore, or Vercel Blob
 // Uses Web Crypto (SHA-256 gate verification, PBKDF2 + AES-256-GCM encrypted storage, RFC 6238 TOTP 2FA).
 
 export type SocialPlatform = 'instagram' | 'threads' | 'x' | 'website';
 
+export interface VaultMediaItem {
+  type: 'image' | 'video';
+  url: string;
+  format?: 'mp4' | 'hls';
+  poster?: string;
+  width?: number;
+  height?: number;
+}
+
 export interface SecretVaultItem {
   id: string;
   imageUrl: string;
+  imageUrls?: string[];
+  media?: VaultMediaItem[];
   sourceUrl: string;
   platform: SocialPlatform;
   accountName: string;
   hostname: string;
   title: string;
+  caption?: string;
+  category?: string;
   note: string;
   createdAt: string;
 }
@@ -30,6 +43,11 @@ interface EncryptedEnvelope {
 }
 
 const VAULT_STORAGE_KEY = '__sl_v1_blob';
+const VAULT_LINKS_STORAGE_KEY = '__sl_v1_links';
+const VAULT_MEDIA_CACHE_NAME = 'secret-lock-media-v1';
+const MAX_CACHED_MEDIA_ENTRIES = 60;
+const MAX_CACHE_FILE_BYTES = 30 * 1024 * 1024; // 30 MB per media file
+export const SECRET_LOCK_TOTP_ACCOUNT = 'alfreelnc.desigh@gmail.com';
 const GATE_SALT = 'sl_v1_9a4f7c2e8b1d';
 const EXPECTED_U_HASH = 'd56878b72514edcee3eddcc5cd5ad3c94f23a1177002e7a30f1e1fb031832ed2';
 const EXPECTED_P_HASH = '6a9189a36394a96894b3d42c6ec8f2695136d95ea884e585895f4a3c467aee1d';
@@ -121,11 +139,11 @@ export function hasStoredVault(): boolean {
   }
 }
 
-export async function saveEncryptedVault(material: string, payload: SecretVaultPayload): Promise<void> {
+async function encryptJsonEnvelope(material: string, data: unknown): Promise<string> {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveAesKey(material, salt);
-  const plaintext = new TextEncoder().encode(JSON.stringify(payload));
+  const plaintext = new TextEncoder().encode(JSON.stringify(data));
   const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
   const envelope: EncryptedEnvelope = {
     v: 1,
@@ -133,7 +151,27 @@ export async function saveEncryptedVault(material: string, payload: SecretVaultP
     iv: bytesToBase64(iv),
     ct: bytesToBase64(new Uint8Array(ciphertext)),
   };
-  window.localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(envelope));
+  return JSON.stringify(envelope);
+}
+
+export async function saveEncryptedVault(material: string, payload: SecretVaultPayload): Promise<void> {
+  const serializedVault = await encryptJsonEnvelope(material, payload);
+  window.localStorage.setItem(VAULT_STORAGE_KEY, serializedVault);
+
+  // Store all saved Secret Lock links separately in a dedicated encrypted local vault slot
+  const linkRegistry = {
+    version: 1,
+    updatedAt: payload.updatedAt,
+    entries: payload.items.map((it) => ({
+      id: it.id,
+      sourceUrl: it.sourceUrl,
+      accountName: it.accountName,
+      mediaUrls: getVaultItemMedia(it).map((m) => ({ type: m.type, url: m.url })),
+      createdAt: it.createdAt,
+    })),
+  };
+  const serializedLinks = await encryptJsonEnvelope(material, linkRegistry);
+  window.localStorage.setItem(VAULT_LINKS_STORAGE_KEY, serializedLinks);
 }
 
 export async function loadEncryptedVault(material: string): Promise<SecretVaultPayload | null> {
@@ -162,7 +200,11 @@ export async function loadEncryptedVault(material: string): Promise<SecretVaultP
 export function destroyStoredVault(): void {
   try {
     window.localStorage.removeItem(VAULT_STORAGE_KEY);
+    window.localStorage.removeItem(VAULT_LINKS_STORAGE_KEY);
   } catch {}
+  revokeAllVaultObjectUrls();
+  void clearSecretVaultMediaCache();
+  void clearLocalVideoStore();
 }
 
 // ---------- RFC 6238 TOTP (HMAC-SHA1, 6 digits, 30s period) via Web Crypto ----------
@@ -243,7 +285,11 @@ export async function verifyTotpCode(secretBase32: string, inputCode: string, wi
   return false;
 }
 
-export function buildOtpAuthUri(secretBase32: string, label = 'Vault', issuer = 'SecretLock'): string {
+export function buildOtpAuthUri(
+  secretBase32: string,
+  label = SECRET_LOCK_TOTP_ACCOUNT,
+  issuer = 'SecretLock'
+): string {
   const encLabel = encodeURIComponent(`${issuer}:${label}`);
   const encIssuer = encodeURIComponent(issuer);
   return `otpauth://totp/${encLabel}?secret=${encodeURIComponent(secretBase32)}&issuer=${encIssuer}&algorithm=SHA1&digits=6&period=30`;
@@ -284,7 +330,7 @@ const IG_RESERVED = new Set([
   'p', 'reel', 'reels', 'tv', 'stories', 'explore', 'accounts', 'direct', 'about', 'developer', 'share',
 ]);
 const X_RESERVED = new Set([
-  'i', 'home', 'explore', 'search', 'messages', 'notifications', 'settings', 'compose', 'hashtag', 'intent', 'share',
+  'i', 'home', 'explore', 'search', 'messages', 'notifications', 'settings', 'compose', 'hashtag', 'intent', 'share', 'media', 'ext_tw_video_thumb', 'tweet_video_thumb', 'card_img', 'profile_images', 'profile_banners',
 ]);
 
 export function parseSocialSourceUrl(rawUrl: string): ParsedSocialSource | null {
@@ -305,7 +351,13 @@ export function parseSocialSourceUrl(rawUrl: string): ParsedSocialSource | null 
     .filter(Boolean);
 
   // Instagram
-  if (host === 'instagram.com' || host === 'instagr.am' || host.endsWith('.cdninstagram.com')) {
+  if (
+    host === 'instagram.com' ||
+    host === 'instagr.am' ||
+    host === 'ddinstagram.com' ||
+    host === 'kkinstagram.com' ||
+    host.endsWith('.cdninstagram.com')
+  ) {
     const first = segments[0] || '';
     let handle = '';
     if (first && !IG_RESERVED.has(first.toLowerCase()) && /^[a-z0-9._]{1,40}$/i.test(first)) {
@@ -336,7 +388,16 @@ export function parseSocialSourceUrl(rawUrl: string): ParsedSocialSource | null 
   }
 
   // X (formerly Twitter)
-  if (host === 'x.com' || host === 'twitter.com' || host === 't.co' || host === 'pbs.twimg.com') {
+  if (
+    host === 'x.com' ||
+    host === 'twitter.com' ||
+    host === 'fxtwitter.com' ||
+    host === 'vxtwitter.com' ||
+    host === 'fixupx.com' ||
+    host === 'fixvx.com' ||
+    host === 't.co' ||
+    host === 'pbs.twimg.com'
+  ) {
     const first = segments[0] || '';
     const handle =
       first && !X_RESERVED.has(first.toLowerCase()) && /^[a-z0-9_]{1,25}$/i.test(first)
@@ -360,3 +421,829 @@ export function parseSocialSourceUrl(rawUrl: string): ParsedSocialSource | null 
     platformLabel: 'Website',
   };
 }
+
+// ---------- Multi-Image & Social Post Resolver Helpers ----------
+
+export interface ResolvedSocialImageItem {
+  url: string;
+  proxyUrl: string;
+  width?: number;
+  height?: number;
+  alt?: string;
+}
+
+export interface ResolvedSocialPostResponse {
+  ok: boolean;
+  platform: SocialPlatform;
+  accountName: string;
+  title: string;
+  caption: string;
+  sourceUrl: string;
+  images: ResolvedSocialImageItem[];
+  warning?: string;
+}
+
+export interface ExtractSocialMediaResponse {
+  ok: boolean;
+  media: VaultMediaItem[];
+  platform: SocialPlatform;
+  accountName: string;
+  caption: string;
+  sourceUrl: string;
+  error?: string;
+}
+
+const ALLOWED_EXTRACT_DOMAINS = [
+  'instagram.com',
+  'threads.net',
+  'threads.com',
+  'x.com',
+  'twitter.com',
+] as const;
+
+export function isAllowedSocialExtractUrl(rawUrl: string): boolean {
+  const safe = sanitizeExternalUrl(rawUrl);
+  if (!safe) return false;
+  try {
+    const host = new URL(safe).hostname.toLowerCase().trim().replace(/\.$/, '');
+    return ALLOWED_EXTRACT_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+  } catch {
+    return false;
+  }
+}
+
+export function isSafeRasterDataUrl(rawUrl: string): boolean {
+  return /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(rawUrl.trim());
+}
+
+export function isLocalVideoRefUrl(rawUrl: string): boolean {
+  return /^idb-video:\/\/[a-z0-9_-]+$/i.test(String(rawUrl || '').trim());
+}
+
+export function isHlsVideoUrl(rawUrl: string): boolean {
+  const s = String(rawUrl || '').trim();
+  if (!s || isSafeRasterDataUrl(s) || isLocalVideoRefUrl(s)) return false;
+  try {
+    return /\.m3u8(\?|$)/i.test(new URL(s).pathname) || /\.m3u8(\?|&|$)/i.test(s);
+  } catch {
+    return /\.m3u8(\?|&|$)/i.test(s);
+  }
+}
+
+export function isDirectVideoUrl(rawUrl: string): boolean {
+  const s = String(rawUrl || '').trim();
+  if (!s || isSafeRasterDataUrl(s)) return false;
+  if (isLocalVideoRefUrl(s)) return true;
+  try {
+    const parsed = new URL(s);
+    return /\.(mp4|webm|mov|m4v|m3u8)(\?|$)/i.test(parsed.pathname) || isHlsVideoUrl(s);
+  } catch {
+    return /\.(mp4|webm|mov|m4v|m3u8)(\?|&|$)/i.test(s);
+  }
+}
+
+function sanitizeMediaItemUrl(raw: string): string | null {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return null;
+  if (isSafeRasterDataUrl(trimmed)) return trimmed;
+  if (isLocalVideoRefUrl(trimmed)) return trimmed;
+  return sanitizeExternalUrl(trimmed);
+}
+
+export function getVaultItemMedia(
+  item: Pick<SecretVaultItem, 'imageUrl' | 'imageUrls' | 'media'>
+): VaultMediaItem[] {
+  const out: VaultMediaItem[] = [];
+  const seen = new Set<string>();
+
+  if (Array.isArray(item.media) && item.media.length > 0) {
+    for (const m of item.media) {
+      const safeUrl = sanitizeMediaItemUrl(m?.url || '');
+      if (!safeUrl || seen.has(safeUrl)) continue;
+      seen.add(safeUrl);
+      const safePoster = m?.poster ? sanitizeMediaItemUrl(m.poster) : null;
+      const format =
+        m?.format === 'hls' || m?.format === 'mp4'
+          ? m.format
+          : m?.type === 'video' && isHlsVideoUrl(safeUrl)
+          ? 'hls'
+          : undefined;
+      out.push({
+        type: m?.type === 'video' ? 'video' : 'image',
+        url: safeUrl,
+        ...(format ? { format } : {}),
+        ...(safePoster ? { poster: safePoster } : {}),
+        ...(m?.width && m.width > 0 ? { width: m.width } : {}),
+        ...(m?.height && m.height > 0 ? { height: m.height } : {}),
+      });
+    }
+    return out;
+  }
+
+  const rawList =
+    Array.isArray(item.imageUrls) && item.imageUrls.length > 0
+      ? item.imageUrls
+      : item.imageUrl
+      ? [item.imageUrl]
+      : [];
+
+  for (const raw of rawList) {
+    const safeUrl = sanitizeMediaItemUrl(String(raw || ''));
+    if (!safeUrl || seen.has(safeUrl)) continue;
+    seen.add(safeUrl);
+    const isHls = isHlsVideoUrl(safeUrl);
+    const isVideo = isHls || /\.(mp4|webm|mov|m4v)(\?|$)/i.test(safeUrl);
+    out.push({
+      type: isVideo ? 'video' : 'image',
+      url: safeUrl,
+      ...(isVideo ? { format: isHls ? 'hls' : 'mp4' } : {}),
+    });
+  }
+  return out;
+}
+
+export function getVaultItemImages(item: Pick<SecretVaultItem, 'imageUrl' | 'imageUrls' | 'media'>): string[] {
+  return getVaultItemMedia(item).map((m) => m.url);
+}
+
+export function isDirectImagePath(rawUrl: string): boolean {
+  if (isSafeRasterDataUrl(rawUrl)) return true;
+  try {
+    const parsed = new URL(rawUrl);
+    return /\.(jpe?g|png|webp|gif|avif|bmp)$/i.test(parsed.pathname) || parsed.hostname.toLowerCase() === 'pbs.twimg.com';
+  } catch {
+    return false;
+  }
+}
+
+export function isLikelySocialPostPageUrl(rawUrl: string): boolean {
+  if (isSafeRasterDataUrl(rawUrl)) return false;
+  const safe = sanitizeExternalUrl(rawUrl);
+  if (!safe || isDirectImagePath(safe)) return false;
+  try {
+    const parsed = new URL(safe);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '').replace(/^mobile\./, '');
+    return (
+      host === 'instagram.com' ||
+      host === 'instagr.am' ||
+      host === 'ddinstagram.com' ||
+      host === 'kkinstagram.com' ||
+      host === 'threads.net' ||
+      host === 'threads.com' ||
+      host === 'x.com' ||
+      host === 'twitter.com' ||
+      host === 'fxtwitter.com' ||
+      host === 'vxtwitter.com' ||
+      host === 'fixupx.com' ||
+      host === 'fixvx.com' ||
+      host === 't.co'
+    );
+  } catch {
+    return false;
+  }
+}
+
+const CORP_BLOCKED_CDN_SUFFIXES = ['.cdninstagram.com', '.fbcdn.net', '.fna.fbcdn.net', '.fbsbx.com'];
+const PROXY_ALLOWED_EXACT = new Set([
+  'pbs.twimg.com',
+  'ton.twimg.com',
+  'video.twimg.com',
+  'abs.twimg.com',
+  'i.imgur.com',
+  'i.redd.it',
+  'preview.redd.it',
+  'external-preview.redd.it',
+  'instagram.com',
+  'www.instagram.com',
+  'threads.net',
+  'www.threads.net',
+  'threads.com',
+  'www.threads.com',
+]);
+const PROXY_ALLOWED_SUFFIXES = [
+  ...CORP_BLOCKED_CDN_SUFFIXES,
+  '.twimg.com',
+  '.pinimg.com',
+  '.threads.net',
+  '.threads.com',
+  '.instagram.com',
+];
+
+export function isSocialCdnNeedingProxy(rawUrl: string): boolean {
+  if (isSafeRasterDataUrl(rawUrl)) return false;
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return CORP_BLOCKED_CDN_SUFFIXES.some((s) => host.endsWith(s));
+  } catch {
+    return false;
+  }
+}
+
+export function isSocialCdnProxyEligible(rawUrl: string): boolean {
+  if (isSafeRasterDataUrl(rawUrl)) return false;
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    if (PROXY_ALLOWED_EXACT.has(host)) return true;
+    return PROXY_ALLOWED_SUFFIXES.some((s) => host.endsWith(s));
+  } catch {
+    return false;
+  }
+}
+
+export function buildSocialProxyUrl(rawUrl: string): string {
+  return `/api/img?url=${encodeURIComponent(rawUrl)}`;
+}
+
+export function buildSocialVideoProxyUrl(rawUrl: string): string {
+  return `/api/video?url=${encodeURIComponent(rawUrl)}`;
+}
+
+export function buildSocialHlsProxyUrl(rawUrl: string): string {
+  return `/api/hls?url=${encodeURIComponent(rawUrl)}`;
+}
+
+export function buildSocialDownloadUrl(rawUrl: string, filename: string): string {
+  return `/api/img?url=${encodeURIComponent(rawUrl)}&download=1&filename=${encodeURIComponent(filename)}`;
+}
+
+export function buildSocialVideoDownloadUrl(rawUrl: string, filename: string): string {
+  return `/api/video?url=${encodeURIComponent(rawUrl)}&download=1&filename=${encodeURIComponent(filename)}`;
+}
+
+export async function extractSocialPostMedia(
+  rawUrl: string,
+  signal?: AbortSignal
+): Promise<ExtractSocialMediaResponse> {
+  const safe = sanitizeExternalUrl(rawUrl);
+  if (!safe) {
+    return {
+      ok: false,
+      media: [],
+      platform: 'website',
+      accountName: '',
+      caption: '',
+      sourceUrl: '',
+      error: 'Format URL tidak valid. Gunakan link diawali https:// atau http://.',
+    };
+  }
+
+  if (!isAllowedSocialExtractUrl(safe)) {
+    return {
+      ok: false,
+      media: [],
+      platform: 'website',
+      accountName: '',
+      caption: '',
+      sourceUrl: safe,
+      error:
+        'Domain tidak didukung. Hanya link dari instagram.com, threads.net, threads.com, x.com, atau twitter.com yang diterima.',
+    };
+  }
+
+  const resp = await fetch(`/api/extract?url=${encodeURIComponent(safe)}`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    signal,
+  });
+
+  const parsedBody = (await resp.json().catch(() => null)) as ExtractSocialMediaResponse | null;
+  if (parsedBody && Array.isArray(parsedBody.media)) {
+    return {
+      ok: Boolean(parsedBody.ok && parsedBody.media.length > 0),
+      media: parsedBody.media,
+      platform: parsedBody.platform || parseSocialSourceUrl(safe)?.platform || 'website',
+      accountName: parsedBody.accountName || parseSocialSourceUrl(safe)?.accountName || '',
+      caption: typeof parsedBody.caption === 'string' ? parsedBody.caption.trim() : '',
+      sourceUrl: parsedBody.sourceUrl || safe,
+      ...(parsedBody.error ? { error: parsedBody.error } : {}),
+    };
+  }
+
+  throw new Error(`HTTP ${resp.status}`);
+}
+
+export async function resolveSocialPostMedia(
+  rawUrl: string,
+  signal?: AbortSignal
+): Promise<ResolvedSocialPostResponse> {
+  const extracted = await extractSocialPostMedia(rawUrl, signal);
+  return {
+    ok: extracted.ok,
+    platform: extracted.platform,
+    accountName: extracted.accountName,
+    title: '',
+    caption: extracted.caption || '',
+    sourceUrl: extracted.sourceUrl,
+    images: extracted.media
+      .filter((m) => m.type === 'image')
+      .map((m) => ({
+        url: m.url,
+        proxyUrl: buildSocialProxyUrl(m.url),
+        width: m.width,
+        height: m.height,
+      })),
+    ...(extracted.error ? { warning: extracted.error } : {}),
+  };
+}
+
+const ALLOWED_UPLOAD_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB source file limit
+const MAX_COMPRESSED_SIDE = 1280;
+
+export async function compressUploadedImageFile(file: File): Promise<VaultMediaItem> {
+  if (!ALLOWED_UPLOAD_TYPES.has(file.type)) {
+    throw new Error('Format file tidak didukung. Gunakan JPG, PNG, WebP, atau GIF.');
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    throw new Error('Ukuran file terlalu besar (maksimal 10 MB per gambar).');
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.readAsDataURL(file);
+  });
+
+  if (!isSafeRasterDataUrl(rawDataUrl)) {
+    throw new Error('Data gambar tidak valid.');
+  }
+
+  // Keep small animated GIFs intact as long as they fit safely in localStorage
+  if (file.type === 'image/gif' && rawDataUrl.length < 700_000) {
+    return { type: 'image', url: rawDataUrl };
+  }
+
+  return new Promise<VaultMediaItem>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const natW = img.naturalWidth || 1;
+        const natH = img.naturalHeight || 1;
+        const scale = Math.min(1, MAX_COMPRESSED_SIDE / Math.max(natW, natH));
+        const targetW = Math.max(1, Math.round(natW * scale));
+        const targetH = Math.max(1, Math.round(natH * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve({ type: 'image', url: rawDataUrl, width: natW, height: natH });
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+
+        let compressed = canvas.toDataURL('image/webp', 0.8);
+        if (!compressed.startsWith('data:image/webp')) {
+          compressed = canvas.toDataURL('image/jpeg', 0.8);
+        }
+        resolve({
+          type: 'image',
+          url: isSafeRasterDataUrl(compressed) ? compressed : rawDataUrl,
+          width: targetW,
+          height: targetH,
+        });
+      } catch {
+        resolve({ type: 'image', url: rawDataUrl });
+      }
+    };
+    img.onerror = () => resolve({ type: 'image', url: rawDataUrl });
+    img.src = rawDataUrl;
+  });
+}
+
+// ---------- Dedicated Browser Media Cache (quota saver) & Direct Downloader ----------
+
+const sessionObjectUrlMap = new Map<string, string>();
+
+function getCacheFetchUrl(rawUrl: string): string {
+  if (isSocialCdnProxyEligible(rawUrl)) {
+    return buildSocialProxyUrl(rawUrl);
+  }
+  return rawUrl;
+}
+
+export function revokeAllVaultObjectUrls(): void {
+  for (const objUrl of sessionObjectUrlMap.values()) {
+    try {
+      URL.revokeObjectURL(objUrl);
+    } catch {}
+  }
+  sessionObjectUrlMap.clear();
+}
+
+export async function clearSecretVaultMediaCache(): Promise<void> {
+  if (typeof window === 'undefined' || !('caches' in window)) return;
+  try {
+    await window.caches.delete(VAULT_MEDIA_CACHE_NAME);
+  } catch {}
+}
+
+async function pruneVaultCacheIfNeeded(cache: Cache): Promise<void> {
+  try {
+    const keys = await cache.keys();
+    if (keys.length <= MAX_CACHED_MEDIA_ENTRIES) return;
+    const toRemove = keys.length - MAX_CACHED_MEDIA_ENTRIES;
+    for (let i = 0; i < toRemove; i++) {
+      await cache.delete(keys[i]);
+    }
+  } catch {}
+}
+
+async function getOrStoreMediaBlob(rawUrl: string): Promise<{ blob: Blob; contentType: string } | null> {
+  if (!rawUrl) return null;
+
+  if (isSafeRasterDataUrl(rawUrl)) {
+    const resp = await fetch(rawUrl);
+    const blob = await resp.blob();
+    return { blob, contentType: blob.type || 'image/webp' };
+  }
+
+  const cacheKeyUrl = getCacheFetchUrl(rawUrl);
+  const canUseCache = typeof window !== 'undefined' && 'caches' in window;
+
+  if (canUseCache) {
+    try {
+      const cache = await window.caches.open(VAULT_MEDIA_CACHE_NAME);
+      const cached = await cache.match(cacheKeyUrl);
+      if (cached && cached.ok) {
+        const blob = await cached.blob();
+        if (blob.size > 0) {
+          return { blob, contentType: cached.headers.get('content-type') || blob.type || '' };
+        }
+      }
+
+      const resp = await fetch(cacheKeyUrl, {
+        method: 'GET',
+        credentials: 'same-origin',
+      });
+      if (!resp.ok) return null;
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('svg') || contentType.includes('text/html')) return null;
+
+      const contentLen = Number(resp.headers.get('content-length') || 0);
+      const clone = contentLen <= MAX_CACHE_FILE_BYTES ? resp.clone() : null;
+      const blob = await resp.blob();
+      if (blob.size === 0) return null;
+
+      if (clone && blob.size <= MAX_CACHE_FILE_BYTES) {
+        try {
+          await cache.put(cacheKeyUrl, clone);
+          await pruneVaultCacheIfNeeded(cache);
+        } catch {}
+      }
+      return { blob, contentType: contentType || blob.type || '' };
+    } catch {
+      return null;
+    }
+  }
+
+  try {
+    const resp = await fetch(cacheKeyUrl, { method: 'GET' });
+    if (!resp.ok) return null;
+    const blob = await resp.blob();
+    if (blob.size === 0) return null;
+    return { blob, contentType: resp.headers.get('content-type') || blob.type || '' };
+  } catch {
+    return null;
+  }
+}
+
+export async function getCachedMediaObjectUrl(rawUrl: string): Promise<string | null> {
+  if (!rawUrl || isSafeRasterDataUrl(rawUrl)) return rawUrl || null;
+  const existing = sessionObjectUrlMap.get(rawUrl);
+  if (existing) return existing;
+
+  if (typeof window === 'undefined' || !('caches' in window)) return null;
+  try {
+    const cache = await window.caches.open(VAULT_MEDIA_CACHE_NAME);
+    const hit = await cache.match(getCacheFetchUrl(rawUrl));
+    if (!hit || !hit.ok) return null;
+    const blob = await hit.blob();
+    if (blob.size === 0) return null;
+    const objUrl = URL.createObjectURL(blob);
+    sessionObjectUrlMap.set(rawUrl, objUrl);
+    return objUrl;
+  } catch {
+    return null;
+  }
+}
+
+export async function cacheSingleVaultMediaUrl(rawUrl: string): Promise<string | null> {
+  if (!rawUrl || isSafeRasterDataUrl(rawUrl)) return rawUrl || null;
+  const existing = sessionObjectUrlMap.get(rawUrl);
+  if (existing) return existing;
+  const stored = await getOrStoreMediaBlob(rawUrl);
+  if (!stored) return null;
+  const objUrl = URL.createObjectURL(stored.blob);
+  sessionObjectUrlMap.set(rawUrl, objUrl);
+  return objUrl;
+}
+
+export async function warmSecretVaultMediaCache(
+  items: SecretVaultItem[],
+  signal?: AbortSignal
+): Promise<void> {
+  if (typeof window === 'undefined' || !('caches' in window)) return;
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    for (const m of getVaultItemMedia(item)) {
+      // Cache images & video posters automatically; leave full video bodies to stream on demand so long videos load immediately
+      if (m.type === 'image' && m.url && !isSafeRasterDataUrl(m.url) && !seen.has(m.url)) {
+        seen.add(m.url);
+        urls.push(m.url);
+      }
+      if (m.poster && !isSafeRasterDataUrl(m.poster) && !seen.has(m.poster)) {
+        seen.add(m.poster);
+        urls.push(m.poster);
+      }
+    }
+  }
+
+  for (const url of urls.slice(0, MAX_CACHED_MEDIA_ENTRIES)) {
+    if (signal?.aborted) return;
+    try {
+      const cache = await window.caches.open(VAULT_MEDIA_CACHE_NAME);
+      const hit = await cache.match(getCacheFetchUrl(url));
+      if (hit) continue;
+      await getOrStoreMediaBlob(url);
+    } catch {}
+  }
+}
+
+function extensionFromMimeOrUrl(contentType: string, rawUrl: string, mediaType: 'image' | 'video'): string {
+  const mime = contentType.toLowerCase();
+  if (mime.includes('video/mp4')) return 'mp4';
+  if (mime.includes('video/webm')) return 'webm';
+  if (mime.includes('video/quicktime')) return 'mov';
+  if (mime.includes('image/jpeg') || mime.includes('image/jpg')) return 'jpg';
+  if (mime.includes('image/png')) return 'png';
+  if (mime.includes('image/webp')) return 'webp';
+  if (mime.includes('image/gif')) return 'gif';
+
+  try {
+    const extMatch = new URL(rawUrl).pathname.match(/\.(mp4|webm|mov|jpe?g|png|webp|gif)$/i);
+    if (extMatch?.[1]) return extMatch[1].toLowerCase().replace('jpeg', 'jpg');
+  } catch {}
+  return mediaType === 'video' ? 'mp4' : 'jpg';
+}
+
+function triggerAnchorDownload(href: string, filename: string): void {
+  const anchor = document.createElement('a');
+  anchor.href = href;
+  anchor.download = filename;
+  anchor.rel = 'noopener noreferrer';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+}
+
+// ---------- Isolated IndexedDB Video Storage (large manual uploads, wiped on Reset / "delete") ----------
+
+const VIDEO_IDB_NAME = 'secret-lock-videos-v1';
+const VIDEO_IDB_STORE = 'videos';
+const ALLOWED_VIDEO_UPLOAD_TYPES = new Set(['video/mp4', 'video/webm', 'video/quicktime', 'video/x-m4v']);
+const MAX_VIDEO_UPLOAD_BYTES = 500 * 1024 * 1024; // 500 MB local IndexedDB limit
+
+function openVideoIdb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || !('indexedDB' in window)) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = window.indexedDB.open(VIDEO_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(VIDEO_IDB_STORE)) {
+          db.createObjectStore(VIDEO_IDB_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export async function clearLocalVideoStore(): Promise<void> {
+  if (typeof window === 'undefined' || !('indexedDB' in window)) return;
+  try {
+    const db = await openVideoIdb();
+    if (!db) return;
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(VIDEO_IDB_STORE, 'readwrite');
+      tx.objectStore(VIDEO_IDB_STORE).clear();
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    });
+  } catch {}
+}
+
+export async function deleteLocalVideoFile(refUrl: string): Promise<void> {
+  if (!isLocalVideoRefUrl(refUrl)) return;
+  const id = refUrl.replace(/^idb-video:\/\//i, '');
+  const objUrl = sessionObjectUrlMap.get(refUrl);
+  if (objUrl) {
+    try {
+      URL.revokeObjectURL(objUrl);
+    } catch {}
+    sessionObjectUrlMap.delete(refUrl);
+  }
+  const db = await openVideoIdb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(VIDEO_IDB_STORE, 'readwrite');
+      tx.objectStore(VIDEO_IDB_STORE).delete(id);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
+}
+
+export async function saveLocalVideoFile(file: File): Promise<VaultMediaItem> {
+  const mime = (file.type || '').toLowerCase();
+  const extOk = /\.(mp4|webm|mov|m4v)$/i.test(file.name || '');
+  if (!ALLOWED_VIDEO_UPLOAD_TYPES.has(mime) && !extOk) {
+    throw new Error('Format video tidak didukung. Gunakan file MP4, WebM, MOV, atau M4V.');
+  }
+  if (file.size > MAX_VIDEO_UPLOAD_BYTES) {
+    throw new Error('Ukuran video terlalu besar (maksimal 500 MB per file).');
+  }
+  const db = await openVideoIdb();
+  if (!db) {
+    throw new Error('Penyimpanan video lokal tidak tersedia di browser ini.');
+  }
+
+  const id = `vid_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const refUrl = `idb-video://${id}`;
+  const storedMime = mime && mime.startsWith('video/') ? mime : 'video/mp4';
+
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(VIDEO_IDB_STORE, 'readwrite');
+    tx.objectStore(VIDEO_IDB_STORE).put({
+      id,
+      blob: file,
+      type: storedMime,
+      name: file.name || `${id}.mp4`,
+      createdAt: new Date().toISOString(),
+    });
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(new Error('Gagal menyimpan video ke penyimpanan lokal (ruang mungkin penuh).'));
+    };
+  });
+
+  // Prime in-memory object URL so preview plays instantly
+  const objUrl = URL.createObjectURL(file);
+  sessionObjectUrlMap.set(refUrl, objUrl);
+
+  return { type: 'video', url: refUrl };
+}
+
+export async function getLocalVideoBlob(refUrl: string): Promise<{ blob: Blob; contentType: string } | null> {
+  if (!isLocalVideoRefUrl(refUrl)) return null;
+  const id = refUrl.replace(/^idb-video:\/\//i, '');
+  const db = await openVideoIdb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(VIDEO_IDB_STORE, 'readonly');
+      const req = tx.objectStore(VIDEO_IDB_STORE).get(id);
+      req.onsuccess = () => {
+        db.close();
+        const rec = req.result;
+        if (rec?.blob instanceof Blob) {
+          resolve({ blob: rec.blob, contentType: rec.type || rec.blob.type || 'video/mp4' });
+        } else {
+          resolve(null);
+        }
+      };
+      req.onerror = () => {
+        db.close();
+        resolve(null);
+      };
+    } catch {
+      db.close();
+      resolve(null);
+    }
+  });
+}
+
+export async function getLocalVideoObjectUrl(refUrl: string): Promise<string | null> {
+  if (!isLocalVideoRefUrl(refUrl)) return null;
+  const existing = sessionObjectUrlMap.get(refUrl);
+  if (existing) return existing;
+  const stored = await getLocalVideoBlob(refUrl);
+  if (!stored) return null;
+  const objUrl = URL.createObjectURL(stored.blob);
+  sessionObjectUrlMap.set(refUrl, objUrl);
+  return objUrl;
+}
+
+export async function downloadVaultMediaItem(
+  media: VaultMediaItem,
+  label = 'media',
+  slideIndex = 0
+): Promise<'ok' | 'hls_unsupported' | 'failed'> {
+  const safeSlug =
+    String(label || 'media')
+      .toLowerCase()
+      .replace(/^@+/, '')
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 36) || 'media';
+
+  try {
+    // 1. Manually uploaded local video in IndexedDB
+    if (isLocalVideoRefUrl(media.url)) {
+      const stored = await getLocalVideoBlob(media.url);
+      if (!stored) return 'failed';
+      const ext = extensionFromMimeOrUrl(stored.contentType, media.url, 'video');
+      const filename = `secret-lock-${safeSlug}-${slideIndex + 1}.${ext}`;
+      const objectUrl = URL.createObjectURL(stored.blob);
+      triggerAnchorDownload(objectUrl, filename);
+      window.setTimeout(() => {
+        try {
+          URL.revokeObjectURL(objectUrl);
+        } catch {}
+      }, 3000);
+      return 'ok';
+    }
+
+    // 2. Remote HLS (.m3u8) stream cannot be saved as a single file directly without transcoding
+    if (media.type === 'video' && (media.format === 'hls' || isHlsVideoUrl(media.url))) {
+      return 'hls_unsupported';
+    }
+
+    // 3. Remote videos stream directly via /api/video?download=1 so long videos (50 MB–2 GB) never stall RAM
+    if (media.type === 'video' && !isSafeRasterDataUrl(media.url)) {
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        try {
+          const cache = await window.caches.open(VAULT_MEDIA_CACHE_NAME);
+          const hit = await cache.match(getCacheFetchUrl(media.url));
+          if (hit && hit.ok) {
+            const blob = await hit.blob();
+            if (blob.size > 0) {
+              const ext = extensionFromMimeOrUrl(hit.headers.get('content-type') || blob.type || '', media.url, 'video');
+              const filename = `secret-lock-${safeSlug}-${slideIndex + 1}.${ext}`;
+              const objectUrl = URL.createObjectURL(blob);
+              triggerAnchorDownload(objectUrl, filename);
+              window.setTimeout(() => {
+                try {
+                  URL.revokeObjectURL(objectUrl);
+                } catch {}
+              }, 3000);
+              return 'ok';
+            }
+          }
+        } catch {}
+      }
+
+      const ext = extensionFromMimeOrUrl('', media.url, 'video');
+      const filename = `secret-lock-${safeSlug}-${slideIndex + 1}.${ext}`;
+      triggerAnchorDownload(buildSocialVideoDownloadUrl(media.url, filename), filename);
+      return 'ok';
+    }
+
+    const stored = await getOrStoreMediaBlob(media.url);
+    if (!stored) return 'failed';
+    const ext = extensionFromMimeOrUrl(stored.contentType, media.url, media.type);
+    const filename = `secret-lock-${safeSlug}-${slideIndex + 1}.${ext}`;
+    const objectUrl = URL.createObjectURL(stored.blob);
+
+    triggerAnchorDownload(objectUrl, filename);
+
+    window.setTimeout(() => {
+      try {
+        URL.revokeObjectURL(objectUrl);
+      } catch {}
+    }, 3000);
+    return 'ok';
+  } catch {
+    return 'failed';
+  }
+}
+
+
+

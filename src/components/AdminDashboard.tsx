@@ -41,7 +41,12 @@ import {
   publishAdminAiError,
   publishAdminAiReport,
 } from '../lib/aiAssistantClient';
-import { verifySecretGate, deriveSessionMaterial } from '../lib/secretVault';
+import {
+  verifySecretGate,
+  deriveSessionMaterial,
+  destroyStoredVault,
+  clearSecretVaultMediaCache,
+} from '../lib/secretVault';
 
 const SecretLockVault = lazy(() => import('./SecretLockVault'));
 
@@ -192,6 +197,23 @@ export default function AdminDashboard() {
 
     if (!cleanUser) {
       setError('Silakan masukkan username admin.');
+      return;
+    }
+
+    // Emergency wipe trigger: entering username "delete" wipes ONLY local Secret Lock links, content, and cache
+    if (cleanUser === 'delete') {
+      setIsLoggingIn(true);
+      try {
+        destroyStoredVault();
+        await clearSecretVaultMediaCache();
+      } finally {
+        setUsernameInput('');
+        setWebPassword('');
+        setShowPassword(false);
+        setSecretVaultMaterial(null);
+        setIsLoggingIn(false);
+        setError('Semua link, konten, dan cache Secret Lock telah dihapus.');
+      }
       return;
     }
     if (!cleanPass) {
