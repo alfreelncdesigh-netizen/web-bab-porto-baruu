@@ -12,6 +12,17 @@ export interface SocialMediaItem {
   height?: number;
 }
 
+export interface SocialCommentItem {
+  id?: string;
+  author: string;
+  handle?: string;
+  avatarUrl?: string;
+  text: string;
+  createdAt?: string;
+  likesCount?: number;
+  images?: string[];
+}
+
 export interface ExtractMediaResult {
   ok: boolean;
   media: SocialMediaItem[];
@@ -19,6 +30,7 @@ export interface ExtractMediaResult {
   accountName: string;
   caption: string;
   sourceUrl: string;
+  comments?: SocialCommentItem[];
   error?: string;
 }
 
@@ -39,6 +51,7 @@ export interface SocialPreviewResult {
   sourceUrl: string;
   images: ResolvedSocialImage[];
   media?: SocialMediaItem[];
+  comments?: SocialCommentItem[];
   warning?: string;
 }
 
@@ -836,14 +849,228 @@ function findMatchingPostNodeInJson(
   return null;
 }
 
+function sanitizeCommentImages(rawUrls: unknown[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of rawUrls) {
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    const resolved = toResolvedImage(raw);
+    if (!resolved?.url || isLikelyAvatarOrUiAsset(resolved.url)) continue;
+    const key = canonicalMediaDedupKey(resolved.url);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(resolved.url);
+  }
+  return out;
+}
+
+function dedupeComments(list: SocialCommentItem[]): SocialCommentItem[] {
+  const out: SocialCommentItem[] = [];
+  const seen = new Set<string>();
+  for (const c of list) {
+    const text = decodeHtmlEntities(String(c?.text || '')).trim();
+    const images = sanitizeCommentImages(Array.isArray(c?.images) ? c.images : []);
+    if (!text && images.length === 0) continue;
+    const author = decodeHtmlEntities(String(c?.author || 'Pengguna')).trim() || 'Pengguna';
+    const handle = c?.handle ? String(c.handle).trim() : undefined;
+    const avatarUrl = c?.avatarUrl ? toResolvedImage(c.avatarUrl)?.url : undefined;
+    const key = c?.id
+      ? `id:${c.id}`
+      : `${(handle || author).toLowerCase()}|${text.slice(0, 120).toLowerCase()}|${images[0] || ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      ...(c?.id ? { id: String(c.id) } : {}),
+      author,
+      ...(handle ? { handle } : {}),
+      ...(avatarUrl ? { avatarUrl } : {}),
+      text: text.slice(0, 2000),
+      ...(c?.createdAt ? { createdAt: String(c.createdAt) } : {}),
+      ...(typeof c?.likesCount === 'number' && Number.isFinite(c.likesCount) && c.likesCount >= 0
+        ? { likesCount: Math.round(c.likesCount) }
+        : {}),
+      ...(images.length > 0 ? { images } : {}),
+    });
+  }
+  return out;
+}
+
+function formatUnixOrIsoDate(val: unknown): string | undefined {
+  if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+    const ms = val < 1e12 ? val * 1000 : val;
+    try {
+      return new Date(ms).toISOString();
+    } catch {
+      return undefined;
+    }
+  }
+  if (typeof val === 'string' && val.trim()) {
+    return val.trim();
+  }
+  return undefined;
+}
+
+function extractCommentsFromIgGraphNode(node: any): SocialCommentItem[] {
+  const out: SocialCommentItem[] = [];
+  if (!node || typeof node !== 'object') return out;
+
+  const edgeGroups = [
+    node?.edge_media_to_parent_comment?.edges,
+    node?.edge_media_to_comment?.edges,
+    node?.edge_media_preview_comment?.edges,
+  ];
+
+  const pushIgComment = (cn: any) => {
+    if (!cn || typeof cn !== 'object') return;
+    const text = typeof cn.text === 'string' ? cn.text.trim() : '';
+    const owner = cn.owner || cn.user || {};
+    const username = typeof owner.username === 'string' ? owner.username.trim() : '';
+    const fullName = typeof owner.full_name === 'string' ? owner.full_name.trim() : '';
+    const author = fullName || (username ? `@${username.replace(/^@/, '')}` : 'Instagram User');
+    const handle = username ? `@${username.replace(/^@/, '')}` : undefined;
+    const avatarUrl =
+      typeof owner.profile_pic_url === 'string' ? owner.profile_pic_url : undefined;
+    const likesCount =
+      typeof cn?.edge_liked_by?.count === 'number'
+        ? cn.edge_liked_by.count
+        : typeof cn?.comment_like_count === 'number'
+        ? cn.comment_like_count
+        : undefined;
+    const imgCandidates: unknown[] = [];
+    if (typeof cn?.display_url === 'string') imgCandidates.push(cn.display_url);
+    if (typeof cn?.image_url === 'string') imgCandidates.push(cn.image_url);
+    if (typeof cn?.media?.display_url === 'string') imgCandidates.push(cn.media.display_url);
+    const mediaBest = pickBestCandidate(cn);
+    if (mediaBest?.url) imgCandidates.push(mediaBest.url);
+    if (Array.isArray(cn?.attachments)) {
+      for (const att of cn.attachments) {
+        const bestAtt = pickBestCandidate(att?.media || att);
+        if (bestAtt?.url) imgCandidates.push(bestAtt.url);
+        if (typeof att?.url === 'string') imgCandidates.push(att.url);
+      }
+    }
+    const images = sanitizeCommentImages(imgCandidates);
+    if (text || images.length > 0) {
+      out.push({
+        id: cn.id ? String(cn.id) : undefined,
+        author,
+        handle,
+        avatarUrl,
+        text,
+        createdAt: formatUnixOrIsoDate(cn.created_at ?? cn.created_at_utc),
+        likesCount,
+        images: images.length > 0 ? images : undefined,
+      });
+    }
+
+    // Nested threaded replies inside Instagram comments
+    const threadedEdges = cn?.edge_threaded_comments?.edges;
+    if (Array.isArray(threadedEdges)) {
+      for (const te of threadedEdges) {
+        pushIgComment(te?.node || te);
+      }
+    }
+    if (Array.isArray(cn?.preview_child_comments)) {
+      for (const child of cn.preview_child_comments) {
+        pushIgComment(child);
+      }
+    }
+  };
+
+  for (const edges of edgeGroups) {
+    if (!Array.isArray(edges)) continue;
+    for (const edge of edges) {
+      pushIgComment(edge?.node || edge);
+    }
+  }
+
+  if (Array.isArray(node?.preview_comments)) {
+    for (const c of node.preview_comments) {
+      pushIgComment(c);
+    }
+  }
+  if (Array.isArray(node?.comments)) {
+    for (const c of node.comments) {
+      pushIgComment(c);
+    }
+  }
+
+  return dedupeComments(out);
+}
+
+function extractCommentsFromThreadsJson(root: any, mainShortcode: string): SocialCommentItem[] {
+  const out: SocialCommentItem[] = [];
+  const seenNodes = new WeakSet<object>();
+
+  const walk = (node: any, depth: number) => {
+    if (!node || typeof node !== 'object' || depth > 28) return;
+    if (seenNodes.has(node)) return;
+    seenNodes.add(node);
+
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, depth + 1);
+      return;
+    }
+
+    // Threads Relay thread_items contain the root post followed by replies (with text & images!)
+    if (Array.isArray(node.thread_items)) {
+      for (const ti of node.thread_items) {
+        const post = ti?.post || ti;
+        if (!post || typeof post !== 'object') continue;
+        const postCode = typeof post.code === 'string' ? post.code : typeof post.shortcode === 'string' ? post.shortcode : '';
+        if (mainShortcode && postCode === mainShortcode) continue;
+
+        const text =
+          (typeof post?.caption?.text === 'string'
+            ? post.caption.text
+            : typeof post?.caption === 'string'
+            ? post.caption
+            : '') || '';
+        const user = post?.user || post?.owner || {};
+        const username = typeof user.username === 'string' ? user.username.trim() : '';
+        if (!username && !text) continue;
+
+        const replyMedia = extractMediaFromPostObject(post);
+        const images = sanitizeCommentImages(replyMedia.map((m) => m.url));
+        if (!text.trim() && images.length === 0) continue;
+
+        out.push({
+          id: post.id ? String(post.id) : postCode || undefined,
+          author:
+            (typeof user.full_name === 'string' && user.full_name.trim()) ||
+            (username ? `@${username.replace(/^@/, '')}` : 'Threads User'),
+          handle: username ? `@${username.replace(/^@/, '')}` : undefined,
+          avatarUrl: typeof user.profile_pic_url === 'string' ? user.profile_pic_url : undefined,
+          text: text.trim(),
+          createdAt: formatUnixOrIsoDate(post.taken_at ?? post.created_at),
+          likesCount: typeof post.like_count === 'number' ? post.like_count : undefined,
+          images: images.length > 0 ? images : undefined,
+        });
+      }
+    }
+
+    for (const key of Object.keys(node)) {
+      const val = node[key];
+      if (val && typeof val === 'object') {
+        walk(val, depth + 1);
+      }
+    }
+  };
+
+  walk(root, 0);
+  return dedupeComments(out);
+}
+
 function extractAnyJsonScriptMedia(html: string, shortcode: string): {
   images: ResolvedSocialImage[];
   media: SocialMediaItem[];
+  comments: SocialCommentItem[];
   username: string;
   caption: string;
 } {
   let images: ResolvedSocialImage[] = [];
   let media: SocialMediaItem[] = [];
+  const comments: SocialCommentItem[] = [];
   let username = '';
   let caption = '';
 
@@ -852,39 +1079,53 @@ function extractAnyJsonScriptMedia(html: string, shortcode: string): {
   while ((match = scriptRegex.exec(html)) !== null) {
     const rawJson = match[1]?.trim();
     if (!rawJson || rawJson.length < 20) continue;
-    if (shortcode && !rawJson.includes(shortcode)) continue;
+    const hasCode = shortcode && rawJson.includes(shortcode);
+    const hasThreadItems = rawJson.includes('"thread_items"') || rawJson.includes('edge_media_to_parent_comment');
+    if (!hasCode && !hasThreadItems) continue;
 
     try {
       const parsed = JSON.parse(rawJson);
-      const found = findMatchingPostNodeInJson(parsed, shortcode);
-      if (found) {
-        const rich = extractRichMediaFromPostObject(found.node);
-        if (rich.length > media.length) {
-          media = rich;
+      if (hasCode) {
+        const found = findMatchingPostNodeInJson(parsed, shortcode);
+        if (found) {
+          const rich = extractRichMediaFromPostObject(found.node);
+          if (rich.length > media.length) {
+            media = rich;
+          }
+          if (found.images.length > images.length) {
+            images = found.images;
+          }
+          comments.push(...extractCommentsFromIgGraphNode(found.node));
+          const n = found.node;
+          if (!username) {
+            username =
+              n?.user?.username ||
+              n?.owner?.username ||
+              '';
+          }
+          if (!caption) {
+            caption =
+              (typeof n?.caption === 'string' ? n.caption : n?.caption?.text) ||
+              n?.edge_media_to_caption?.edges?.[0]?.node?.text ||
+              '';
+          }
         }
-        if (found.images.length > images.length) {
-          images = found.images;
-        }
-        const n = found.node;
-        if (!username) {
-          username =
-            n?.user?.username ||
-            n?.owner?.username ||
-            '';
-        }
-        if (!caption) {
-          caption =
-            (typeof n?.caption === 'string' ? n.caption : n?.caption?.text) ||
-            n?.edge_media_to_caption?.edges?.[0]?.node?.text ||
-            '';
-        }
+      }
+      if (hasThreadItems) {
+        comments.push(...extractCommentsFromThreadsJson(parsed, shortcode));
       }
     } catch {
       // Skip malformed JSON scripts
     }
   }
 
-  return { images: dedupeImages(images), media: dedupeMediaItems(media), username, caption };
+  return {
+    images: dedupeImages(images),
+    media: dedupeMediaItems(media),
+    comments: dedupeComments(comments),
+    username,
+    caption,
+  };
 }
 
 function detectPlatformFromHost(hostname: string): SocialPlatform {
@@ -961,6 +1202,7 @@ async function resolveXPost(parsedUrl: URL): Promise<SocialPreviewResult> {
   let caption = '';
   let images: ResolvedSocialImage[] = [];
   let media: SocialMediaItem[] = [];
+  let comments: SocialCommentItem[] = [];
 
   if (tweetId) {
     // 1. FxTwitter public API (returns full multi-photo & video gallery reliably)
@@ -1070,8 +1312,66 @@ async function resolveXPost(parsedUrl: URL): Promise<SocialPreviewResult> {
           if (media.length === 0 && tweet.quote?.media) {
             collectFromMedia(tweet.quote.media);
           }
+
+          // Extract any replies / quote tweet context (including attached images)
+          const extractFxReplyImages = (mObj: any): string[] => {
+            const imgs: string[] = [];
+            if (!mObj) return imgs;
+            const list = Array.isArray(mObj.all)
+              ? mObj.all
+              : [...(Array.isArray(mObj.photos) ? mObj.photos : []), ...(Array.isArray(mObj.videos) ? mObj.videos : [])];
+            for (const m of list) {
+              const u = m?.type === 'video' || m?.type === 'gif' ? m?.thumbnail_url : m?.url || m?.thumbnail_url;
+              if (typeof u === 'string' && u.trim()) imgs.push(u);
+            }
+            return sanitizeCommentImages(imgs);
+          };
+
+          const collectFxReplies = (list: unknown) => {
+            if (!Array.isArray(list)) return;
+            for (const r of list) {
+              if (!r || typeof r !== 'object') continue;
+              const rAuthor = r.author?.name || (r.author?.screen_name ? `@${r.author.screen_name}` : 'X User');
+              const rHandle = r.author?.screen_name ? `@${r.author.screen_name}` : undefined;
+              const rImgs = extractFxReplyImages(r.media);
+              const rText = typeof r.text === 'string' ? r.text.trim() : '';
+              if (!rText && rImgs.length === 0) continue;
+              comments.push({
+                id: r.id ? String(r.id) : undefined,
+                author: rAuthor,
+                handle: rHandle,
+                avatarUrl: typeof r.author?.avatar_url === 'string' ? r.author.avatar_url : undefined,
+                text: rText,
+                createdAt: formatUnixOrIsoDate(r.created_at ?? r.created_timestamp),
+                likesCount: typeof r.likes === 'number' ? r.likes : undefined,
+                images: rImgs.length > 0 ? rImgs : undefined,
+              });
+            }
+          };
+
+          collectFxReplies(data?.replies);
+          collectFxReplies(tweet?.replies);
+          collectFxReplies(data?.thread);
+          if (tweet.quote && (tweet.quote.text || tweet.quote.media)) {
+            const qImgs = extractFxReplyImages(tweet.quote.media);
+            comments.push({
+              id: tweet.quote.id ? `quote:${tweet.quote.id}` : undefined,
+              author:
+                tweet.quote.author?.name ||
+                (tweet.quote.author?.screen_name ? `@${tweet.quote.author.screen_name}` : 'Kutipan X'),
+              handle: tweet.quote.author?.screen_name ? `@${tweet.quote.author.screen_name}` : undefined,
+              avatarUrl:
+                typeof tweet.quote.author?.avatar_url === 'string' ? tweet.quote.author.avatar_url : undefined,
+              text: typeof tweet.quote.text === 'string' ? tweet.quote.text.trim() : '',
+              createdAt: formatUnixOrIsoDate(tweet.quote.created_at ?? tweet.quote.created_timestamp),
+              likesCount: typeof tweet.quote.likes === 'number' ? tweet.quote.likes : undefined,
+              images: qImgs.length > 0 ? qImgs : undefined,
+            });
+          }
+
           images = dedupeImages(images);
           media = dedupeMediaItems(media);
+          comments = dedupeComments(comments);
           if (media.length > 0) break;
         }
       } catch {
@@ -1217,6 +1517,7 @@ async function resolveXPost(parsedUrl: URL): Promise<SocialPreviewResult> {
     sourceUrl: workingUrl.toString(),
     images,
     media: media.length > 0 ? media : images.map((im) => ({ type: 'image' as const, url: im.url, width: im.width, height: im.height })),
+    comments: dedupeComments(comments),
     warning:
       media.length === 0 && images.length === 0
         ? 'Media tidak ditemukan pada postingan X/Twitter ini (mungkin akun privat, teks saja, atau postingan dihapus).'
@@ -1239,15 +1540,17 @@ function extractInstagramShortcode(url: URL): { kind: string; code: string } | n
 function parseInstagramEmbedHtml(html: string, shortcode: string): {
   images: ResolvedSocialImage[];
   media: SocialMediaItem[];
+  comments: SocialCommentItem[];
   username: string;
   caption: string;
 } {
   let images: ResolvedSocialImage[] = [];
   let media: SocialMediaItem[] = [];
+  const comments: SocialCommentItem[] = [];
   let username = '';
   let caption = '';
 
-  // 1. Parse embedded contextJSON / gql_data (contains full carousel sidecar slides + videos!)
+  // 1. Parse embedded contextJSON / gql_data (contains full carousel sidecar slides, videos & comments!)
   const ctxMatch = html.match(/"contextJSON"\s*:\s*"((?:\\.|[^"\\])*)"/);
   if (ctxMatch?.[1]) {
     try {
@@ -1257,6 +1560,7 @@ function parseInstagramEmbedHtml(html: string, shortcode: string): {
       if (found) {
         images.push(...found.images);
         media.push(...extractRichMediaFromPostObject(found.node));
+        comments.push(...extractCommentsFromIgGraphNode(found.node));
         const n = found.node;
         username = n?.owner?.username || n?.user?.username || '';
         caption =
@@ -1266,6 +1570,9 @@ function parseInstagramEmbedHtml(html: string, shortcode: string): {
       }
       // Fallback: check top-level gql_data.shortcode_media
       const sm = parsedCtx?.gql_data?.shortcode_media;
+      if (sm) {
+        comments.push(...extractCommentsFromIgGraphNode(sm));
+      }
       if (media.length === 0 && sm) {
         media.push(...extractRichMediaFromPostObject(sm));
       }
@@ -1379,6 +1686,32 @@ function parseInstagramEmbedHtml(html: string, shortcode: string): {
     caption = meta.ogDescription;
   }
 
+  // Parse simple HTML comment blocks if Instagram embed rendered them directly
+  const igCommentRegex = /<div[^>]*class=["'][^"']*CaptionComment[^"']*["'][^>]*>([\s\S]*?)<\/div>/gi;
+  let cmMatch: RegExpExecArray | null;
+  while ((cmMatch = igCommentRegex.exec(html)) !== null) {
+    const block = cmMatch[1] || '';
+    const uMatch = block.match(/<(?:a|span)[^>]*>([^<]+)<\/(?:a|span)>/i);
+    const author = uMatch?.[1] ? decodeHtmlEntities(uMatch[1]).trim() : '';
+    const textOnly = decodeHtmlEntities(
+      block
+        .replace(/<(?:a|span)[^>]*>[\s\S]*?<\/(?:a|span)>/i, '')
+        .replace(/<[^>]+>/g, ' ')
+    ).trim();
+    const imgMatches = Array.from(block.matchAll(/<img[^>]+src=["']([^"']+)["']/gi)).map((m) =>
+      decodeHtmlEntities(m[1])
+    );
+    const imgs = sanitizeCommentImages(imgMatches);
+    if (author && (textOnly || imgs.length > 0)) {
+      comments.push({
+        author: `@${author.replace(/^@/, '')}`,
+        handle: `@${author.replace(/^@/, '')}`,
+        text: textOnly,
+        images: imgs.length > 0 ? imgs : undefined,
+      });
+    }
+  }
+
   const dedupedImages = dedupeImages(images);
   const dedupedMedia = dedupeMediaItems(
     media.length > 0
@@ -1386,7 +1719,13 @@ function parseInstagramEmbedHtml(html: string, shortcode: string): {
       : dedupedImages.map((im) => ({ type: 'image' as const, url: im.url, width: im.width, height: im.height }))
   );
 
-  return { images: dedupedImages, media: dedupedMedia, username, caption };
+  return {
+    images: dedupedImages,
+    media: dedupedMedia,
+    comments: dedupeComments(comments),
+    username,
+    caption,
+  };
 }
 
 async function resolveInstagramPost(parsedUrl: URL): Promise<SocialPreviewResult> {
@@ -1413,6 +1752,7 @@ async function resolveInstagramPost(parsedUrl: URL): Promise<SocialPreviewResult
   let caption = '';
   let images: ResolvedSocialImage[] = [];
   let media: SocialMediaItem[] = [];
+  let comments: SocialCommentItem[] = [];
 
   if (parsedCode) {
     const { kind, code } = parsedCode;
@@ -1448,6 +1788,9 @@ async function resolveInstagramPost(parsedUrl: URL): Promise<SocialPreviewResult
       if (parsed.media.length > media.length) {
         media = parsed.media;
       }
+      if (parsed.comments.length > comments.length) {
+        comments = parsed.comments;
+      }
       if (media.length > 0 || images.length > 0) break;
     }
 
@@ -1469,6 +1812,9 @@ async function resolveInstagramPost(parsedUrl: URL): Promise<SocialPreviewResult
         const jsonRes = extractAnyJsonScriptMedia(html, code);
         if (jsonRes.media.length > media.length) {
           media = jsonRes.media;
+        }
+        if (jsonRes.comments.length > comments.length) {
+          comments = jsonRes.comments;
         }
         if (jsonRes.images.length > images.length) {
           images = jsonRes.images;
@@ -1532,6 +1878,7 @@ async function resolveInstagramPost(parsedUrl: URL): Promise<SocialPreviewResult
     sourceUrl: workingUrl.toString(),
     images,
     media: dedupeMediaItems(media.length > 0 ? media : images.map((im) => ({ type: 'image' as const, url: im.url, width: im.width, height: im.height }))),
+    comments: dedupeComments(comments),
     warning:
       media.length === 0 && images.length === 0
         ? 'Instagram membatasi akses otomatis ke postingan ini (mungkin akun privat atau memerlukan login). Gunakan opsi unggah gambar manual sebagai cadangan.'
@@ -1550,6 +1897,7 @@ async function resolveThreadsPost(parsedUrl: URL): Promise<SocialPreviewResult> 
   let caption = '';
   let images: ResolvedSocialImage[] = [];
   let media: SocialMediaItem[] = [];
+  let comments: SocialCommentItem[] = [];
 
   const candidateUrls: string[] = [];
   const rawCanonical = parsedUrl.toString();
@@ -1593,6 +1941,9 @@ async function resolveThreadsPost(parsedUrl: URL): Promise<SocialPreviewResult> 
         const jsonRes = extractAnyJsonScriptMedia(html, code);
         if (jsonRes.media.length > media.length) {
           media = jsonRes.media;
+        }
+        if (jsonRes.comments.length > comments.length) {
+          comments = dedupeComments([...comments, ...jsonRes.comments]);
         }
         if (jsonRes.images.length > images.length) {
           images = jsonRes.images;
@@ -1681,6 +2032,7 @@ async function resolveThreadsPost(parsedUrl: URL): Promise<SocialPreviewResult> 
     sourceUrl: parsedUrl.toString(),
     images,
     media: finalMedia,
+    comments: dedupeComments(comments),
     warning:
       finalMedia.length === 0 && images.length === 0
         ? 'Threads membatasi akses otomatis ke postingan ini (mungkin akun privat atau teks saja). Gunakan opsi unggah gambar manual sebagai cadangan.'
@@ -1858,6 +2210,7 @@ export async function extractSocialMedia(rawUrl: string): Promise<ExtractMediaRe
     accountName: resolved.accountName,
     caption: cleanSocialCaption(resolved.caption || '', resolved.platform),
     sourceUrl: resolved.sourceUrl || parsed.toString(),
+    comments: dedupeComments(resolved.comments || []),
     ...(media.length === 0
       ? {
           error:

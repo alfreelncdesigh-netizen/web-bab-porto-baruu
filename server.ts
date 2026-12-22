@@ -14,14 +14,9 @@ import siteSettingsHandler from './api/site-settings';
 import blogsHandler from './api/blogs';
 import messagesHandler from './api/messages';
 import quickFilterHandler from './api/quick-filter';
-import ordersHandler from './api/orders';
 import mediaCacheHandler from './api/media-cache';
 import ogImageHandler from './api/og-image';
-import socialPreviewHandler from './api/social-preview';
 import extractHandler from './api/extract';
-import imgHandler from './api/img';
-import videoHandler from './api/video';
-import hlsHandler from './api/hls';
 import {
   applyHotlinkProtectionHeaders,
   evaluateHotlinkRequest,
@@ -1166,6 +1161,16 @@ app.all('/api/stats', (req: Request, res: Response): void => {
   void statsHandler(req as any, res);
 });
 
+app.all('/api/otp', (req: Request, res: Response): void => {
+  req.query = { ...(req.query || {}), resource: 'otp', action: String(req.query?.action || 'status') };
+  void statsHandler(req as any, res);
+});
+
+app.all('/api/otp/:action', (req: Request, res: Response): void => {
+  req.query = { ...(req.query || {}), resource: 'otp', action: req.params.action };
+  void statsHandler(req as any, res);
+});
+
 app.all('/api/portfolio', (req: Request, res: Response): void => {
   void portfolioHandler(req as any, res);
 });
@@ -1231,12 +1236,13 @@ app.all('/api/blog-comments/:blogId', (req: Request, res: Response): void => {
 });
 
 app.all('/api/orders', (req: Request, res: Response): void => {
-  void ordersHandler(req as any, res);
+  req.query = { ...(req.query || {}), resource: 'orders' };
+  void messagesHandler(req as any, res);
 });
 
 app.all('/api/orders/:id', (req: Request, res: Response): void => {
-  req.query = { ...(req.query || {}), id: req.params.id };
-  void ordersHandler(req as any, res);
+  req.query = { ...(req.query || {}), resource: 'orders', id: req.params.id };
+  void messagesHandler(req as any, res);
 });
 
 app.all('/api/media-cache', (req: Request, res: Response): void => {
@@ -1248,7 +1254,8 @@ app.all('/api/og-image', (req: Request, res: Response): void => {
 });
 
 app.all('/api/social-preview', (req: Request, res: Response): void => {
-  void socialPreviewHandler(req as any, res);
+  req.query = { ...(req.query || {}), mode: 'preview' };
+  void extractHandler(req as any, res);
 });
 
 app.all('/api/extract', (req: Request, res: Response): void => {
@@ -1256,15 +1263,18 @@ app.all('/api/extract', (req: Request, res: Response): void => {
 });
 
 app.all('/api/img', (req: Request, res: Response): void => {
-  void imgHandler(req as any, res);
+  req.query = { ...(req.query || {}), mode: 'img' };
+  void extractHandler(req as any, res);
 });
 
 app.all('/api/video', (req: Request, res: Response): void => {
-  void videoHandler(req as any, res);
+  req.query = { ...(req.query || {}), mode: 'video' };
+  void extractHandler(req as any, res);
 });
 
 app.all('/api/hls', (req: Request, res: Response): void => {
-  void hlsHandler(req as any, res);
+  req.query = { ...(req.query || {}), mode: 'hls' };
+  void extractHandler(req as any, res);
 });
 
 app.get('/og/hero/:version', (req: Request, res: Response): void => {

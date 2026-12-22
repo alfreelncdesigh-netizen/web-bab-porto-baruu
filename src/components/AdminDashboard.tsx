@@ -635,6 +635,9 @@ export default function AdminDashboard() {
                   onChange={(e) => setUsernameInput(e.target.value)}
                   placeholder="Masukkan username"
                   autoComplete="off"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   data-lpignore="true"
                   data-1p-ignore="true"
                   data-bwignore="true"
@@ -656,6 +659,9 @@ export default function AdminDashboard() {
                     onChange={(e) => setWebPassword(e.target.value)}
                     placeholder="Masukkan kata sandi"
                     autoComplete="new-password"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     data-lpignore="true"
                     data-1p-ignore="true"
                     data-bwignore="true"

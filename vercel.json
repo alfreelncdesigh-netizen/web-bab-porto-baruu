@@ -25,9 +25,6 @@
     "api/messages.ts": {
       "includeFiles": "{messages-storage.json,firebase-applet-config.json}"
     },
-    "api/orders.ts": {
-      "includeFiles": "{firebase-applet-config.json}"
-    },
     "api/stats.ts": {
       "includeFiles": "{firebase-applet-config.json}"
     },
@@ -43,6 +40,30 @@
     {
       "source": "/api/blog-comments/:blogId",
       "destination": "/api/blogs?resource=comments&blogId=:blogId"
+    },
+    {
+      "source": "/api/orders",
+      "destination": "/api/messages?resource=orders"
+    },
+    {
+      "source": "/api/orders/:id",
+      "destination": "/api/messages?resource=orders&id=:id"
+    },
+    {
+      "source": "/api/social-preview",
+      "destination": "/api/extract?mode=preview"
+    },
+    {
+      "source": "/api/img",
+      "destination": "/api/extract?mode=img"
+    },
+    {
+      "source": "/api/video",
+      "destination": "/api/extract?mode=video"
+    },
+    {
+      "source": "/api/hls",
+      "destination": "/api/extract?mode=hls"
     },
     {
       "source": "/api/cv",
@@ -67,6 +88,14 @@
     {
       "source": "/api/ai-assistant",
       "destination": "/api/quick-filter?resource=ai-assistant"
+    },
+    {
+      "source": "/api/otp",
+      "destination": "/api/stats?resource=otp&action=status"
+    },
+    {
+      "source": "/api/otp/:action",
+      "destination": "/api/stats?resource=otp&action=:action"
     },
     {
       "source": "/api/(.*)",

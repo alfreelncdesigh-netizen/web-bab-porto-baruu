@@ -12,6 +12,17 @@ export interface VaultMediaItem {
   height?: number;
 }
 
+export interface VaultCommentItem {
+  id?: string;
+  author: string;
+  handle?: string;
+  avatarUrl?: string;
+  text: string;
+  createdAt?: string;
+  likesCount?: number;
+  images?: string[];
+}
+
 export interface SecretVaultItem {
   id: string;
   imageUrl: string;
@@ -25,6 +36,8 @@ export interface SecretVaultItem {
   caption?: string;
   category?: string;
   note: string;
+  comments?: VaultCommentItem[];
+  videoFailed?: boolean;
   createdAt: string;
 }
 
@@ -44,8 +57,9 @@ interface EncryptedEnvelope {
 
 const VAULT_STORAGE_KEY = '__sl_v1_blob';
 const VAULT_LINKS_STORAGE_KEY = '__sl_v1_links';
+const VAULT_PENDING_TOTP_KEY = '__sl_v1_pending_totp';
 const VAULT_MEDIA_CACHE_NAME = 'secret-lock-media-v1';
-const MAX_CACHED_MEDIA_ENTRIES = 60;
+const MAX_CACHED_MEDIA_ENTRIES = 120;
 const MAX_CACHE_FILE_BYTES = 30 * 1024 * 1024; // 30 MB per media file
 export const SECRET_LOCK_TOTP_ACCOUNT = 'alfreelnc.desigh@gmail.com';
 const GATE_SALT = 'sl_v1_9a4f7c2e8b1d';
@@ -197,10 +211,64 @@ export async function loadEncryptedVault(material: string): Promise<SecretVaultP
   }
 }
 
+async function decryptJsonEnvelope<T>(material: string, raw: string | null): Promise<T | null> {
+  if (!raw) return null;
+  try {
+    const envelope = JSON.parse(raw) as EncryptedEnvelope;
+    if (!envelope || envelope.v !== 1 || !envelope.s || !envelope.iv || !envelope.ct) return null;
+    const salt = base64ToBytes(envelope.s);
+    const iv = base64ToBytes(envelope.iv);
+    const ct = base64ToBytes(envelope.ct);
+    const key = await deriveAesKey(material, salt);
+    const decrypted = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: iv as unknown as BufferSource },
+      key,
+      ct as unknown as BufferSource
+    );
+    return JSON.parse(new TextDecoder().decode(decrypted)) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function savePendingTotpSecret(material: string, secretBase32: string): Promise<void> {
+  const normalized = normalizeTotpSecretBase32(secretBase32);
+  if (!isValidTotpSecretBase32(normalized)) return;
+  try {
+    const serialized = await encryptJsonEnvelope(material, {
+      version: 1,
+      secret: normalized,
+      createdAt: new Date().toISOString(),
+    });
+    window.localStorage.setItem(VAULT_PENDING_TOTP_KEY, serialized);
+  } catch {}
+}
+
+export async function loadPendingTotpSecret(material: string): Promise<string | null> {
+  try {
+    const parsed = await decryptJsonEnvelope<{ version?: number; secret?: string }>(
+      material,
+      window.localStorage.getItem(VAULT_PENDING_TOTP_KEY)
+    );
+    if (!parsed || typeof parsed.secret !== 'string') return null;
+    const normalized = normalizeTotpSecretBase32(parsed.secret);
+    return isValidTotpSecretBase32(normalized) ? normalized : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingTotpSecret(): void {
+  try {
+    window.localStorage.removeItem(VAULT_PENDING_TOTP_KEY);
+  } catch {}
+}
+
 export function destroyStoredVault(): void {
   try {
     window.localStorage.removeItem(VAULT_STORAGE_KEY);
     window.localStorage.removeItem(VAULT_LINKS_STORAGE_KEY);
+    window.localStorage.removeItem(VAULT_PENDING_TOTP_KEY);
   } catch {}
   revokeAllVaultObjectUrls();
   void clearSecretVaultMediaCache();
@@ -228,8 +296,24 @@ export function generateTotpSecretBase32(byteLength = 20): string {
   return out;
 }
 
+export function normalizeTotpSecretBase32(raw: string): string {
+  return String(raw || '')
+    .toUpperCase()
+    .replace(/[^A-Z2-7]/g, '');
+}
+
+export function isValidTotpSecretBase32(raw: string): boolean {
+  const clean = normalizeTotpSecretBase32(raw);
+  return clean.length >= 16 && clean.length <= 128;
+}
+
+export function formatTotpSecretGroups(raw: string): string {
+  const clean = normalizeTotpSecretBase32(raw);
+  return clean.replace(/(.{4})(?=.)/g, '$1 ');
+}
+
 function base32ToBytes(b32: string): Uint8Array {
-  const clean = b32.toUpperCase().replace(/[^A-Z2-7]/g, '');
+  const clean = normalizeTotpSecretBase32(b32);
   let bits = 0;
   let value = 0;
   const out: number[] = [];
@@ -274,12 +358,41 @@ async function computeTotpAtCounter(secretBase32: string, counter: number): Prom
   return String(code % 1_000_000).padStart(6, '0');
 }
 
-export async function verifyTotpCode(secretBase32: string, inputCode: string, windowSteps = 1): Promise<boolean> {
-  const clean = inputCode.replace(/\D/g, '');
-  if (clean.length !== 6 || !secretBase32) return false;
-  const currentCounter = Math.floor(Date.now() / 1000 / 30);
+export function computeTotpRemainingSeconds(nowMs = Date.now()): number {
+  return 30 - (Math.floor(nowMs / 1000) % 30);
+}
+
+export async function getTotpClockOffsetMs(): Promise<number | null> {
+  try {
+    const reqStart = Date.now();
+    const resp = await fetch('/api/health', {
+      method: 'HEAD',
+      cache: 'no-store',
+    });
+    const reqEnd = Date.now();
+    const dateHeader = resp.headers.get('date');
+    if (!dateHeader) return null;
+    const serverMs = Date.parse(dateHeader);
+    if (!Number.isFinite(serverMs)) return null;
+    const midpoint = Math.round((reqStart + reqEnd) / 2);
+    return serverMs - midpoint;
+  } catch {
+    return null;
+  }
+}
+
+export async function verifyTotpCode(
+  secretBase32: string,
+  inputCode: string,
+  windowSteps = 2,
+  nowMs = Date.now()
+): Promise<boolean> {
+  const normalizedSecret = normalizeTotpSecretBase32(secretBase32);
+  const clean = String(inputCode || '').replace(/\D/g, '');
+  if (clean.length !== 6 || !isValidTotpSecretBase32(normalizedSecret)) return false;
+  const currentCounter = Math.floor(nowMs / 1000 / 30);
   for (let offset = -windowSteps; offset <= windowSteps; offset++) {
-    const candidate = await computeTotpAtCounter(secretBase32, currentCounter + offset);
+    const candidate = await computeTotpAtCounter(normalizedSecret, currentCounter + offset);
     if (timingSafeEqualHex(candidate, clean)) return true;
   }
   return false;
@@ -290,9 +403,10 @@ export function buildOtpAuthUri(
   label = SECRET_LOCK_TOTP_ACCOUNT,
   issuer = 'SecretLock'
 ): string {
-  const encLabel = encodeURIComponent(`${issuer}:${label}`);
+  const cleanSecret = normalizeTotpSecretBase32(secretBase32);
   const encIssuer = encodeURIComponent(issuer);
-  return `otpauth://totp/${encLabel}?secret=${encodeURIComponent(secretBase32)}&issuer=${encIssuer}&algorithm=SHA1&digits=6&period=30`;
+  const encAccount = encodeURIComponent(label);
+  return `otpauth://totp/${encIssuer}:${encAccount}?secret=${encodeURIComponent(cleanSecret)}&issuer=${encIssuer}&algorithm=SHA1&digits=6&period=30`;
 }
 
 // ---------- Safe External URL Validation & Social Source Detection ----------
@@ -450,6 +564,7 @@ export interface ExtractSocialMediaResponse {
   accountName: string;
   caption: string;
   sourceUrl: string;
+  comments?: VaultCommentItem[];
   error?: string;
 }
 
@@ -715,6 +830,7 @@ export async function extractSocialPostMedia(
       accountName: parsedBody.accountName || parseSocialSourceUrl(safe)?.accountName || '',
       caption: typeof parsedBody.caption === 'string' ? parsedBody.caption.trim() : '',
       sourceUrl: parsedBody.sourceUrl || safe,
+      comments: Array.isArray(parsedBody.comments) ? parsedBody.comments : [],
       ...(parsedBody.error ? { error: parsedBody.error } : {}),
     };
   }

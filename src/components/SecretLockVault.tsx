@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -19,7 +20,7 @@ import {
   Copy,
   Check,
   Trash2,
-  Edit3,
+  Pencil,
   Search,
   RotateCcw,
   KeyRound,
@@ -38,26 +39,30 @@ import {
   Download,
   Film,
   Image as ImageIcon,
+  MessageCircle,
+  Heart,
+  Link2,
 } from 'lucide-react';
 import Hls from 'hls.js';
 import {
   type SecretVaultItem,
   type SocialPlatform,
+  type VaultCommentItem,
   type VaultMediaItem,
-  SECRET_LOCK_TOTP_ACCOUNT,
-  buildOtpAuthUri,
   buildSocialHlsProxyUrl,
   buildSocialProxyUrl,
   buildSocialVideoProxyUrl,
   cacheSingleVaultMediaUrl,
+  clearPendingTotpSecret,
   compressUploadedImageFile,
+  computeTotpRemainingSeconds,
   deleteLocalVideoFile,
   destroyStoredVault,
   downloadVaultMediaItem,
   extractSocialPostMedia,
-  generateTotpSecretBase32,
   getCachedMediaObjectUrl,
   getLocalVideoObjectUrl,
+  getTotpClockOffsetMs,
   getVaultItemMedia,
   isAllowedSocialExtractUrl,
   isDirectVideoUrl,
@@ -73,7 +78,6 @@ import {
   sanitizeExternalUrl,
   saveEncryptedVault,
   saveLocalVideoFile,
-  verifyTotpCode,
   warmSecretVaultMediaCache,
 } from '../lib/secretVault';
 
@@ -127,6 +131,7 @@ const VaultSlideMedia = ({
   isDownloaded = false,
   onDimensions,
   onExpiredOrBroken,
+  onPlaybackFailed,
 }: {
   item: VaultMediaItem;
   alt: string;
@@ -144,6 +149,7 @@ const VaultSlideMedia = ({
   isDownloaded?: boolean;
   onDimensions?: (width: number, height: number) => void;
   onExpiredOrBroken?: () => void;
+  onPlaybackFailed?: (mediaUrl: string) => void;
 }) => {
   const isLocalVideo = item.type === 'video' && isLocalVideoRefUrl(item.url);
   const isHlsVideo =
@@ -159,8 +165,10 @@ const VaultSlideMedia = ({
   const [loaded, setLoaded] = useState<boolean>(false);
   const [isBuffering, setIsBuffering] = useState<boolean>(false);
   const [failed, setFailed] = useState<boolean>(false);
+  const [posterFailed, setPosterFailed] = useState<boolean>(false);
   const [inView, setInView] = useState<boolean>(!autoplayInView);
   const triggeredRefreshRef = useRef<boolean>(false);
+  const notifiedFailRef = useRef<boolean>(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -178,7 +186,9 @@ const VaultSlideMedia = ({
     setLoaded(false);
     setIsBuffering(false);
     setFailed(false);
+    setPosterFailed(false);
     triggeredRefreshRef.current = false;
+    notifiedFailRef.current = false;
 
     if (localRef) {
       void getLocalVideoObjectUrl(item.url).then((objectUrl) => {
@@ -245,6 +255,10 @@ const VaultSlideMedia = ({
         setLoaded(false);
         setIsBuffering(false);
         setFailed(true);
+        if (!notifiedFailRef.current) {
+          notifiedFailRef.current = true;
+          onPlaybackFailed?.(item.url);
+        }
         if (!triggeredRefreshRef.current && onExpiredOrBroken) {
           triggeredRefreshRef.current = true;
           onExpiredOrBroken();
@@ -260,7 +274,11 @@ const VaultSlideMedia = ({
     }
 
     setFailed(true);
-  }, [isHlsVideo, item.url, useHlsProxy, failed, onExpiredOrBroken]);
+    if (!notifiedFailRef.current) {
+      notifiedFailRef.current = true;
+      onPlaybackFailed?.(item.url);
+    }
+  }, [isHlsVideo, item.url, useHlsProxy, failed, onExpiredOrBroken, onPlaybackFailed]);
 
   // Smart viewport visibility tracking for autoplay videos in the gallery grid
   useEffect(() => {
@@ -348,6 +366,10 @@ const VaultSlideMedia = ({
     setLoaded(false);
     setIsBuffering(false);
     setFailed(true);
+    if (item.type === 'video' && !notifiedFailRef.current) {
+      notifiedFailRef.current = true;
+      onPlaybackFailed?.(item.url);
+    }
     if (!triggeredRefreshRef.current && onExpiredOrBroken) {
       triggeredRefreshRef.current = true;
       onExpiredOrBroken();
@@ -370,45 +392,66 @@ const VaultSlideMedia = ({
     }
   })();
 
+  // Unplayable video: show full-bleed clean thumbnail (NO warning overlay) + small bottom-right button to open source
   if (item.type === 'video' && (failed || (!isResolvingLocal && !isHlsVideo && !currentSrc))) {
     return (
-      <div className="relative w-full min-h-[200px] h-full rounded-2xl overflow-hidden flex flex-col items-center justify-center p-5 text-center bg-zinc-900 select-none">
-        {posterSrc && (
+      <div className="relative w-full min-h-[200px] h-full rounded-2xl overflow-hidden flex items-center justify-center bg-zinc-950 select-none">
+        {posterSrc && !posterFailed ? (
           <img
             src={posterSrc}
             alt={alt}
+            loading="eager"
+            decoding="async"
+            draggable={false}
             referrerPolicy="no-referrer"
-            className="absolute inset-0 w-full h-full object-cover opacity-50"
+            onLoad={(e) => {
+              const el = e.currentTarget;
+              if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                onDimensions?.(el.naturalWidth, el.naturalHeight);
+              }
+            }}
+            onError={() => {
+              if (item.poster && isSocialCdnProxyEligible(item.poster) && !posterSrc.startsWith('/api/img')) {
+                setPosterSrc(buildSocialProxyUrl(item.poster));
+              } else {
+                setPosterFailed(true);
+              }
+            }}
+            className={`w-full h-full ${
+              fullScreenSlide ? 'object-contain' : 'object-cover'
+            } block opacity-100 ${
+              hoverZoom ? 'transition-transform duration-300 group-hover:scale-[1.02]' : ''
+            }`}
           />
+        ) : (
+          <div className="w-full h-full min-h-[200px] flex items-center justify-center bg-zinc-950">
+            <Film className="w-7 h-7 text-zinc-700" strokeWidth={1.5} />
+          </div>
         )}
-        <div className="relative z-10 flex flex-col items-center gap-2.5 px-3.5 py-3 rounded-2xl bg-black/75 backdrop-blur-sm max-w-[260px]">
-          <AlertCircle className="w-5 h-5 text-amber-400 shrink-0" />
-          <span className="text-[11px] sm:text-xs text-zinc-100 leading-relaxed">
-            Video tidak dapat diputar langsung di sini.
-          </span>
-          {safeSourceHref && (
-            <a
-              href={safeSourceHref}
-              target="_blank"
-              rel="noopener noreferrer nofollow"
-              referrerPolicy="no-referrer"
-              onClick={(e) => e.stopPropagation()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white text-black hover:bg-zinc-200 text-[11px] font-bold transition-colors"
-            >
-              <span>{isXSource ? 'Buka di X' : 'Buka di sumber asli'}</span>
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          )}
-        </div>
+        {safeSourceHref && (
+          <a
+            href={safeSourceHref}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            referrerPolicy="no-referrer"
+            onClick={(e) => e.stopPropagation()}
+            aria-label={isXSource ? 'Buka di X' : 'Buka sumber asli'}
+            title={isXSource ? 'Buka langsung di X' : 'Buka langsung di sumber asli'}
+            className="absolute bottom-2.5 right-2.5 z-20 inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-black/75 hover:bg-white text-white hover:text-black border border-white/15 transition-colors duration-150 text-[11px] font-medium"
+          >
+            <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+            <span className="hidden sm:inline">{isXSource ? 'X' : 'Sumber'}</span>
+          </a>
+        )}
       </div>
     );
   }
 
   if (failed || (!isResolvingLocal && !currentSrc)) {
     return (
-      <div className="w-full min-h-[160px] rounded-2xl flex flex-col items-center justify-center p-5 text-center bg-zinc-900/70 select-none">
-        <ImageOff className="w-6 h-6 text-zinc-500 mb-2" />
-        <span className="text-[11px] text-zinc-400">Media tidak dapat dimuat</span>
+      <div className="w-full min-h-[160px] rounded-2xl flex flex-col items-center justify-center p-5 text-center bg-zinc-950 border border-zinc-800/60 select-none">
+        <ImageOff className="w-6 h-6 text-zinc-600 mb-2" strokeWidth={1.5} />
+        <span className="text-[11px] text-zinc-500">Media tidak dapat dimuat</span>
       </div>
     );
   }
@@ -452,7 +495,7 @@ const VaultSlideMedia = ({
           controls
           muted={isMuted}
           playsInline
-          preload="metadata"
+          preload={interactiveVideo || inView ? 'metadata' : 'none'}
           onLoadedMetadata={(e) => {
             setLoaded(true);
             const el = e.currentTarget;
@@ -493,7 +536,7 @@ const VaultSlideMedia = ({
           } block ${loaded ? 'opacity-100' : 'opacity-0'} transition-opacity duration-200`}
         />
         {!interactiveVideo && loaded && (
-          <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+          <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-150">
             {onToggleMute && (
               <button
                 type="button"
@@ -503,9 +546,13 @@ const VaultSlideMedia = ({
                 }}
                 aria-label={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
                 title={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
-                className="w-7 h-7 rounded-full bg-black/65 hover:bg-black/90 text-white flex items-center justify-center backdrop-blur-sm cursor-pointer"
+                className="w-7 h-7 rounded-full bg-black/70 hover:bg-black/95 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
-                {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                {isMuted ? (
+                  <VolumeX className="w-3.5 h-3.5" strokeWidth={1.75} />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                )}
               </button>
             )}
             {onFullscreen && (
@@ -516,10 +563,10 @@ const VaultSlideMedia = ({
                   onFullscreen();
                 }}
                 aria-label="Layar penuh"
-                title="Layar penuh & scroll feed"
-                className="w-7 h-7 rounded-full bg-black/65 hover:bg-black/90 text-white flex items-center justify-center backdrop-blur-sm cursor-pointer"
+                title="Layar penuh"
+                className="w-7 h-7 rounded-full bg-black/70 hover:bg-black/95 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
-                <Maximize2 className="w-3.5 h-3.5" />
+                <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
               </button>
             )}
             {onDownload && (
@@ -532,14 +579,14 @@ const VaultSlideMedia = ({
                 disabled={isDownloading}
                 aria-label="Unduh video"
                 title="Unduh video"
-                className="w-7 h-7 rounded-full bg-black/65 hover:bg-black/90 disabled:opacity-60 text-white flex items-center justify-center backdrop-blur-sm cursor-pointer"
+                className="w-7 h-7 rounded-full bg-black/70 hover:bg-black/95 disabled:opacity-60 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
                 {isDownloading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
                 ) : isDownloaded ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  <Check className="w-3.5 h-3.5 text-[#00ba7c]" strokeWidth={1.75} />
                 ) : (
-                  <Download className="w-3.5 h-3.5" />
+                  <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
                 )}
               </button>
             )}
@@ -627,6 +674,7 @@ interface VaultMediaCarouselProps {
   onIndexChange?: (idx: number) => void;
   onSlideClick?: (idx: number) => void;
   onExpiredOrBroken?: () => void;
+  onPlaybackFailed?: (mediaUrl: string) => void;
   showThumbStrip?: boolean;
   reserveCloseSpace?: boolean;
   onRemoveSlide?: (idx: number) => void;
@@ -655,6 +703,7 @@ const VaultMediaCarousel = ({
   onIndexChange,
   onSlideClick,
   onExpiredOrBroken,
+  onPlaybackFailed,
   showThumbStrip = false,
   reserveCloseSpace = false,
   onRemoveSlide,
@@ -942,6 +991,7 @@ const VaultMediaCarousel = ({
                   }
                 }}
                 onExpiredOrBroken={onExpiredOrBroken}
+                onPlaybackFailed={onPlaybackFailed}
               />
               {onRemoveSlide && media.length > 1 && (
                 <button
@@ -1005,8 +1055,8 @@ const VaultMediaCarousel = ({
 
         {/* Pagination dots indicator */}
         {media.length > 1 && (
-          <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/45 backdrop-blur-sm">
-            {media.slice(0, 10).map((_, idx) => (
+          <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/50 max-w-[85%] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {media.map((_, idx) => (
               <button
                 key={idx}
                 type="button"
@@ -1015,20 +1065,15 @@ const VaultMediaCarousel = ({
                   setIndex(idx);
                 }}
                 aria-label={`Slide ${idx + 1}`}
-                className={`rounded-full transition-all cursor-pointer ${
+                className={`rounded-full shrink-0 transition-all cursor-pointer ${
                   idx === currentIndex
                     ? compact
                       ? 'w-1.5 h-1.5 bg-white scale-110'
                       : 'w-2 h-2 bg-white'
-                    : compact
-                    ? 'w-1.5 h-1.5 bg-white/40 hover:bg-white/75'
-                    : 'w-1.5 h-1.5 bg-white/40 hover:bg-white/75'
+                    : 'w-1.5 h-1.5 bg-white/35 hover:bg-white/75'
                 }`}
               />
             ))}
-            {media.length > 10 && (
-              <span className="text-[9px] text-white/80 font-mono pl-0.5">+{media.length - 10}</span>
-            )}
           </div>
         )}
       </div>
@@ -1099,20 +1144,20 @@ const TwoStepLinkButtons = ({
   const isArmed = armedId === itemId;
 
   return (
-    <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+    <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
       <button
         type="button"
         onClick={() => (isArmed ? onDisarm() : onArm(itemId))}
-        className={`inline-flex items-center justify-center gap-1 px-2.5 py-2 text-xs rounded-lg border font-medium transition-colors cursor-pointer ${
+        className={`inline-flex items-center justify-center gap-1 h-8 px-2.5 text-[11px] rounded-full font-medium transition-colors cursor-pointer ${
           isArmed
-            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-            : 'bg-zinc-950 text-zinc-300 border-zinc-700 hover:border-zinc-500 hover:text-white'
+            ? 'bg-[#00ba7c]/15 text-[#00ba7c]'
+            : 'text-[#71767b] hover:text-[#1d9bf0] hover:bg-[#1d9bf0]/10'
         }`}
         aria-pressed={isArmed}
         title="Langkah 1: Aktifkan akses link"
       >
-        <Lock size={12} />
-        <span className="truncate">{isArmed ? '1. Siap' : '1. Buka'}</span>
+        <Lock size={13} strokeWidth={1.75} />
+        <span className="hidden sm:inline">{isArmed ? 'Siap' : 'Buka'}</span>
       </button>
 
       {isArmed ? (
@@ -1124,24 +1169,211 @@ const TwoStepLinkButtons = ({
           onClick={() => {
             window.setTimeout(() => onDisarm(), 120);
           }}
-          className="inline-flex items-center justify-center gap-1 px-3 py-2 text-xs rounded-lg bg-white text-black hover:bg-zinc-200 font-bold transition-colors"
+          className="inline-flex items-center justify-center gap-1 h-8 px-3 text-[11px] rounded-full bg-[#e7e9ea] text-black hover:bg-white font-semibold transition-colors"
           title="Langkah 2: Buka postingan asli di tab baru"
         >
-          <span className="truncate">2. Masuk</span>
-          <ExternalLink size={12} />
+          <span>Masuk</span>
+          <ExternalLink size={12} strokeWidth={1.75} />
         </a>
       ) : (
         <button
           type="button"
           disabled
-          className="inline-flex items-center justify-center gap-1 px-3 py-2 text-xs rounded-lg bg-zinc-800/70 text-zinc-500 border border-zinc-800 font-medium cursor-not-allowed"
-          title="Klik tombol 1 terlebih dahulu untuk membuka link"
+          className="inline-flex items-center justify-center w-8 h-8 rounded-full text-zinc-600 cursor-not-allowed"
+          title="Klik tombol Buka terlebih dahulu untuk membuka link"
+          aria-label="Link terkunci"
         >
-          <span className="truncate">2. Masuk</span>
-          <ExternalLink size={12} />
+          <ExternalLink size={15} strokeWidth={1.75} />
         </button>
       )}
     </div>
+  );
+};
+
+const VaultCommentImage = ({
+  url,
+  alt,
+  onPreview,
+}: {
+  url: string;
+  alt: string;
+  onPreview: (resolvedUrl: string) => void;
+}) => {
+  const initial = getInitialMediaSrc(url, 'image');
+  const [src, setSrc] = useState(initial.src);
+  const [usedProxy, setUsedProxy] = useState(initial.usedProxy);
+  const [broken, setBroken] = useState(false);
+
+  useEffect(() => {
+    const next = getInitialMediaSrc(url, 'image');
+    setSrc(next.src);
+    setUsedProxy(next.usedProxy);
+    setBroken(false);
+  }, [url]);
+
+  if (broken || !src) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onPreview(src);
+      }}
+      className="relative overflow-hidden rounded-xl border border-[#2f3336] bg-zinc-950 block w-full max-h-64 cursor-zoom-in group"
+    >
+      <img
+        src={src}
+        alt={alt}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => {
+          if (!usedProxy && isSocialCdnProxyEligible(url)) {
+            setUsedProxy(true);
+            setSrc(buildSocialProxyUrl(url));
+          } else {
+            setBroken(true);
+          }
+        }}
+        className="w-full h-full max-h-64 object-cover block transition-transform duration-200 group-hover:scale-[1.02]"
+      />
+    </button>
+  );
+};
+
+const VaultCommentsDrawer = ({
+  comments,
+  isRefreshing,
+  onRefreshComments,
+  onPreviewImage,
+}: {
+  comments: VaultCommentItem[];
+  isRefreshing: boolean;
+  onRefreshComments?: () => void;
+  onPreviewImage: (src: string) => void;
+}) => {
+  const formatShortDate = (raw?: string) => {
+    if (!raw) return '';
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return raw.slice(0, 16);
+    const diffMs = Date.now() - d.getTime();
+    const diffMin = Math.floor(diffMs / 60000);
+    if (diffMin >= 0 && diffMin < 60) return `${Math.max(1, diffMin)}m`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr >= 0 && diffHr < 24) return `${diffHr}j`;
+    const diffDay = Math.floor(diffHr / 24);
+    if (diffDay >= 0 && diffDay < 30) return `${diffDay}h`;
+    return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: -6 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -6 }}
+      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+      className="w-full border-t border-[#2f3336] mt-2 pt-3 pb-6 space-y-3"
+    >
+      <div className="flex items-center justify-between">
+        <span className="text-[13px] font-semibold text-[#e7e9ea]">
+          Komentar{comments.length > 0 ? ` · ${comments.length}` : ''}
+        </span>
+        {onRefreshComments && (
+          <button
+            type="button"
+            onClick={onRefreshComments}
+            disabled={isRefreshing}
+            className="inline-flex items-center gap-1.5 text-xs text-[#71767b] hover:text-[#1d9bf0] disabled:opacity-50 transition-colors cursor-pointer"
+          >
+            <RefreshCw size={13} strokeWidth={1.75} className={isRefreshing ? 'animate-spin' : ''} />
+            <span>{isRefreshing ? 'Memuat...' : 'Muat ulang'}</span>
+          </button>
+        )}
+      </div>
+
+      {comments.length === 0 ? (
+        <div className="py-6 text-center border border-[#2f3336]/70 rounded-2xl bg-[#0a0a0a] px-4">
+          <MessageCircle size={18} strokeWidth={1.5} className="mx-auto text-[#71767b] mb-1.5" />
+          <p className="text-xs text-[#71767b]">
+            {isRefreshing
+              ? 'Mengambil komentar dari postingan...'
+              : 'Belum ada komentar yang berhasil diambil dari postingan ini.'}
+          </p>
+        </div>
+      ) : (
+        <div className="divide-y divide-[#2f3336]/80 border border-[#2f3336]/80 rounded-2xl bg-[#0a0a0a] overflow-hidden">
+          {comments.map((comment, cIdx) => {
+            const initials = (comment.author || '?').replace(/^@/, '').slice(0, 1).toUpperCase();
+            const imgs = Array.isArray(comment.images) ? comment.images : [];
+            const timeLabel = formatShortDate(comment.createdAt);
+            return (
+              <div key={comment.id || `${comment.author}-${cIdx}`} className="flex gap-3 p-3.5">
+                <div className="w-8 h-8 rounded-full bg-zinc-800 border border-[#2f3336] shrink-0 overflow-hidden flex items-center justify-center text-[11px] font-semibold text-zinc-200">
+                  {comment.avatarUrl ? (
+                    <img
+                      src={
+                        isSocialCdnNeedingProxy(comment.avatarUrl)
+                          ? buildSocialProxyUrl(comment.avatarUrl)
+                          : comment.avatarUrl
+                      }
+                      alt={comment.author}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    initials
+                  )}
+                </div>
+                <div className="flex-1 min-w-0 space-y-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap leading-tight">
+                    <span className="text-[13px] font-semibold text-[#e7e9ea] truncate max-w-[180px]">
+                      {comment.author}
+                    </span>
+                    {comment.handle && comment.handle !== comment.author && (
+                      <span className="text-[12px] text-[#71767b] truncate max-w-[140px]">
+                        {comment.handle}
+                      </span>
+                    )}
+                    {timeLabel && (
+                      <span className="text-[12px] text-[#71767b]">· {timeLabel}</span>
+                    )}
+                  </div>
+                  {comment.text && (
+                    <p className="text-[13px] text-[#e7e9ea] leading-relaxed whitespace-pre-line break-words">
+                      {comment.text}
+                    </p>
+                  )}
+                  {imgs.length > 0 && (
+                    <div
+                      className={`grid gap-1.5 pt-1 ${
+                        imgs.length === 1 ? 'grid-cols-1 max-w-sm' : 'grid-cols-2 max-w-md'
+                      }`}
+                    >
+                      {imgs.map((imgUrl, imgIdx) => (
+                        <VaultCommentImage
+                          key={`${imgUrl}-${imgIdx}`}
+                          url={imgUrl}
+                          alt={`Gambar komentar ${imgIdx + 1}`}
+                          onPreview={onPreviewImage}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  {typeof comment.likesCount === 'number' && comment.likesCount > 0 && (
+                    <div className="inline-flex items-center gap-1 text-[11px] text-[#71767b] pt-0.5 tabular-nums">
+                      <Heart size={12} strokeWidth={1.75} />
+                      <span>{comment.likesCount.toLocaleString('id-ID')}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </motion.div>
   );
 };
 
@@ -1155,6 +1387,7 @@ const VaultVerticalFeedModal = ({
   armedLinkId,
   downloadingKey,
   downloadedKey,
+  refreshingCommentsId,
   onToggleMute,
   onClose,
   onCopy,
@@ -1164,6 +1397,8 @@ const VaultVerticalFeedModal = ({
   onArmLink,
   onDisarmLink,
   onRefreshItem,
+  onFetchComments,
+  onPlaybackFailed,
 }: {
   items: SecretVaultItem[];
   initialItemId: string;
@@ -1174,6 +1409,7 @@ const VaultVerticalFeedModal = ({
   armedLinkId: string | null;
   downloadingKey: string | null;
   downloadedKey: string | null;
+  refreshingCommentsId: string | null;
   onToggleMute: () => void;
   onClose: () => void;
   onCopy: (id: string, url: string) => void;
@@ -1183,6 +1419,8 @@ const VaultVerticalFeedModal = ({
   onArmLink: (id: string) => void;
   onDisarmLink: () => void;
   onRefreshItem: (item: SecretVaultItem) => void;
+  onFetchComments: (item: SecretVaultItem) => void;
+  onPlaybackFailed: (itemId: string) => void;
 }) => {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -1199,7 +1437,38 @@ const VaultVerticalFeedModal = ({
   const [slideIndices, setSlideIndices] = useState<Record<string, number>>(() => ({
     [initialItemId]: initialSlideIndex,
   }));
+  const [openCommentsIds, setOpenCommentsIds] = useState<Set<string>>(() => new Set());
+  const [previewCommentImg, setPreviewCommentImg] = useState<string | null>(null);
   const [isNativeFullscreen, setIsNativeFullscreen] = useState<boolean>(false);
+
+  const activeItemId = items[activeIndex]?.id || '';
+  const isActiveCommentsOpen = Boolean(activeItemId && openCommentsIds.has(activeItemId));
+
+  const toggleComments = useCallback(
+    (item: SecretVaultItem) => {
+      setOpenCommentsIds((prev) => {
+        const next = new Set(prev);
+        const opening = !next.has(item.id);
+        if (opening) {
+          next.add(item.id);
+          if (!item.comments || item.comments.length === 0) {
+            onFetchComments(item);
+          }
+          window.requestAnimationFrame(() => {
+            const idx = items.findIndex((x) => x.id === item.id);
+            const node = idx >= 0 ? slideRefs.current[idx] : null;
+            if (node) {
+              node.scrollTo({ top: node.clientHeight * 0.48, behavior: 'smooth' });
+            }
+          });
+        } else {
+          next.delete(item.id);
+        }
+        return next;
+      });
+    },
+    [items, onFetchComments]
+  );
 
   // Jump immediately to the clicked post when opening the feed
   useLayoutEffect(() => {
@@ -1238,7 +1507,6 @@ const VaultVerticalFeedModal = ({
     return () => observer.disconnect();
   }, [items.length]);
 
-  // Sync native fullscreen icon state
   useEffect(() => {
     const onFsChange = () => {
       setIsNativeFullscreen(Boolean(document.fullscreenElement));
@@ -1247,7 +1515,6 @@ const VaultVerticalFeedModal = ({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  // Close feed if all items were deleted
   useEffect(() => {
     if (items.length === 0) onClose();
   }, [items.length, onClose]);
@@ -1276,19 +1543,20 @@ const VaultVerticalFeedModal = ({
     [items.length]
   );
 
-  // Keyboard navigation: Up/Down switch posts, Left/Right switch carousel slides, Escape closes
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (document.fullscreenElement) {
+        if (previewCommentImg) {
+          setPreviewCommentImg(null);
+        } else if (document.fullscreenElement) {
           document.exitFullscreen?.().catch(() => {});
         } else {
           onClose();
         }
-      } else if (e.key === 'ArrowDown' || e.key === 'PageDown') {
+      } else if (!isActiveCommentsOpen && (e.key === 'ArrowDown' || e.key === 'PageDown')) {
         e.preventDefault();
         scrollToPost(activeIndex + 1);
-      } else if (e.key === 'ArrowUp' || e.key === 'PageUp') {
+      } else if (!isActiveCommentsOpen && (e.key === 'ArrowUp' || e.key === 'PageUp')) {
         e.preventDefault();
         scrollToPost(activeIndex - 1);
       } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
@@ -1310,39 +1578,47 @@ const VaultVerticalFeedModal = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeIndex, items, onClose, scrollToPost, slideIndices]);
+  }, [activeIndex, items, onClose, scrollToPost, slideIndices, isActiveCommentsOpen, previewCommentImg]);
 
   if (items.length === 0) return null;
 
   return (
-    <div
+    <motion.div
       ref={rootRef}
-      className="fixed inset-0 z-[200010] bg-black text-white flex flex-col"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16 }}
+      className="fixed inset-0 z-[200010] bg-black text-[#e7e9ea] flex flex-col"
     >
-      {/* Shared minimal floating top bar (stays steady while vertically scrolling between posts) */}
-      <div className="pointer-events-none absolute top-0 left-0 right-0 z-40 flex items-center justify-between px-3 sm:px-5 pt-3 pb-6 bg-gradient-to-b from-black/70 to-transparent">
-        <span className="pointer-events-auto px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md text-[11px] font-medium tabular-nums text-white/90">
-          {Math.min(activeIndex + 1, items.length)}/{items.length}
+      {/* Minimal X-style floating top bar */}
+      <div className="pointer-events-none absolute top-0 left-0 right-0 z-40 flex items-center justify-between px-3 sm:px-5 pt-3 pb-4 bg-gradient-to-b from-black/85 to-transparent">
+        <span className="pointer-events-auto text-[12px] font-medium tabular-nums text-[#e7e9ea]/80 px-2.5 py-1 rounded-full bg-black/60">
+          {Math.min(activeIndex + 1, items.length)} / {items.length}
         </span>
 
-        <div className="pointer-events-auto flex items-center gap-2">
+        <div className="pointer-events-auto flex items-center gap-1">
           <button
             type="button"
             onClick={onToggleMute}
             aria-label={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
             title={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
-            className="w-9 h-9 rounded-full bg-black/60 hover:bg-black/90 backdrop-blur-md flex items-center justify-center text-white cursor-pointer"
+            className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-[#e7e9ea] cursor-pointer transition-colors"
           >
-            {isMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+            {isMuted ? <VolumeX size={18} strokeWidth={1.75} /> : <Volume2 size={18} strokeWidth={1.75} />}
           </button>
           <button
             type="button"
             onClick={toggleFullscreen}
             aria-label={isNativeFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
             title={isNativeFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
-            className="w-9 h-9 rounded-full bg-black/60 hover:bg-black/90 backdrop-blur-md flex items-center justify-center text-white cursor-pointer"
+            className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-[#e7e9ea] cursor-pointer transition-colors"
           >
-            {isNativeFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+            {isNativeFullscreen ? (
+              <Minimize2 size={17} strokeWidth={1.75} />
+            ) : (
+              <Maximize2 size={17} strokeWidth={1.75} />
+            )}
           </button>
           <button
             type="button"
@@ -1354,22 +1630,26 @@ const VaultVerticalFeedModal = ({
             }}
             aria-label="Tutup"
             title="Tutup"
-            className="w-9 h-9 rounded-full bg-black/60 hover:bg-black/90 backdrop-blur-md flex items-center justify-center text-white cursor-pointer"
+            className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-[#e7e9ea] cursor-pointer transition-colors"
           >
-            <X size={17} />
+            <X size={19} strokeWidth={1.75} />
           </button>
         </div>
       </div>
 
-      {/* Vertical Snap-Scroll Feed Container */}
+      {/* Vertical Feed Container (snap pauses cleanly when comments are expanded on active post) */}
       <div
         ref={scrollerRef}
-        className="w-full h-full overflow-y-auto snap-y snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className={`w-full h-full overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+          isActiveCommentsOpen ? '' : 'snap-y snap-mandatory'
+        }`}
       >
         {items.map((item, idx) => {
           const itemMedia = getVaultItemMedia(item);
           const isCurrentPost = idx === activeIndex;
           const slideIdx = slideIndices[item.id] || 0;
+          const commentsList = Array.isArray(item.comments) ? item.comments : [];
+          const commentsOpen = openCommentsIds.has(item.id);
           return (
             <section
               key={`${item.id}-${itemMedia[0]?.type || 'm'}-${idx}`}
@@ -1377,10 +1657,16 @@ const VaultVerticalFeedModal = ({
               ref={(node) => {
                 slideRefs.current[idx] = node;
               }}
-              className="w-full h-[100dvh] snap-start snap-always relative flex flex-col items-center justify-between pt-14 pb-4 px-2 sm:px-6 bg-black shrink-0"
+              className={`w-full h-[100dvh] snap-start snap-always relative flex flex-col items-center pt-14 pb-4 px-3 sm:px-6 bg-black shrink-0 ${
+                commentsOpen ? 'overflow-y-auto [scrollbar-width:thin] scrollbar-thumb-zinc-800' : 'justify-between overflow-hidden'
+              }`}
             >
-              {/* Pure Full-Viewport Media (horizontal swipe/carousel inside vertical scroll) */}
-              <div className="flex-1 min-h-0 w-full max-w-5xl flex items-center justify-center">
+              {/* Content Frame */}
+              <div
+                className={`w-full max-w-3xl flex items-center justify-center shrink-0 ${
+                  commentsOpen ? 'h-[58dvh] sm:h-[62dvh]' : 'flex-1 min-h-0'
+                } transition-[height] duration-200`}
+              >
                 <VaultMediaCarousel
                   media={itemMedia}
                   altPrefix={item.title || item.category || 'Media'}
@@ -1396,86 +1682,120 @@ const VaultVerticalFeedModal = ({
                   }
                   showThumbStrip={itemMedia.length > 1}
                   onExpiredOrBroken={() => onRefreshItem(item)}
+                  onPlaybackFailed={() => onPlaybackFailed(item.id)}
                 />
               </div>
 
-              {/* Minimal Bottom Bar (outside the video so native seek controls stay 100% clear) */}
-              <div className="w-full max-w-5xl flex flex-col gap-1.5 pt-3 px-1 shrink-0">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0 flex flex-wrap items-center gap-2">
+              {/* Minimal X-style Post Footer & Action Bar */}
+              <div className="w-full max-w-3xl flex flex-col gap-2 pt-3 px-0.5 shrink-0">
+                {(item.accountName || item.title || item.category) && (
+                  <div className="flex items-center gap-2 min-w-0 flex-wrap text-[13px] leading-snug">
                     {item.title && (
-                      <h4 className="text-xs sm:text-sm font-semibold text-white truncate max-w-[200px] sm:max-w-[280px]">
+                      <h4 className="font-bold text-[#e7e9ea] truncate max-w-[260px]">
                         {item.title}
                       </h4>
                     )}
                     {item.accountName && (
-                      <span className="text-[11px] font-medium text-emerald-300/90 truncate max-w-[160px]">
+                      <span className="text-[#71767b] truncate max-w-[180px]">
                         {item.accountName}
                       </span>
                     )}
                     {item.category && (
-                      <span className="px-2 py-0.5 rounded-md bg-zinc-800/90 text-[10px] sm:text-[11px] font-medium text-zinc-200">
-                        {item.category}
-                      </span>
+                      <span className="text-[12px] text-[#71767b]">· {item.category}</span>
                     )}
                   </div>
+                )}
 
-                  <div className="flex items-center gap-1.5 ml-auto">
-                  {itemMedia[slideIdx] && (
+                {item.caption && (
+                  <p className="text-[13px] sm:text-[14px] text-[#e7e9ea] leading-relaxed whitespace-pre-line break-words max-h-24 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                    {item.caption}
+                  </p>
+                )}
+
+                {/* X-style thin-line icon bar */}
+                <div className="flex items-center justify-between border-t border-[#2f3336] pt-2">
+                  <div className="flex items-center gap-1 sm:gap-2">
                     <button
                       type="button"
-                      onClick={() =>
-                        onDownload(
-                          itemMedia[slideIdx],
-                          item.title || item.accountName || item.category || 'media',
-                          slideIdx,
-                          `feed-${item.id}-${slideIdx}`
-                        )
-                      }
-                      disabled={downloadingKey === `feed-${item.id}-${slideIdx}`}
-                      className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-zinc-900/90 border border-zinc-800 text-zinc-200 hover:text-white hover:bg-zinc-800 disabled:opacity-60 cursor-pointer text-xs font-medium"
-                      aria-label="Unduh media"
-                      title="Unduh media ini"
+                      onClick={() => toggleComments(item)}
+                      className={`group inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-xs transition-colors cursor-pointer ${
+                        commentsOpen
+                          ? 'text-[#1d9bf0] bg-[#1d9bf0]/10'
+                          : 'text-[#71767b] hover:text-[#1d9bf0] hover:bg-[#1d9bf0]/10'
+                      }`}
+                      aria-expanded={commentsOpen}
+                      aria-label="Tampilkan komentar"
+                      title="Komentar"
                     >
-                      {downloadingKey === `feed-${item.id}-${slideIdx}` ? (
-                        <Loader2 size={14} className="animate-spin" />
-                      ) : downloadedKey === `feed-${item.id}-${slideIdx}` ? (
-                        <Check size={14} className="text-emerald-400" />
-                      ) : (
-                        <Download size={14} />
-                      )}
-                      <span className="hidden sm:inline">Unduh</span>
+                      <MessageCircle size={17} strokeWidth={1.75} />
+                      <span className="tabular-nums text-[12px]">
+                        {commentsList.length > 0 ? commentsList.length : ''}
+                      </span>
                     </button>
-                  )}
-                  {item.sourceUrl && (
+
+                    {itemMedia[slideIdx] && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onDownload(
+                            itemMedia[slideIdx],
+                            item.title || item.accountName || item.category || 'media',
+                            slideIdx,
+                            `feed-${item.id}-${slideIdx}`
+                          )
+                        }
+                        disabled={downloadingKey === `feed-${item.id}-${slideIdx}`}
+                        className="inline-flex items-center justify-center w-8 h-8 rounded-full text-[#71767b] hover:text-[#00ba7c] hover:bg-[#00ba7c]/10 disabled:opacity-50 cursor-pointer transition-colors"
+                        aria-label="Unduh media"
+                        title="Unduh media ini"
+                      >
+                        {downloadingKey === `feed-${item.id}-${slideIdx}` ? (
+                          <Loader2 size={16} strokeWidth={1.75} className="animate-spin" />
+                        ) : downloadedKey === `feed-${item.id}-${slideIdx}` ? (
+                          <Check size={17} strokeWidth={1.75} className="text-[#00ba7c]" />
+                        ) : (
+                          <Download size={17} strokeWidth={1.75} />
+                        )}
+                      </button>
+                    )}
+
+                    {item.sourceUrl && (
+                      <button
+                        type="button"
+                        onClick={() => onCopy(item.id, item.sourceUrl)}
+                        className="inline-flex items-center justify-center w-8 h-8 rounded-full text-[#71767b] hover:text-[#1d9bf0] hover:bg-[#1d9bf0]/10 cursor-pointer transition-colors"
+                        aria-label="Salin link"
+                        title="Salin link asli"
+                      >
+                        {copiedId === item.id ? (
+                          <Check size={16} strokeWidth={1.75} className="text-[#00ba7c]" />
+                        ) : (
+                          <Link2 size={17} strokeWidth={1.75} />
+                        )}
+                      </button>
+                    )}
+
                     <button
                       type="button"
-                      onClick={() => onCopy(item.id, item.sourceUrl)}
-                      className="p-2 rounded-xl bg-zinc-900/90 border border-zinc-800 text-zinc-300 hover:text-white hover:bg-zinc-800 cursor-pointer"
-                      aria-label="Salin link"
-                      title="Salin link asli"
+                      onClick={() => onEdit(item)}
+                      className="inline-flex items-center justify-center w-8 h-8 rounded-full text-[#71767b] hover:text-[#e7e9ea] hover:bg-white/10 cursor-pointer transition-colors"
+                      aria-label="Edit"
+                      title="Edit item"
                     >
-                      {copiedId === item.id ? <Check size={14} /> : <Copy size={14} />}
+                      <Pencil size={16} strokeWidth={1.75} />
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => onEdit(item)}
-                    className="p-2 rounded-xl bg-zinc-900/90 border border-zinc-800 text-zinc-300 hover:text-white hover:bg-zinc-800 cursor-pointer"
-                    aria-label="Edit"
-                    title="Edit item"
-                  >
-                    <Edit3 size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDelete(item.id)}
-                    className="p-2 rounded-xl bg-zinc-900/90 border border-zinc-800 text-red-400 hover:text-red-300 hover:bg-red-950/40 cursor-pointer"
-                    aria-label="Hapus"
-                    title="Hapus item"
-                  >
-                    <Trash2 size={14} />
-                  </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onDelete(item.id)}
+                      className="inline-flex items-center justify-center w-8 h-8 rounded-full text-[#71767b] hover:text-[#f91880] hover:bg-[#f91880]/10 cursor-pointer transition-colors"
+                      aria-label="Hapus"
+                      title="Hapus item"
+                    >
+                      <Trash2 size={16} strokeWidth={1.75} />
+                    </button>
+                  </div>
+
                   <TwoStepLinkButtons
                     itemId={item.id}
                     sourceUrl={item.sourceUrl}
@@ -1483,21 +1803,143 @@ const VaultVerticalFeedModal = ({
                     onArm={onArmLink}
                     onDisarm={onDisarmLink}
                   />
-                  </div>
                 </div>
-                {item.caption && (
-                  <p className="text-[11px] sm:text-xs text-zinc-300 leading-relaxed whitespace-pre-line break-words max-h-14 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                    {item.caption}
-                  </p>
-                )}
+
+                {/* Expandable Comments Drawer opening smoothly downward under the content */}
+                <AnimatePresence initial={false}>
+                  {commentsOpen && (
+                    <VaultCommentsDrawer
+                      comments={commentsList}
+                      isRefreshing={refreshingCommentsId === item.id}
+                      onRefreshComments={
+                        item.sourceUrl && isAllowedSocialExtractUrl(item.sourceUrl)
+                          ? () => onFetchComments(item)
+                          : undefined
+                      }
+                      onPreviewImage={(src) => setPreviewCommentImg(src)}
+                    />
+                  )}
+                </AnimatePresence>
               </div>
             </section>
           );
         })}
       </div>
-    </div>
+
+      {/* Inline Fullscreen Preview for Comment Image */}
+      <AnimatePresence>
+        {previewCommentImg && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.14 }}
+            onClick={() => setPreviewCommentImg(null)}
+            className="fixed inset-0 z-[200040] bg-black/95 flex items-center justify-center p-4 cursor-zoom-out"
+          >
+            <button
+              type="button"
+              onClick={() => setPreviewCommentImg(null)}
+              aria-label="Tutup gambar"
+              className="absolute top-4 right-4 w-9 h-9 rounded-full bg-black/70 hover:bg-white/15 flex items-center justify-center text-white cursor-pointer"
+            >
+              <X size={19} strokeWidth={1.75} />
+            </button>
+            <img
+              src={previewCommentImg}
+              alt="Gambar komentar"
+              referrerPolicy="no-referrer"
+              className="max-w-full max-h-[90dvh] object-contain rounded-xl"
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
   );
 };
+
+interface VaultMasonryCardProps {
+  item: SecretVaultItem;
+  originalItem: SecretVaultItem;
+  cardKey: string;
+  isPostActive: boolean;
+  isMuted: boolean;
+  autoplayInView: boolean;
+  downloadingKey: string | null;
+  downloadedKey: string | null;
+  onOpen: (item: SecretVaultItem, slideIdx: number) => void;
+  onToggleMute: () => void;
+  onDownloadSlide: (m: VaultMediaItem, label: string, idx: number, btnKey: string) => void;
+  onExpiredOrBroken: (item: SecretVaultItem) => void;
+  onPlaybackFailed: (itemId: string) => void;
+}
+
+const VaultMasonryCard = memo(function VaultMasonryCard({
+  item,
+  originalItem,
+  cardKey,
+  isPostActive,
+  isMuted,
+  autoplayInView,
+  downloadingKey,
+  downloadedKey,
+  onOpen,
+  onToggleMute,
+  onDownloadSlide,
+  onExpiredOrBroken,
+  onPlaybackFailed,
+}: VaultMasonryCardProps) {
+  const cardMedia = useMemo(() => getVaultItemMedia(item), [item]);
+  const commentCount = Array.isArray(item.comments) ? item.comments.length : 0;
+
+  return (
+    <article
+      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 300px' }}
+      onClick={() => onOpen(item, 0)}
+      className="group relative break-inside-avoid cursor-pointer bg-transparent"
+    >
+      <div className="rounded-2xl overflow-hidden bg-zinc-950 border border-[#2f3336]/50 transition-colors duration-150 group-hover:border-[#2f3336]">
+        <VaultMediaCarousel
+          media={cardMedia}
+          altPrefix={item.title || item.caption || item.accountName || 'Media'}
+          sourceUrl={item.sourceUrl}
+          compact
+          hoverZoom
+          autoplayInView={autoplayInView}
+          isPostActive={isPostActive}
+          isMuted={isMuted}
+          onToggleMute={onToggleMute}
+          onFullscreen={() => onOpen(item, 0)}
+          downloadKeyPrefix={cardKey}
+          downloadingKey={downloadingKey}
+          downloadedKey={downloadedKey}
+          onDownloadSlide={(m, idx, btnKey) =>
+            onDownloadSlide(m, item.title || item.accountName || item.category || 'media', idx, btnKey)
+          }
+          interactiveVideo={false}
+          onSlideClick={(idx) => onOpen(item, idx)}
+          onExpiredOrBroken={() => onExpiredOrBroken(originalItem)}
+          onPlaybackFailed={() => onPlaybackFailed(item.id)}
+        />
+      </div>
+      {(item.caption || commentCount > 0) && (
+        <div className="mt-2 px-0.5 space-y-1">
+          {item.caption && (
+            <p className="text-[12px] text-[#e7e9ea]/90 leading-relaxed line-clamp-2 whitespace-pre-line break-words">
+              {item.caption}
+            </p>
+          )}
+          {commentCount > 0 && (
+            <div className="inline-flex items-center gap-1 text-[11px] text-[#71767b]">
+              <MessageCircle size={12} strokeWidth={1.75} />
+              <span className="tabular-nums">{commentCount}</span>
+            </div>
+          )}
+        </div>
+      )}
+    </article>
+  );
+});
 
 export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockVaultProps) {
   const [stage, setStage] = useState<'loading' | 'setup_2fa' | 'verify_2fa' | 'unlocked'>('loading');
@@ -1509,10 +1951,18 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
   const [failedAttempts, setFailedAttempts] = useState<number>(0);
   const [lockoutUntil, setLockoutUntil] = useState<number>(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [authMode, setAuthMode] = useState<'totp' | 'backup'>('totp');
+  const [serverOtpConfigured, setServerOtpConfigured] = useState<boolean>(true);
+  const [remainingBackupCodes, setRemainingBackupCodes] = useState<number>(0);
+  const [clockOffsetMs, setClockOffsetMs] = useState<number | null>(null);
+  const [totpRemainingSec, setTotpRemainingSec] = useState<number>(() => computeTotpRemainingSeconds());
+  const otpInputRef = useRef<HTMLInputElement | null>(null);
 
   // Gallery & Fullscreen Feed UI states
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
-  const [mediaTypeFilter, setMediaTypeFilter] = useState<'all' | 'video' | 'image'>('all');
+  const [mediaTypeFilter, setMediaTypeFilter] = useState<'all' | 'video' | 'image' | 'failed'>('all');
+  const [failedVideoIds, setFailedVideoIds] = useState<Set<string>>(() => new Set());
+  const [refreshingCommentsId, setRefreshingCommentsId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [quickLinkInput, setQuickLinkInput] = useState<string>('');
   const [activeItem, setActiveItem] = useState<SecretVaultItem | null>(null);
@@ -1535,6 +1985,7 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
   const [manualImageUrlsInput, setManualImageUrlsInput] = useState<string>('');
   const [showManualOptions, setShowManualOptions] = useState<boolean>(false);
   const [extractedMedia, setExtractedMedia] = useState<VaultMediaItem[]>([]);
+  const [extractedComments, setExtractedComments] = useState<VaultCommentItem[]>([]);
   const [uploadedMedia, setUploadedMedia] = useState<VaultMediaItem[]>([]);
   const [isUploadingManual, setIsUploadingManual] = useState<boolean>(false);
   const [isUploadingVideo, setIsUploadingVideo] = useState<boolean>(false);
@@ -1597,7 +2048,18 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
             platform: res.platform || it.platform,
             accountName: it.accountName || res.accountName,
             caption: it.caption || res.caption || '',
+            comments:
+              Array.isArray(res.comments) && res.comments.length > 0
+                ? res.comments
+                : it.comments || [],
+            videoFailed: false,
           };
+        });
+        setFailedVideoIds((prev) => {
+          if (!prev.has(item.id)) return prev;
+          const next = new Set(prev);
+          next.delete(item.id);
+          return next;
         });
         await persistItems(nextItems);
         setActiveItem((prev) =>
@@ -1608,11 +2070,60 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
                 imageUrls: freshUrls,
                 media: res.media,
                 caption: prev.caption || res.caption || '',
+                comments:
+                  Array.isArray(res.comments) && res.comments.length > 0
+                    ? res.comments
+                    : prev.comments || [],
+                videoFailed: false,
               }
             : prev
         );
       } catch {
         // Silent background fallback
+      }
+    },
+    [persistItems]
+  );
+
+  const handleMarkVideoFailed = useCallback(
+    (itemId: string) => {
+      setFailedVideoIds((prev) => {
+        if (prev.has(itemId)) return prev;
+        const next = new Set(prev);
+        next.add(itemId);
+        return next;
+      });
+      const current = itemsRef.current.find((it) => it.id === itemId);
+      if (current && !current.videoFailed) {
+        const nextItems = itemsRef.current.map((it) =>
+          it.id === itemId ? { ...it, videoFailed: true } : it
+        );
+        void persistItems(nextItems);
+      }
+    },
+    [persistItems]
+  );
+
+  const handleFetchComments = useCallback(
+    async (item: SecretVaultItem) => {
+      const targetSource = item.sourceUrl || item.imageUrl;
+      if (!targetSource || !isAllowedSocialExtractUrl(targetSource)) return;
+      setRefreshingCommentsId(item.id);
+      try {
+        const res = await extractSocialPostMedia(targetSource);
+        if (Array.isArray(res.comments) && res.comments.length > 0) {
+          const nextItems = itemsRef.current.map((it) =>
+            it.id === item.id ? { ...it, comments: res.comments } : it
+          );
+          await persistItems(nextItems);
+          setActiveItem((prev) =>
+            prev && prev.id === item.id ? { ...prev, comments: res.comments } : prev
+          );
+        }
+      } catch {
+        // Ignore network errors cleanly
+      } finally {
+        setRefreshingCommentsId((prev) => (prev === item.id ? null : prev));
       }
     },
     [persistItems]
@@ -1691,9 +2202,10 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
     };
   }, []);
 
-  // Auto-exit Secret Lock to the website's Contact view (#contact) after 4s away (tab switch / minimize / leaving browser)
+  // Auto-exit Secret Lock to the website's Contact view (#contact) after 4s away ONLY when unlocked.
+  // Keeping setup_2fa / verify_2fa active prevents losing the setup key or kicking users out while switching to Google Authenticator.
   useEffect(() => {
-    if (stage === 'loading') return;
+    if (stage !== 'unlocked') return;
 
     const clearLeaveTimer = () => {
       if (leaveExitTimerRef.current) {
@@ -1766,26 +2278,75 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
     };
   }, [stage, onExit]);
 
-  // Load encrypted vault envelope strictly in memory
+  // Load encrypted local vault items and check fixed server TOTP_SECRET status (never generates random secrets!)
   useEffect(() => {
     let active = true;
     (async () => {
-      const existing = await loadEncryptedVault(sessionMaterial);
+      const [existing, statusResp] = await Promise.all([
+        loadEncryptedVault(sessionMaterial),
+        fetch('/api/otp/status', { cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null),
+      ]);
       if (!active) return;
-      if (existing && existing.totpSecret) {
-        setTotpSecret(existing.totpSecret);
+
+      if (existing) {
         setItems(existing.items);
-        setStage('verify_2fa');
+        setFailedVideoIds(new Set(existing.items.filter((it) => it.videoFailed).map((it) => it.id)));
+        setTotpSecret('server-managed');
       } else {
-        setTotpSecret(generateTotpSecretBase32());
         setItems([]);
-        setStage('setup_2fa');
+        setTotpSecret('server-managed');
       }
+
+      if (statusResp && typeof statusResp.configured === 'boolean') {
+        setServerOtpConfigured(statusResp.configured);
+        setRemainingBackupCodes(Number(statusResp.remainingBackupCodes || 0));
+        if (typeof statusResp.serverTimeMs === 'number') {
+          setClockOffsetMs(statusResp.serverTimeMs - Date.now());
+        }
+        if (!statusResp.configured) {
+          setAuthError('secret belum diatur');
+        }
+      } else {
+        setServerOtpConfigured(false);
+        setAuthError('secret belum diatur');
+      }
+      setStage('verify_2fa');
     })();
     return () => {
       active = false;
     };
   }, [sessionMaterial]);
+
+  // Check clock offset once against same-origin server Date header on 2FA screens
+  useEffect(() => {
+    if (stage !== 'setup_2fa' && stage !== 'verify_2fa') return;
+    let active = true;
+    void getTotpClockOffsetMs().then((offset) => {
+      if (active && offset !== null) {
+        setClockOffsetMs(offset);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [stage]);
+
+  // Tick live 30s TOTP indicator on 2FA screens
+  useEffect(() => {
+    if (stage !== 'setup_2fa' && stage !== 'verify_2fa') return;
+    const updateTick = () => {
+      const adjustedNow =
+        clockOffsetMs !== null && Math.abs(clockOffsetMs) > 25_000 ? Date.now() + clockOffsetMs : Date.now();
+      setTotpRemainingSec(computeTotpRemainingSeconds(adjustedNow));
+    };
+    updateTick();
+    const timer = window.setInterval(updateTick, 1000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [stage, clockOffsetMs]);
 
   // Warm Cache API in the background whenever unlocked so repeat visits reuse cached media & save quota
   useEffect(() => {
@@ -1814,8 +2375,19 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
     } catch {}
   };
 
-  const handleVerify2fa = async (e?: FormEvent) => {
+  const handleGoToSetupOtp = () => {
+    try {
+      window.history.pushState({ view: 'setup-otp' }, '', '/setup-otp');
+      window.dispatchEvent(new PopStateEvent('popstate', { state: { view: 'setup-otp' } }));
+    } catch {
+      window.location.href = '/setup-otp';
+    }
+    onExit();
+  };
+
+  const handleVerify2fa = async (e?: FormEvent, overrideCode?: string) => {
     if (e) e.preventDefault();
+    if (isVerifying) return;
     const now = Date.now();
     if (now < lockoutUntil) {
       const secs = Math.ceil((lockoutUntil - now) / 1000);
@@ -1823,42 +2395,83 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
       return;
     }
 
-    const clean = codeInput.replace(/\D/g, '');
-    if (clean.length !== 6) {
-      setAuthError('Masukkan tepat 6 digit kode autentikasi.');
+    const rawValue = overrideCode !== undefined ? overrideCode : codeInput;
+    const sanitizedPayload =
+      authMode === 'backup'
+        ? rawValue.toUpperCase().replace(/[^A-Z0-9]/g, '')
+        : rawValue.replace(/\D/g, '');
+
+    if (authMode === 'totp' && sanitizedPayload.length !== 6) {
+      setAuthError('Masukkan tepat 6 digit angka kode OTP.');
+      return;
+    }
+    if (authMode === 'backup' && sanitizedPayload.length < 6) {
+      setAuthError('Masukkan kode cadangan 8 karakter dengan benar.');
       return;
     }
 
     setIsVerifying(true);
     setAuthError('');
     try {
-      const valid = await verifyTotpCode(totpSecret, clean, 1);
-      if (!valid) {
+      const resp = await fetch('/api/otp/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: sanitizedPayload,
+          mode: authMode,
+          clientTimeMs: Date.now(),
+        }),
+        cache: 'no-store',
+      });
+      const data = await resp.json().catch(() => null);
+
+      if (typeof data?.serverTimeMs === 'number') {
+        setClockOffsetMs(data.serverTimeMs - Date.now());
+      }
+
+      if (!resp.ok || !data?.ok) {
+        if (data?.code === 'SECRET_NOT_CONFIGURED') {
+          setServerOtpConfigured(false);
+          setAuthError(data?.error || 'secret belum diatur');
+          return;
+        }
+        if (data?.code === 'RATE_LIMITED' && typeof data?.retryAfterSec === 'number') {
+          setLockoutUntil(Date.now() + data.retryAfterSec * 1000);
+          setAuthError(data.error || `Terlalu banyak percobaan. Tunggu ${data.retryAfterSec} detik.`);
+          return;
+        }
         const nextFails = failedAttempts + 1;
         setFailedAttempts(nextFails);
         setCodeInput('');
-        if (nextFails >= 5) {
-          setLockoutUntil(Date.now() + 30_000);
-          setAuthError('Kode salah 5 kali. Dikunci sementara selama 30 detik.');
-        } else {
-          setAuthError('Kode autentikasi tidak valid atau sudah kedaluwarsa.');
-        }
+        otpInputRef.current?.focus();
+        setAuthError(data?.error || 'kode salah');
         return;
       }
 
-      if (stage === 'setup_2fa') {
+      // Ensure local encrypted vault envelope exists (strictly for encrypted vault items)
+      const existing = await loadEncryptedVault(sessionMaterial);
+      if (!existing) {
         await saveEncryptedVault(sessionMaterial, {
           version: 1,
-          totpSecret,
-          items: [],
+          totpSecret: 'server-managed',
+          items: itemsRef.current,
           updatedAt: new Date().toISOString(),
         });
+      }
+      clearPendingTotpSecret();
+
+      if (data.method === 'backup') {
+        const left = typeof data.remainingBackupCodes === 'number' ? data.remainingBackupCodes : 0;
+        setRemainingBackupCodes(left);
+        showToast(`Masuk dengan kode cadangan. Tersisa ${left} kode cadangan.`, 'warn');
       }
 
       setCodeInput('');
       setFailedAttempts(0);
       setAuthError('');
       setStage('unlocked');
+    } catch {
+      setAuthError('Gagal menghubungi server verifikasi OTP.');
     } finally {
       setIsVerifying(false);
     }
@@ -1925,6 +2538,7 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
 
       if (result.ok && result.media.length > 0) {
         setExtractedMedia(result.media);
+        setExtractedComments(Array.isArray(result.comments) ? result.comments : []);
         setPreviewSlideIndex(0);
         setExtractError('');
       } else {
@@ -2088,6 +2702,7 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
     setManualImageUrlsInput('');
     setShowManualOptions(false);
     setExtractedMedia([]);
+    setExtractedComments([]);
     setUploadedMedia([]);
     setPreviewSlideIndex(0);
     setIsExtracting(false);
@@ -2124,6 +2739,7 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
     setManualImageUrlsInput('');
     setShowManualOptions(uploadedExisting.length > 0);
     setExtractedMedia(remoteExisting);
+    setExtractedComments(Array.isArray(sourceItem.comments) ? sourceItem.comments : []);
     setUploadedMedia(uploadedExisting);
     setPreviewSlideIndex(0);
     setIsExtracting(false);
@@ -2183,6 +2799,8 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
     let finalPlatform: SocialPlatform | null = resolvedPlatform;
     let finalAccount = resolvedAccount;
     let finalCaption = captionInput.trim();
+    let finalComments: VaultCommentItem[] =
+      extractedComments.length > 0 ? extractedComments : editingItem?.comments || [];
 
     if (finalMedia.length === 0 && safeSource && isAllowedSocialExtractUrl(safeSource) && !isExtracting) {
       setIsExtracting(true);
@@ -2193,6 +2811,9 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
           finalPlatform = res.platform;
           finalAccount = finalAccount || res.accountName;
           if (!finalCaption && res.caption) finalCaption = res.caption;
+          if (Array.isArray(res.comments) && res.comments.length > 0) {
+            finalComments = res.comments;
+          }
         }
       } catch {
         // handled below
@@ -2223,8 +2844,9 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
       })();
 
     const mediaUrls = finalMedia.map((m) => m.url);
+    const itemId = editingItem ? editingItem.id : `sl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const newItem: SecretVaultItem = {
-      id: editingItem ? editingItem.id : `sl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      id: itemId,
       imageUrl: mediaUrls[0],
       imageUrls: mediaUrls,
       media: finalMedia,
@@ -2236,8 +2858,19 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
       caption: finalCaption,
       category: categoryInput.trim(),
       note: noteInput.trim(),
+      comments: finalComments,
+      videoFailed: false,
       createdAt: editingItem ? editingItem.createdAt : new Date().toISOString(),
     };
+
+    if (editingItem) {
+      setFailedVideoIds((prev) => {
+        if (!prev.has(editingItem.id)) return prev;
+        const next = new Set(prev);
+        next.delete(editingItem.id);
+        return next;
+      });
+    }
 
     const nextItems = editingItem
       ? items.map((it) => (it.id === editingItem.id ? newItem : it))
@@ -2302,18 +2935,20 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
     });
   }, [items, categoryFilter, searchTerm]);
 
-  // Separate video and image media cleanly (mixed carousels are split by slide type while keeping real item ID)
-  const { videoDisplayItems, imageDisplayItems } = useMemo(() => {
+  // Separate playable videos, images, and unplayable/failed videos automatically
+  const { videoDisplayItems, imageDisplayItems, failedDisplayItems } = useMemo(() => {
     const videos: SecretVaultItem[] = [];
     const images: SecretVaultItem[] = [];
+    const failed: SecretVaultItem[] = [];
 
     for (const it of filteredItems) {
       const allMedia = getVaultItemMedia(it);
       const vMedia = allMedia.filter((m) => m.type === 'video');
       const iMedia = allMedia.filter((m) => m.type === 'image');
+      const isFailedVideo = Boolean(it.videoFailed || failedVideoIds.has(it.id));
 
       if (vMedia.length > 0) {
-        videos.push(
+        const videoEntry =
           iMedia.length === 0
             ? it
             : {
@@ -2321,8 +2956,12 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
                 imageUrl: vMedia[0].url,
                 imageUrls: vMedia.map((m) => m.url),
                 media: vMedia,
-              }
-        );
+              };
+        if (isFailedVideo) {
+          failed.push(videoEntry);
+        } else {
+          videos.push(videoEntry);
+        }
       }
       if (iMedia.length > 0) {
         images.push(
@@ -2338,20 +2977,44 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
       }
     }
 
-    return { videoDisplayItems: videos, imageDisplayItems: images };
-  }, [filteredItems]);
+    return { videoDisplayItems: videos, imageDisplayItems: images, failedDisplayItems: failed };
+  }, [filteredItems, failedVideoIds]);
 
   const activeFeedItems = useMemo(() => {
     if (mediaTypeFilter === 'video') return videoDisplayItems;
     if (mediaTypeFilter === 'image') return imageDisplayItems;
-    return [...videoDisplayItems, ...imageDisplayItems];
-  }, [mediaTypeFilter, videoDisplayItems, imageDisplayItems]);
+    if (mediaTypeFilter === 'failed') return failedDisplayItems;
+    return [...videoDisplayItems, ...imageDisplayItems, ...failedDisplayItems];
+  }, [mediaTypeFilter, videoDisplayItems, imageDisplayItems, failedDisplayItems]);
 
-  const otpAuthUri = totpSecret ? buildOtpAuthUri(totpSecret) : '';
+  const handleOpenCard = useCallback((item: SecretVaultItem, slideIdx: number) => {
+    setLightboxSlideIndex(slideIdx);
+    setActiveItem(item);
+  }, []);
+
+  const handleToggleGlobalMute = useCallback(() => {
+    setGlobalMuted((m) => !m);
+  }, []);
+
+  const handleCardDownload = useCallback(
+    (m: VaultMediaItem, label: string, idx: number, btnKey: string) => {
+      void handleDownloadMedia(m, label, idx, btnKey);
+    },
+    [handleDownloadMedia]
+  );
+
+  const handleCardExpired = useCallback(
+    (orig: SecretVaultItem) => {
+      void refreshItemFromSource(orig);
+    },
+    [refreshItemFromSource]
+  );
+
+  const hasSignificantClockSkew = clockOffsetMs !== null && Math.abs(clockOffsetMs) > 60_000;
 
   if (stage === 'loading') {
     return (
-      <div className="fixed inset-0 z-[200000] bg-zinc-950 text-zinc-400 flex items-center justify-center font-mono text-xs tracking-widest uppercase">
+      <div className="fixed inset-0 z-[200000] bg-black text-[#71767b] flex items-center justify-center font-mono text-xs tracking-widest uppercase">
         Memuat Ruang Terisolasi...
       </div>
     );
@@ -2359,139 +3022,185 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
 
   if (stage === 'setup_2fa' || stage === 'verify_2fa') {
     return (
-      <div className="fixed inset-0 z-[200000] bg-zinc-950 text-white flex items-center justify-center p-4 overflow-y-auto">
+      <div className="fixed inset-0 z-[200000] bg-black text-[#e7e9ea] flex items-center justify-center p-4 overflow-y-auto">
         <motion.div
-          initial={{ opacity: 0, y: 14 }}
+          initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          className="w-full max-w-md bg-zinc-900/90 border border-zinc-800 rounded-3xl p-6 sm:p-8 shadow-2xl"
+          transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+          className="w-full max-w-sm bg-[#0b0b0c] border border-[#2f3336] rounded-2xl p-6 sm:p-7"
         >
           <div className="flex items-center justify-between mb-6">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-2xl bg-zinc-800 border border-zinc-700 flex items-center justify-center">
-                <ShieldCheck size={20} className="text-emerald-400" />
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-full border border-[#2f3336] flex items-center justify-center">
+                <Lock size={16} strokeWidth={1.75} className="text-[#e7e9ea]" />
               </div>
               <div>
-                <h2 className="text-base sm:text-lg font-bold tracking-tight">
-                  {stage === 'setup_2fa' ? 'Aktivasi Autentikasi 2FA' : 'Verifikasi Kode Autentikasi'}
+                <h2 className="text-[15px] font-bold tracking-tight text-[#e7e9ea]">
+                  Secret Lock
                 </h2>
-                <p className="text-[11px] font-mono text-zinc-400 uppercase tracking-widest">
-                  Ruang Terisolasi
+                <p className="text-[11px] text-[#71767b]">
+                  {authMode === 'totp'
+                    ? 'Masukkan kode autentikasi aktif'
+                    : 'Masukkan kode cadangan sekali pakai'}
                 </p>
               </div>
             </div>
             <button
               type="button"
               onClick={onExit}
-              className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
+              className="w-8 h-8 rounded-full flex items-center justify-center text-[#71767b] hover:text-[#e7e9ea] hover:bg-white/[0.08] transition-colors cursor-pointer"
               aria-label="Kunci & Keluar"
             >
-              <X size={18} />
+              <X size={17} strokeWidth={1.75} />
             </button>
           </div>
 
-          {stage === 'setup_2fa' ? (
-            <div className="mb-5 space-y-3 text-xs text-zinc-300 leading-relaxed">
-              <p>
-                Hubungkan kunci autentikasi di bawah ke aplikasi{' '}
-                <span className="font-semibold text-white">Google Authenticator</span> dengan akun{' '}
-                <span className="font-mono text-emerald-300 break-all">{SECRET_LOCK_TOTP_ACCOUNT}</span>.
+          {!serverOtpConfigured && authMode === 'totp' && (
+            <div className="mb-4 p-3.5 rounded-xl bg-amber-950/35 border border-amber-800/50 text-xs text-amber-200 leading-relaxed space-y-2">
+              <div className="font-semibold">secret belum diatur</div>
+              <p className="text-amber-200/80">
+                Tambahkan <code className="font-mono text-white">TOTP_SECRET</code> di panel Secrets server melalui halaman setup sekali pakai.
               </p>
-
-              <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 space-y-2">
-                <div className="text-[10px] font-mono uppercase tracking-widest text-zinc-500">
-                  Akun Google Authenticator
-                </div>
-                <div className="text-xs font-mono font-semibold text-white break-all">
-                  {SECRET_LOCK_TOTP_ACCOUNT}
-                </div>
-                <div className="text-[10px] font-mono uppercase tracking-widest text-zinc-500 pt-1">
-                  Kunci Setup Manual (Base32)
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <code className="text-xs sm:text-sm font-mono font-semibold text-emerald-300 break-all tracking-wider select-all">
-                    {totpSecret}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy('totp-key', totpSecret)}
-                    className="p-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition-colors cursor-pointer shrink-0"
-                    aria-label="Salin kunci setup"
-                  >
-                    {copiedId === 'totp-key' ? <Check size={14} /> : <Copy size={14} />}
-                  </button>
-                </div>
-                {otpAuthUri && (
-                  <a
-                    href={otpAuthUri}
-                    className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-400 hover:text-emerald-300 underline underline-offset-2 pt-1"
-                  >
-                    <KeyRound size={12} />
-                    <span>Buka langsung di Google Authenticator</span>
-                  </a>
-                )}
-              </div>
-              <p className="text-[11px] text-zinc-500 leading-relaxed">
-                Kode 6 digit dihasilkan langsung secara offline oleh aplikasi Google Authenticator pada akun tersebut (tidak dikirim lewat email).
-              </p>
+              <button
+                type="button"
+                onClick={handleGoToSetupOtp}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-white underline underline-offset-2 cursor-pointer"
+              >
+                <KeyRound size={12} strokeWidth={1.75} />
+                <span>Buka /setup-otp</span>
+              </button>
             </div>
-          ) : (
-            <p className="text-xs text-zinc-400 leading-relaxed mb-5">
-              Masukkan 6 digit kode aktif dari <span className="text-zinc-200 font-medium">Google Authenticator</span> akun{' '}
-              <span className="font-mono text-emerald-300 break-all">{SECRET_LOCK_TOTP_ACCOUNT}</span> untuk membuka akses.
-            </p>
+          )}
+
+          {hasSignificantClockSkew && authMode === 'totp' && (
+            <div className="mb-4 flex items-start gap-2 text-[11px] text-amber-200 bg-amber-950/35 border border-amber-800/40 px-3 py-2 rounded-xl">
+              <AlertCircle size={13} strokeWidth={1.75} className="shrink-0 mt-0.5" />
+              <span>
+                waktu server tidak sinkron — selisih sekitar {Math.round(Math.abs(clockOffsetMs!) / 1000)} detik.
+              </span>
+            </div>
           )}
 
           <form onSubmit={handleVerify2fa} autoComplete="off" className="space-y-4">
             <div>
-              <label className="block text-[11px] font-mono uppercase tracking-widest text-zinc-400 mb-2">
-                Kode Autentikasi (6 Digit)
-              </label>
+              <div className="flex items-center justify-between mb-2">
+                <label className="text-[11px] font-medium text-[#71767b]">
+                  {authMode === 'totp' ? 'Kode 6 Digit' : 'Kode Cadangan'}
+                </label>
+                {authMode === 'totp' && (
+                  <span className="text-[11px] font-mono tabular-nums text-[#71767b]">
+                    {totpRemainingSec}d
+                  </span>
+                )}
+              </div>
               <input
+                ref={otpInputRef}
                 type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={6}
-                name="sl_otp_code"
-                autoComplete="one-time-code"
+                inputMode={authMode === 'totp' ? 'numeric' : 'text'}
+                pattern={authMode === 'totp' ? '[0-9]*' : undefined}
+                name={authMode === 'totp' ? 'sl_otp_code' : 'sl_backup_code'}
+                autoComplete={authMode === 'totp' ? 'one-time-code' : 'off'}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 data-lpignore="true"
                 data-1p-ignore="true"
                 data-bwignore="true"
                 value={codeInput}
-                onChange={(e) => setCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                placeholder="000000"
+                onChange={(e) => {
+                  const next =
+                    authMode === 'totp'
+                      ? e.target.value.replace(/\D/g, '').slice(0, 6)
+                      : e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12);
+                  setCodeInput(next);
+                  if (authError && serverOtpConfigured) setAuthError('');
+                  if (authMode === 'totp' && serverOtpConfigured && next.length === 6) {
+                    void handleVerify2fa(undefined, next);
+                  }
+                }}
+                onPaste={(e: ClipboardEvent<HTMLInputElement>) => {
+                  const pasted = e.clipboardData.getData('text');
+                  const cleaned =
+                    authMode === 'totp'
+                      ? pasted.replace(/\D/g, '').slice(0, 6)
+                      : pasted.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12);
+                  if (cleaned) {
+                    e.preventDefault();
+                    setCodeInput(cleaned);
+                    if (authError && serverOtpConfigured) setAuthError('');
+                    if (authMode === 'totp' && serverOtpConfigured && cleaned.length === 6) {
+                      void handleVerify2fa(undefined, cleaned);
+                    }
+                  }
+                }}
+                placeholder={authMode === 'totp' ? '000000' : 'XXXX-XXXX'}
                 autoFocus
-                className="w-full bg-zinc-950 border border-zinc-700 focus:border-white rounded-xl px-4 py-3.5 text-center text-xl font-mono font-bold tracking-[0.45em] text-white outline-none transition-colors"
+                className="w-full bg-black border border-[#2f3336] focus:border-[#e7e9ea] rounded-xl px-4 py-3.5 text-center text-2xl font-mono font-bold tracking-[0.35em] text-[#e7e9ea] placeholder:text-[#2f3336] outline-none transition-colors"
               />
+              {authMode === 'totp' && (
+                <div className="mt-2 h-[2px] w-full bg-[#1d1f22] rounded-full overflow-hidden">
+                  <div
+                    className={`h-full transition-[width] duration-700 ease-linear ${
+                      totpRemainingSec <= 5 ? 'bg-amber-400' : 'bg-[#e7e9ea]/60'
+                    }`}
+                    style={{ width: `${Math.max(0, Math.min(100, (totpRemainingSec / 30) * 100))}%` }}
+                  />
+                </div>
+              )}
             </div>
 
             {authError && (
-              <div className="flex items-start gap-2 text-xs text-red-300 bg-red-950/50 border border-red-900/60 px-3.5 py-2.5 rounded-xl">
-                <AlertCircle size={14} className="shrink-0 mt-0.5" />
+              <div className="flex items-start gap-2 text-xs text-red-300 bg-red-950/40 border border-red-900/50 px-3.5 py-2.5 rounded-xl leading-relaxed">
+                <AlertCircle size={14} strokeWidth={1.75} className="shrink-0 mt-0.5" />
                 <span>{authError}</span>
               </div>
             )}
 
             <button
               type="submit"
-              disabled={isVerifying || codeInput.length !== 6}
-              className="w-full bg-white text-black hover:bg-zinc-200 disabled:opacity-40 py-3.5 px-5 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer flex items-center justify-center gap-2"
+              disabled={
+                isVerifying ||
+                (authMode === 'totp'
+                  ? !serverOtpConfigured || codeInput.replace(/\D/g, '').length !== 6
+                  : codeInput.replace(/[^A-Z0-9]/gi, '').length < 6)
+              }
+              className="w-full bg-[#e7e9ea] text-black hover:bg-white disabled:opacity-35 py-3 px-5 rounded-full text-sm font-bold transition-colors cursor-pointer flex items-center justify-center gap-2"
             >
-              <Lock size={14} />
-              <span>
-                {isVerifying
-                  ? 'Memverifikasi...'
-                  : stage === 'setup_2fa'
-                  ? 'Aktifkan & Buka Ruang'
-                  : 'Verifikasi & Buka'}
-              </span>
+              <span>{isVerifying ? 'Memverifikasi...' : 'Masuk'}</span>
             </button>
+
+            <div className="flex items-center justify-between pt-1 text-xs text-[#71767b]">
+              <button
+                type="button"
+                onClick={() => {
+                  const nextMode = authMode === 'totp' ? 'backup' : 'totp';
+                  setAuthMode(nextMode);
+                  setCodeInput('');
+                  setAuthError(nextMode === 'totp' && !serverOtpConfigured ? 'secret belum diatur' : '');
+                  otpInputRef.current?.focus();
+                }}
+                className="hover:text-[#e7e9ea] transition-colors cursor-pointer"
+              >
+                {authMode === 'totp'
+                  ? `Pakai kode cadangan${remainingBackupCodes > 0 ? ` (${remainingBackupCodes})` : ''}`
+                  : 'Pakai kode Authenticator'}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleGoToSetupOtp}
+                className="hover:text-[#e7e9ea] transition-colors cursor-pointer"
+              >
+                Setup OTP
+              </button>
+            </div>
 
             <button
               type="button"
               onClick={onExit}
-              className="w-full py-2.5 text-xs font-medium text-zinc-400 hover:text-white transition-colors cursor-pointer"
+              className="w-full py-1.5 text-xs font-medium text-[#71767b] hover:text-[#e7e9ea] transition-colors cursor-pointer"
             >
-              Batal & Kembali
+              Kembali
             </button>
           </form>
         </motion.div>
@@ -2500,70 +3209,66 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
   }
 
   return (
-    <div className="fixed inset-0 z-[200000] bg-zinc-950 text-white overflow-y-auto">
-      {/* Top Bar */}
-      <header className="sticky top-0 z-30 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-800/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center shrink-0">
-              <Lock size={15} className="text-emerald-400" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-bold tracking-tight truncate">Secret Lock</h1>
-              <span className="block text-[10px] font-mono text-zinc-500 uppercase tracking-widest">
-                {items.length} tersimpan · terenkripsi lokal
-              </span>
-            </div>
+    <div className="fixed inset-0 z-[200000] bg-black text-[#e7e9ea] overflow-y-auto">
+      {/* Minimal X-style Top Bar */}
+      <header className="sticky top-0 z-30 bg-black/90 backdrop-blur-md border-b border-[#2f3336]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Lock size={16} strokeWidth={1.75} className="text-[#e7e9ea] shrink-0" />
+            <h1 className="text-[15px] font-bold tracking-tight truncate">Secret Lock</h1>
+            <span className="hidden sm:inline text-xs text-[#71767b] tabular-nums">
+              · {items.length}
+            </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {filteredItems.length > 0 && (
+          <div className="flex items-center gap-1 shrink-0">
+            {activeFeedItems.length > 0 && (
               <button
                 type="button"
                 onClick={() => {
                   setLightboxSlideIndex(0);
-                  setActiveItem(filteredItems[0]);
+                  setActiveItem(activeFeedItems[0]);
                 }}
-                title="Mode layar penuh & scroll feed"
-                aria-label="Mode layar penuh & scroll feed"
-                className="inline-flex items-center gap-1.5 border border-zinc-700 hover:bg-zinc-800 text-zinc-200 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                title="Mode layar penuh"
+                aria-label="Mode layar penuh"
+                className="w-9 h-9 rounded-full hover:bg-white/10 text-[#e7e9ea] flex items-center justify-center transition-colors cursor-pointer"
               >
-                <Maximize2 size={13} />
-                <span className="hidden sm:inline">Layar Penuh</span>
+                <Maximize2 size={17} strokeWidth={1.75} />
               </button>
             )}
             <button
               type="button"
-              onClick={() => openAddModal('')}
-              className="inline-flex items-center gap-1.5 bg-white text-black hover:bg-zinc-200 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer"
-            >
-              <Plus size={14} />
-              <span className="hidden sm:inline">Tambah Media</span>
-            </button>
-            <button
-              type="button"
               onClick={() => setConfirmReset(true)}
-              className="p-2 rounded-xl border border-zinc-800 text-zinc-400 hover:text-red-300 hover:border-red-900/60 transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-full hover:bg-[#f91880]/10 text-[#71767b] hover:text-[#f91880] flex items-center justify-center transition-colors cursor-pointer"
               title="Reset Vault & 2FA"
               aria-label="Reset Vault & 2FA"
             >
-              <RotateCcw size={15} />
+              <RotateCcw size={17} strokeWidth={1.75} />
             </button>
             <button
               type="button"
               onClick={onExit}
-              className="inline-flex items-center gap-1.5 border border-zinc-700 hover:bg-zinc-800 text-zinc-200 px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-full hover:bg-white/10 text-[#e7e9ea] flex items-center justify-center transition-colors cursor-pointer"
+              title="Kunci & Keluar"
+              aria-label="Kunci & Keluar"
             >
-              <Lock size={13} />
-              <span>Kunci</span>
+              <Lock size={17} strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              onClick={() => openAddModal('')}
+              className="ml-1 inline-flex items-center gap-1.5 bg-[#e7e9ea] text-black hover:bg-white h-8 px-3.5 rounded-full text-xs font-bold transition-colors cursor-pointer"
+            >
+              <Plus size={15} strokeWidth={2} />
+              <span className="hidden sm:inline">Tambah</span>
             </button>
           </div>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 space-y-5">
-        {/* Inline "Tempel link postingan" Quick Form */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-5">
+        {/* Clean X-style quick link composer */}
         <form
           onSubmit={handleQuickBarSubmit}
           autoComplete="off"
@@ -2580,80 +3285,83 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
                 openAddModal(pasted);
               }
             }}
-            placeholder="Tempel link postingan Instagram, Threads, atau Twitter/X..."
-            className="flex-1 min-w-0 bg-zinc-900/90 border border-zinc-800 focus:border-zinc-500 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-white placeholder-zinc-500 outline-none transition-colors"
+            placeholder="Tempel link Instagram, Threads, atau X..."
+            className="flex-1 min-w-0 bg-[#0a0a0a] border border-[#2f3336] focus:border-[#1d9bf0] rounded-full px-4 py-2.5 text-[13px] text-[#e7e9ea] placeholder-[#71767b] outline-none transition-colors"
           />
           <button
             type="submit"
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-white text-black hover:bg-zinc-200 text-xs font-bold transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full bg-[#1d9bf0] hover:bg-[#1a8cd8] text-white text-[13px] font-semibold transition-colors cursor-pointer shrink-0"
           >
-            <Plus size={14} />
-            <span>Ambil Media</span>
+            <Plus size={15} strokeWidth={2} />
+            <span>Ambil</span>
           </button>
         </form>
 
-        {/* Media Type Split (Semua / Video / Gambar), Category Filter & Search */}
-        <div className="space-y-3 border-b border-zinc-800/70 pb-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <button
-                type="button"
-                onClick={() => setMediaTypeFilter('all')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer border ${
-                  mediaTypeFilter === 'all'
-                    ? 'bg-white text-black border-white'
-                    : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:text-white hover:border-zinc-700'
-                }`}
-              >
-                <span>Semua ({videoDisplayItems.length + imageDisplayItems.length})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMediaTypeFilter('video')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer border ${
-                  mediaTypeFilter === 'video'
-                    ? 'bg-white text-black border-white'
-                    : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:text-white hover:border-zinc-700'
-                }`}
-              >
-                <Film size={13} />
-                <span>Video ({videoDisplayItems.length})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMediaTypeFilter('image')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer border ${
-                  mediaTypeFilter === 'image'
-                    ? 'bg-white text-black border-white'
-                    : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:text-white hover:border-zinc-700'
-                }`}
-              >
-                <ImageIcon size={13} />
-                <span>Gambar ({imageDisplayItems.length})</span>
-              </button>
+        {/* X-style Underline Tabs & Search */}
+        <div className="space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#2f3336]">
+            <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {(
+                [
+                  {
+                    id: 'all' as const,
+                    label: 'Semua',
+                    count: videoDisplayItems.length + imageDisplayItems.length + failedDisplayItems.length,
+                  },
+                  { id: 'video' as const, label: 'Video', count: videoDisplayItems.length },
+                  { id: 'image' as const, label: 'Gambar', count: imageDisplayItems.length },
+                  { id: 'failed' as const, label: 'Failed', count: failedDisplayItems.length },
+                ] as const
+              ).map((tab) => {
+                const active = mediaTypeFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setMediaTypeFilter(tab.id)}
+                    className={`relative px-4 py-3 text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                      active ? 'text-[#e7e9ea] font-bold' : 'text-[#71767b] hover:text-[#e7e9ea] hover:bg-white/[0.04]'
+                    }`}
+                  >
+                    <span>
+                      {tab.label}{' '}
+                      <span className={`tabular-nums text-[12px] ${active ? 'text-[#71767b] font-normal' : 'text-[#71767b]/80'}`}>
+                        {tab.count}
+                      </span>
+                    </span>
+                    {active && (
+                      <motion.span
+                        layoutId="secret-vault-tab-indicator"
+                        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                        className="absolute bottom-0 left-3 right-3 h-[3px] rounded-full bg-[#1d9bf0]"
+                      />
+                    )}
+                  </button>
+                );
+              })}
             </div>
 
-            <div className="relative w-full sm:w-64">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
+            <div className="relative w-full sm:w-64 pb-2.5 sm:pb-1.5">
+              <Search size={15} strokeWidth={1.75} className="absolute left-3.5 top-1/2 -translate-y-1/2 -mt-0.5 text-[#71767b]" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Cari caption, judul, akun..."
-                className="w-full bg-zinc-900 border border-zinc-800 focus:border-zinc-600 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-zinc-500 outline-none transition-colors"
+                placeholder="Cari caption, akun..."
+                className="w-full bg-[#0a0a0a] border border-[#2f3336] focus:border-[#1d9bf0] rounded-full pl-9 pr-3 py-1.5 text-[12px] text-[#e7e9ea] placeholder-[#71767b] outline-none transition-colors"
               />
             </div>
           </div>
 
           {availableCategories.length > 0 && (
-            <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="flex items-center gap-4 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pb-1">
               <button
                 type="button"
                 onClick={() => setCategoryFilter('all')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer border ${
+                className={`text-xs whitespace-nowrap transition-colors cursor-pointer ${
                   categoryFilter === 'all'
-                    ? 'bg-zinc-100 text-black border-zinc-100'
-                    : 'bg-zinc-900/70 text-zinc-400 border-zinc-800 hover:text-white hover:border-zinc-700'
+                    ? 'text-[#e7e9ea] font-semibold'
+                    : 'text-[#71767b] hover:text-[#e7e9ea]'
                 }`}
               >
                 Semua Kategori
@@ -2663,189 +3371,137 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
                   key={cat}
                   type="button"
                   onClick={() => setCategoryFilter(cat)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer border ${
+                  className={`text-xs whitespace-nowrap transition-colors cursor-pointer ${
                     categoryFilter === cat
-                      ? 'bg-zinc-100 text-black border-zinc-100'
-                      : 'bg-zinc-900/70 text-zinc-400 border-zinc-800 hover:text-white hover:border-zinc-700'
+                      ? 'text-[#1d9bf0] font-semibold'
+                      : 'text-[#71767b] hover:text-[#e7e9ea]'
                   }`}
                 >
-                  {cat}
+                  #{cat}
                 </button>
               ))}
             </div>
           )}
         </div>
 
-        {/* Separated Video & Image Masonry Sections — Pure rounded media with caption directly underneath */}
+        {/* Separated Video, Image & Failed Masonry Sections */}
         {activeFeedItems.length === 0 ? (
-          <div className="py-20 text-center border border-dashed border-zinc-800 rounded-3xl px-4">
-            <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-zinc-900 flex items-center justify-center text-zinc-500">
-              <Plus size={20} />
-            </div>
-            <p className="text-sm font-medium text-zinc-300">
+          <div className="py-20 text-center border border-[#2f3336] rounded-3xl px-4 bg-[#050505]">
+            <p className="text-sm font-medium text-[#e7e9ea]">
               {items.length === 0
                 ? 'Belum ada media tersimpan'
                 : mediaTypeFilter === 'video'
-                ? 'Belum ada video yang cocok'
+                ? 'Belum ada video yang bisa diputar'
                 : mediaTypeFilter === 'image'
                 ? 'Belum ada gambar yang cocok'
+                : mediaTypeFilter === 'failed'
+                ? 'Tidak ada video yang gagal diputar'
                 : 'Tidak ada hasil yang cocok'}
             </p>
-            <p className="text-xs text-zinc-500 mt-1 mb-5">
-              Tempel link postingan dari Instagram, Threads, atau Twitter/X — atau unggah gambar manual.
+            <p className="text-xs text-[#71767b] mt-1 mb-5">
+              {mediaTypeFilter === 'failed'
+                ? 'Video yang tidak dapat diputar langsung akan dipindahkan ke sini secara otomatis.'
+                : 'Tempel link dari Instagram, Threads, atau X — atau unggah media manual.'}
             </p>
             {items.length === 0 && (
               <button
                 type="button"
                 onClick={() => openAddModal('')}
-                className="inline-flex items-center gap-1.5 bg-white text-black hover:bg-zinc-200 px-4 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 bg-[#e7e9ea] text-black hover:bg-white px-4 py-2 rounded-full text-xs font-bold transition-colors cursor-pointer"
               >
-                <Plus size={14} />
+                <Plus size={14} strokeWidth={2} />
                 <span>Tambah Media Pertama</span>
               </button>
             )}
           </div>
         ) : (
-          <div className="space-y-8">
+          <div className="space-y-9">
             {(mediaTypeFilter === 'all' || mediaTypeFilter === 'video') && videoDisplayItems.length > 0 && (
               <section className="space-y-3">
-                <div className="flex items-center gap-2 text-zinc-200">
-                  <Film size={15} className="text-emerald-400" />
-                  <h2 className="text-xs sm:text-sm font-bold tracking-wide uppercase">
-                    Video
-                  </h2>
-                  <span className="text-[11px] font-mono text-zinc-500 tabular-nums">
-                    ({videoDisplayItems.length})
-                  </span>
+                <div className="flex items-center gap-2 text-[#e7e9ea]">
+                  <Film size={15} strokeWidth={1.75} className="text-[#71767b]" />
+                  <h2 className="text-xs font-bold tracking-wide uppercase">Video</h2>
+                  <span className="text-xs text-[#71767b] tabular-nums">{videoDisplayItems.length}</span>
                 </div>
                 <div className="columns-2 sm:columns-3 lg:columns-4 gap-3 sm:gap-4 space-y-4">
-                  {videoDisplayItems.map((item) => {
-                    const cardMedia = getVaultItemMedia(item);
-                    const original = items.find((orig) => orig.id === item.id) || item;
-                    return (
-                      <article
-                        key={`vid-${item.id}`}
-                        onClick={() => {
-                          setLightboxSlideIndex(0);
-                          setActiveItem(item);
-                        }}
-                        className="group relative break-inside-avoid cursor-pointer bg-transparent"
-                      >
-                        <div className="rounded-2xl overflow-hidden bg-transparent">
-                          <VaultMediaCarousel
-                            media={cardMedia}
-                            altPrefix={item.title || item.caption || item.accountName || 'Video'}
-                            sourceUrl={item.sourceUrl}
-                            compact
-                            hoverZoom
-                            autoplayInView
-                            isPostActive={!activeItem && !isAddOpen}
-                            isMuted={globalMuted}
-                            onToggleMute={() => setGlobalMuted((m) => !m)}
-                            onFullscreen={() => {
-                              setLightboxSlideIndex(0);
-                              setActiveItem(item);
-                            }}
-                            downloadKeyPrefix={`vid-card-${item.id}`}
-                            downloadingKey={downloadingKey}
-                            downloadedKey={downloadedKey}
-                            onDownloadSlide={(m, idx, btnKey) => {
-                              void handleDownloadMedia(
-                                m,
-                                item.title || item.accountName || item.category || 'video',
-                                idx,
-                                btnKey
-                              );
-                            }}
-                            interactiveVideo={false}
-                            onSlideClick={(idx) => {
-                              setLightboxSlideIndex(idx);
-                              setActiveItem(item);
-                            }}
-                            onExpiredOrBroken={() => {
-                              void refreshItemFromSource(original);
-                            }}
-                          />
-                        </div>
-                        {item.caption && (
-                          <p className="mt-2 px-0.5 text-[11px] sm:text-xs text-zinc-300 leading-relaxed line-clamp-3 whitespace-pre-line break-words">
-                            {item.caption}
-                          </p>
-                        )}
-                      </article>
-                    );
-                  })}
+                  {videoDisplayItems.map((item) => (
+                    <VaultMasonryCard
+                      key={`vid-${item.id}`}
+                      item={item}
+                      originalItem={items.find((orig) => orig.id === item.id) || item}
+                      cardKey={`vid-card-${item.id}`}
+                      isPostActive={!activeItem && !isAddOpen}
+                      isMuted={globalMuted}
+                      autoplayInView
+                      downloadingKey={downloadingKey}
+                      downloadedKey={downloadedKey}
+                      onOpen={handleOpenCard}
+                      onToggleMute={handleToggleGlobalMute}
+                      onDownloadSlide={handleCardDownload}
+                      onExpiredOrBroken={handleCardExpired}
+                      onPlaybackFailed={handleMarkVideoFailed}
+                    />
+                  ))}
                 </div>
               </section>
             )}
 
             {(mediaTypeFilter === 'all' || mediaTypeFilter === 'image') && imageDisplayItems.length > 0 && (
               <section className="space-y-3">
-                <div className="flex items-center gap-2 text-zinc-200">
-                  <ImageIcon size={15} className="text-sky-400" />
-                  <h2 className="text-xs sm:text-sm font-bold tracking-wide uppercase">
-                    Gambar
-                  </h2>
-                  <span className="text-[11px] font-mono text-zinc-500 tabular-nums">
-                    ({imageDisplayItems.length})
-                  </span>
+                <div className="flex items-center gap-2 text-[#e7e9ea]">
+                  <ImageIcon size={15} strokeWidth={1.75} className="text-[#71767b]" />
+                  <h2 className="text-xs font-bold tracking-wide uppercase">Gambar</h2>
+                  <span className="text-xs text-[#71767b] tabular-nums">{imageDisplayItems.length}</span>
                 </div>
                 <div className="columns-2 sm:columns-3 lg:columns-4 gap-3 sm:gap-4 space-y-4">
-                  {imageDisplayItems.map((item) => {
-                    const cardMedia = getVaultItemMedia(item);
-                    const original = items.find((orig) => orig.id === item.id) || item;
-                    return (
-                      <article
-                        key={`img-${item.id}`}
-                        onClick={() => {
-                          setLightboxSlideIndex(0);
-                          setActiveItem(item);
-                        }}
-                        className="group relative break-inside-avoid cursor-pointer bg-transparent"
-                      >
-                        <div className="rounded-2xl overflow-hidden bg-transparent">
-                          <VaultMediaCarousel
-                            media={cardMedia}
-                            altPrefix={item.title || item.caption || item.accountName || 'Gambar'}
-                            sourceUrl={item.sourceUrl}
-                            compact
-                            hoverZoom
-                            autoplayInView={false}
-                            isPostActive={!activeItem && !isAddOpen}
-                            isMuted={globalMuted}
-                            onFullscreen={() => {
-                              setLightboxSlideIndex(0);
-                              setActiveItem(item);
-                            }}
-                            downloadKeyPrefix={`img-card-${item.id}`}
-                            downloadingKey={downloadingKey}
-                            downloadedKey={downloadedKey}
-                            onDownloadSlide={(m, idx, btnKey) => {
-                              void handleDownloadMedia(
-                                m,
-                                item.title || item.accountName || item.category || 'gambar',
-                                idx,
-                                btnKey
-                              );
-                            }}
-                            interactiveVideo={false}
-                            onSlideClick={(idx) => {
-                              setLightboxSlideIndex(idx);
-                              setActiveItem(item);
-                            }}
-                            onExpiredOrBroken={() => {
-                              void refreshItemFromSource(original);
-                            }}
-                          />
-                        </div>
-                        {item.caption && (
-                          <p className="mt-2 px-0.5 text-[11px] sm:text-xs text-zinc-300 leading-relaxed line-clamp-3 whitespace-pre-line break-words">
-                            {item.caption}
-                          </p>
-                        )}
-                      </article>
-                    );
-                  })}
+                  {imageDisplayItems.map((item) => (
+                    <VaultMasonryCard
+                      key={`img-${item.id}`}
+                      item={item}
+                      originalItem={items.find((orig) => orig.id === item.id) || item}
+                      cardKey={`img-card-${item.id}`}
+                      isPostActive={!activeItem && !isAddOpen}
+                      isMuted={globalMuted}
+                      autoplayInView={false}
+                      downloadingKey={downloadingKey}
+                      downloadedKey={downloadedKey}
+                      onOpen={handleOpenCard}
+                      onToggleMute={handleToggleGlobalMute}
+                      onDownloadSlide={handleCardDownload}
+                      onExpiredOrBroken={handleCardExpired}
+                      onPlaybackFailed={handleMarkVideoFailed}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {(mediaTypeFilter === 'all' || mediaTypeFilter === 'failed') && failedDisplayItems.length > 0 && (
+              <section className="space-y-3">
+                <div className="flex items-center gap-2 text-[#e7e9ea]">
+                  <ExternalLink size={15} strokeWidth={1.75} className="text-[#71767b]" />
+                  <h2 className="text-xs font-bold tracking-wide uppercase">Failed</h2>
+                  <span className="text-xs text-[#71767b] tabular-nums">{failedDisplayItems.length}</span>
+                </div>
+                <div className="columns-2 sm:columns-3 lg:columns-4 gap-3 sm:gap-4 space-y-4">
+                  {failedDisplayItems.map((item) => (
+                    <VaultMasonryCard
+                      key={`fail-${item.id}`}
+                      item={item}
+                      originalItem={items.find((orig) => orig.id === item.id) || item}
+                      cardKey={`fail-card-${item.id}`}
+                      isPostActive={false}
+                      isMuted={globalMuted}
+                      autoplayInView={false}
+                      downloadingKey={downloadingKey}
+                      downloadedKey={downloadedKey}
+                      onOpen={handleOpenCard}
+                      onToggleMute={handleToggleGlobalMute}
+                      onDownloadSlide={handleCardDownload}
+                      onExpiredOrBroken={handleCardExpired}
+                      onPlaybackFailed={handleMarkVideoFailed}
+                    />
+                  ))}
                 </div>
               </section>
             )}
@@ -3136,6 +3792,7 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
             armedLinkId={armedLinkId}
             downloadingKey={downloadingKey}
             downloadedKey={downloadedKey}
+            refreshingCommentsId={refreshingCommentsId}
             onToggleMute={() => setGlobalMuted((m) => !m)}
             onClose={() => setActiveItem(null)}
             onCopy={handleCopy}
@@ -3147,6 +3804,8 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
             onArmLink={handleArmLink}
             onDisarmLink={handleDisarmLink}
             onRefreshItem={(it) => void refreshItemFromSource(it)}
+            onFetchComments={(it) => void handleFetchComments(it)}
+            onPlaybackFailed={handleMarkVideoFailed}
           />
         )}
       </AnimatePresence>

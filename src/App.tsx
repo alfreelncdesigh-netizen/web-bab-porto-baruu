@@ -21,6 +21,7 @@ import CosmosPage from './components/CosmosPage';
 import GoogleFontsPage from './components/GoogleFontsPage';
 import CreativeHubPage from './components/CreativeHubPage';
 import PrivacyPolicyPage from './components/PrivacyPolicyPage';
+import SetupOtpPage from './components/SetupOtpPage';
 import { GlobalScreenshotWatermark } from './components/ArtworkWatermark';
 import CookieBanner from './components/CookieBanner';
 declare global { interface Window { hasRecordedView?: boolean; } }
@@ -274,13 +275,20 @@ const isPrivacyPolicyLocation = (): boolean => {
   return cleanPath === '/privacy-policy' || cleanHash === 'privacy-policy';
 };
 
+const isSetupOtpLocation = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  const cleanPath = window.location.pathname.replace(/\/+$/, '');
+  const cleanHash = window.location.hash.replace('#', '').trim();
+  return cleanPath === '/setup-otp' || cleanHash === 'setup-otp';
+};
+
 export default function App() {
-  const [view, setView] = useState<'home' | 'about' | 'portfolio' | 'store' | 'contact' | 'blog' | 'insight' | 'admin' | 'cv' | 'stats' | 'experience' | 'pantone' | 'pinterest' | 'cosmos' | 'fonts' | 'creative-hub' | 'privacy-policy'>(() =>
-    isPrivacyPolicyLocation() ? 'privacy-policy' : 'home'
+  const [view, setView] = useState<'home' | 'about' | 'portfolio' | 'store' | 'contact' | 'blog' | 'insight' | 'admin' | 'cv' | 'stats' | 'experience' | 'pantone' | 'pinterest' | 'cosmos' | 'fonts' | 'creative-hub' | 'privacy-policy' | 'setup-otp'>(() =>
+    isSetupOtpLocation() ? 'setup-otp' : isPrivacyPolicyLocation() ? 'privacy-policy' : 'home'
   );
-  const [isAppLoading, setIsAppLoading] = useState<boolean>(() => !isPrivacyPolicyLocation());
-  const [showIntro, setShowIntro] = useState<boolean>(() => !isPrivacyPolicyLocation());
-  const [introThreeSecondsElapsed, setIntroThreeSecondsElapsed] = useState<boolean>(() => isPrivacyPolicyLocation());
+  const [isAppLoading, setIsAppLoading] = useState<boolean>(() => !isPrivacyPolicyLocation() && !isSetupOtpLocation());
+  const [showIntro, setShowIntro] = useState<boolean>(() => !isPrivacyPolicyLocation() && !isSetupOtpLocation());
+  const [introThreeSecondsElapsed, setIntroThreeSecondsElapsed] = useState<boolean>(() => isPrivacyPolicyLocation() || isSetupOtpLocation());
   const [awaitingCookieConsent, setAwaitingCookieConsent] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return !getStoredCookieConsent();
@@ -379,7 +387,13 @@ export default function App() {
         const currentCleanPath = window.location.pathname.replace(/\/+$/, '');
         if (newView === 'privacy-policy' && currentCleanPath !== '/privacy-policy') {
           window.history.pushState({ view: 'privacy-policy' }, '', '/privacy-policy');
-        } else if (newView !== 'privacy-policy' && currentCleanPath === '/privacy-policy') {
+        } else if (newView === 'setup-otp' && currentCleanPath !== '/setup-otp') {
+          window.history.pushState({ view: 'setup-otp' }, '', '/setup-otp');
+        } else if (
+          newView !== 'privacy-policy' &&
+          newView !== 'setup-otp' &&
+          (currentCleanPath === '/privacy-policy' || currentCleanPath === '/setup-otp')
+        ) {
           window.history.pushState({ view: newView }, '', '/');
         }
       }
@@ -388,9 +402,16 @@ export default function App() {
     }
   };
 
-  // Deep-linking hash & /privacy-policy pathname support
+  // Deep-linking hash, /privacy-policy & /setup-otp pathname support
   useEffect(() => {
     const syncRoute = (e?: Event) => {
+      if (isSetupOtpLocation()) {
+        setIsSecondHalfLoaded(true);
+        setShowIntro(false);
+        setIsAppLoading(false);
+        setView('setup-otp');
+        return;
+      }
       if (isPrivacyPolicyLocation()) {
         setIsSecondHalfLoaded(true);
         setShowIntro(false);
@@ -400,7 +421,7 @@ export default function App() {
       }
 
       const rawHash = window.location.hash.replace('#', '').trim();
-      const validViews = ['about', 'portfolio', 'store', 'contact', 'blog', 'insight', 'admin', 'cv', 'stats', 'experience', 'pantone', 'pinterest', 'cosmos', 'fonts', 'creative-hub', 'privacy-policy'];
+      const validViews = ['about', 'portfolio', 'store', 'contact', 'blog', 'insight', 'admin', 'cv', 'stats', 'experience', 'pantone', 'pinterest', 'cosmos', 'fonts', 'creative-hub', 'privacy-policy', 'setup-otp'];
       if (validViews.includes(rawHash)) {
         setIsSecondHalfLoaded(true);
         setView(rawHash as any);
@@ -791,22 +812,24 @@ export default function App() {
       >
         <RightEdgeScrollGlow />
         <GlobalScreenshotWatermark />
-        <Header currentView={view} setView={handleSetView} />
+        {view !== 'setup-otp' && <Header currentView={view} setView={handleSetView} />}
         <BackToTop />
-        {!isLockedInAdmin && (
+        {!isLockedInAdmin && view !== 'setup-otp' && (
           <PromoPosterWidget currentView={view} onNavigateToStore={() => handleSetView('store')} />
         )}
         
         <main
           className={`relative ${
-            view === 'creative-hub'
+            view === 'setup-otp'
+              ? ''
+              : view === 'creative-hub'
               ? 'pt-[70px] sm:pt-[78px] md:pt-[84px]'
               : view !== 'home'
               ? 'pt-20 sm:pt-24 md:pt-28'
               : ''
           }`}
         >
-          {view !== 'home' && view !== 'admin' && view !== 'creative-hub' && (
+          {view !== 'home' && view !== 'admin' && view !== 'creative-hub' && view !== 'setup-otp' && (
             <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-8 md:px-10 lg:px-14 xl:px-18 pt-1 sm:pt-2 pb-2">
               <BackHomeButton onClick={() => handleSetView('home')} />
             </div>
@@ -1050,6 +1073,18 @@ export default function App() {
                 transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}
               >
                 <PrivacyPolicyPage />
+              </motion.div>
+            )}
+
+            {view === 'setup-otp' && (
+              <motion.div
+                key="setup-otp"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}
+              >
+                <SetupOtpPage onBackHome={() => handleSetView('home')} />
               </motion.div>
             )}
 

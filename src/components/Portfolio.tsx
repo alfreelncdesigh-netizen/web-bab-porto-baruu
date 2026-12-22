@@ -39,7 +39,7 @@ const gridContainerVariants: Variants = {
   visible: {
     opacity: 1,
     transition: {
-      staggerChildren: 0.03,
+      staggerChildren: 0.015,
       delayChildren: 0,
     },
   },
@@ -48,7 +48,7 @@ const gridContainerVariants: Variants = {
 const cardItemVariants: Variants = {
   hidden: { 
     opacity: 0, 
-    y: 14, 
+    y: 8, 
     scale: 0.985 
   },
   visible: { 
@@ -56,7 +56,7 @@ const cardItemVariants: Variants = {
     y: 0, 
     scale: 1,
     transition: { 
-      duration: 0.22, 
+      duration: 0.16, 
       ease: [0.16, 1, 0.3, 1] as const
     } 
   },
@@ -1493,7 +1493,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                         {totalCardImages > 1 && (
                           <div
                             aria-label={`Gambar 1 dari ${totalCardImages}`}
-                            className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/70 backdrop-blur-sm border border-white/20 text-white text-[10px] sm:text-[11px] font-semibold tabular-nums shadow-sm pointer-events-none select-none"
+                            className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/75 border border-white/20 text-white text-[10px] sm:text-[11px] font-semibold tabular-nums shadow-sm pointer-events-none select-none"
                           >
                             <Layers className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
                             <span>1 / {totalCardImages}</span>
@@ -2150,7 +2150,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                           {otherTotalImages > 1 && (
                             <div
                               aria-label={`Gambar 1 dari ${otherTotalImages}`}
-                              className="absolute top-1.5 right-1.5 z-20 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-black/70 backdrop-blur-sm border border-white/20 text-white text-[9px] font-semibold tabular-nums shadow-sm pointer-events-none select-none"
+                              className="absolute top-1.5 right-1.5 z-20 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-black/75 border border-white/20 text-white text-[9px] font-semibold tabular-nums shadow-sm pointer-events-none select-none"
                             >
                               <Layers className="w-2.5 h-2.5 shrink-0" />
                               <span>1 / {otherTotalImages}</span>
