@@ -814,9 +814,19 @@ export async function readJsonFromBlob<T>(
     return { data: seedData, etag: seedEtag };
   }
 
+  if (isBlobCircuitOpen()) {
+    const serverCached = await readJsonFromServerCache<T>(pathname);
+    if (serverCached) {
+      return { data: serverCached.data, etag: serverCached.etag };
+    }
+    const seedData = stripTransientFields(seedFactory());
+    return { data: seedData, etag: computeLocalEtag(JSON.stringify(seedData)) };
+  }
+
   try {
     const existing = await fetchBlobJsonDirect<T>(pathname, authOpts, { requireExactEtag: false });
     if (existing) {
+      blobCircuitOpenUntil = 0;
       void syncJsonToServerCache(pathname, existing.data, existing.etag);
       return existing;
     }
@@ -904,12 +914,77 @@ export interface MutateContext {
   etag?: string;
 }
 
+const BLOB_CIRCUIT_COOLDOWN_MS = 5 * 60 * 1000;
+let blobCircuitOpenUntil = 0;
+let blobCircuitLastLoggedAt = 0;
+
+function isBlobCircuitOpen(): boolean {
+  return Date.now() < blobCircuitOpenUntil;
+}
+
+function openBlobCircuit(pathname: string, err?: unknown): void {
+  const now = Date.now();
+  const shouldLog = now - blobCircuitLastLoggedAt > BLOB_CIRCUIT_COOLDOWN_MS;
+  blobCircuitOpenUntil = now + BLOB_CIRCUIT_COOLDOWN_MS;
+  if (shouldLog) {
+    blobCircuitLastLoggedAt = now;
+    const reason = err instanceof Error ? err.message : String(err || 'cooldown aktif');
+    console.info(`[BlobJsonStore] Mode cache server aktif untuk ${pathname} (cooldown 5m): ${reason}`);
+  }
+}
+
+async function mutateViaServerCache<T>(
+  pathname: string,
+  mutator: (current: T, ctx: MutateContext) => T | Promise<T>,
+  seedFactory: () => T
+): Promise<{ data: T; etag: string }> {
+  const baseCached = await readJsonFromServerCache<T>(pathname);
+  const publicSeed = !baseCached && !isBlobCircuitOpen() ? await fetchPublicBlobJsonDirect<T>(pathname) : null;
+  const currentData = baseCached
+    ? baseCached.data
+    : publicSeed?.kind === 'ok'
+    ? publicSeed.data
+    : stripTransientFields(seedFactory());
+  const mutatedRaw = await mutator(structuredClone(currentData), { attempt: 0, conflictRetry: false });
+  const nextData = stripTransientFields(mutatedRaw);
+  assertNoBase64InJson(nextData, pathname);
+  const nextEtag = computeLocalEtag(JSON.stringify(nextData));
+  await syncJsonToServerCache(pathname, nextData, nextEtag, { awaitFirestore: true });
+  return { data: nextData, etag: nextEtag };
+}
+
+function isPermanentQuotaOrAccessFailure(err: unknown): boolean {
+  if (!err) return false;
+  if (
+    err instanceof BlobAccessError ||
+    err instanceof BlobStoreNotFoundError ||
+    err instanceof BlobStoreSuspendedError
+  ) {
+    return true;
+  }
+  const status = Number((err as any)?.status || (err as any)?.statusCode || 0);
+  if (status === 401 || status === 402 || status === 403 || status === 404) return true;
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    msg.includes('suspended') ||
+    msg.includes('storage limit') ||
+    msg.includes('quota') ||
+    msg.includes('bandwidth') ||
+    msg.includes('exceeded') ||
+    msg.includes('payment') ||
+    msg.includes('blob_token_missing') ||
+    msg.includes('blob_access_error') ||
+    msg.includes('unauthorized') ||
+    msg.includes('forbidden')
+  );
+}
+
 /**
  * Mekanisme anti-race-condition:
  * Mutex lokal + Baca JSON & strong ETag terbaru -> Terapkan mutator pada data terbaru ->
  * Validasi bebas base64 -> Tulis dengan ifMatch strong ETag.
  * Jika terjadi BlobPreconditionFailedError, baca ulang data & ETag terbaru lalu terapkan ulang mutator.
- * Jika BLOB_READ_WRITE_TOKEN tidak diset, gunakan file JSON lokal terproteksi mutex.
+ * Jika Vercel Blob limit/origin tidak tersedia, aktifkan circuit breaker 5 menit dan simpan ke Server Cache.
  */
 export async function mutateJsonInBlob<T>(
   pathname: string,
@@ -931,22 +1006,14 @@ export async function mutateJsonInBlob<T>(
         throw normalizeBlobFailure(err, `Gagal menyimpan ${pathname} ke penyimpanan JSON lokal`);
       }
     }
-    const baseCached = await readJsonFromServerCache<T>(pathname);
-    const publicSeed = !baseCached ? await fetchPublicBlobJsonDirect<T>(pathname) : null;
-    const currentData = baseCached
-      ? baseCached.data
-      : publicSeed?.kind === 'ok'
-      ? publicSeed.data
-      : stripTransientFields(seedFactory());
-    const mutatedRaw = await mutator(structuredClone(currentData), { attempt: 0, conflictRetry: false });
-    const nextData = stripTransientFields(mutatedRaw);
-    assertNoBase64InJson(nextData, pathname);
-    const nextEtag = computeLocalEtag(JSON.stringify(nextData));
-    await syncJsonToServerCache(pathname, nextData, nextEtag, { awaitFirestore: true });
-    return { data: nextData, etag: nextEtag };
+    return await mutateViaServerCache(pathname, mutator, seedFactory);
   }
 
   return await withPathLock(pathname, async () => {
+    if (isBlobCircuitOpen()) {
+      return await mutateViaServerCache(pathname, mutator, seedFactory);
+    }
+
     let lastError: unknown = null;
     let lastAttemptedEtag: string | undefined;
     let hadConflict = false;
@@ -986,6 +1053,7 @@ export async function mutateJsonInBlob<T>(
           });
         }
 
+        blobCircuitOpenUntil = 0;
         const finalEtag = normalizeStrongEtag(putRes.etag) || putRes.etag;
         await syncJsonToServerCache(pathname, nextData, finalEtag, { awaitFirestore: true });
 
@@ -994,6 +1062,9 @@ export async function mutateJsonInBlob<T>(
         lastError = err;
         if (err instanceof BlobStoreError && (err.statusCode === 400 || err.statusCode === 404 || err.statusCode === 409)) {
           throw err;
+        }
+        if (isPermanentQuotaOrAccessFailure(err)) {
+          break;
         }
         const conflict = isConflictBlobError(err);
         if (conflict) {
@@ -1030,20 +1101,8 @@ export async function mutateJsonInBlob<T>(
     }
 
     if (isQuotaOrOriginFailure(lastError)) {
-      const baseCached = await readJsonFromServerCache<T>(pathname);
-      const publicSeed = !baseCached ? await fetchPublicBlobJsonDirect<T>(pathname) : null;
-      const currentData = baseCached
-        ? baseCached.data
-        : publicSeed?.kind === 'ok'
-        ? publicSeed.data
-        : stripTransientFields(seedFactory());
-      const mutatedRaw = await mutator(structuredClone(currentData), { attempt: 0, conflictRetry: false });
-      const nextData = stripTransientFields(mutatedRaw);
-      assertNoBase64InJson(nextData, pathname);
-      const nextEtag = computeLocalEtag(JSON.stringify(nextData));
-      await syncJsonToServerCache(pathname, nextData, nextEtag, { awaitFirestore: true });
-      console.info(`[BlobJsonStore:SERVER_CACHE_WRITE_FALLBACK] Menyimpan ${pathname} ke Server Cache karena Vercel Blob limit/origin error.`);
-      return { data: nextData, etag: nextEtag };
+      openBlobCircuit(pathname, lastError);
+      return await mutateViaServerCache(pathname, mutator, seedFactory);
     }
 
     throw normalizeBlobFailure(

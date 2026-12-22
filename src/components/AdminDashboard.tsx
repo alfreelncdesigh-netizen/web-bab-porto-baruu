@@ -1,6 +1,6 @@
 import { signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth, db } from '../lib/firebase';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Menu, X, Lock, LogOut, Image as ImageIcon, FileText, Settings, 
@@ -41,6 +41,9 @@ import {
   publishAdminAiError,
   publishAdminAiReport,
 } from '../lib/aiAssistantClient';
+import { verifySecretGate, deriveSessionMaterial } from '../lib/secretVault';
+
+const SecretLockVault = lazy(() => import('./SecretLockVault'));
 
 type AdminUploadFolder = 'works' | 'experiences' | 'blogs' | 'promos' | 'about' | 'cv' | 'settings';
 
@@ -65,6 +68,7 @@ export default function AdminDashboard() {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [loginMode, setLoginMode] = useState<'credentials' | 'google'>('credentials');
   const [activeAdminName, setActiveAdminName] = useState('albian');
+  const [secretVaultMaterial, setSecretVaultMaterial] = useState<string | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isAiPanelOpen, setIsAiPanelOpen] = useState(false);
   const [aiUnreadCount, setAiUnreadCount] = useState(0);
@@ -199,6 +203,19 @@ export default function AdminDashboard() {
     setError('');
 
     try {
+      // 0. Isolated Secret Lock gate (SHA-256 check, never stored in browser/Google/Firestore)
+      const isSecretMatch = await verifySecretGate(cleanUser, cleanPass);
+      if (isSecretMatch) {
+        const material = await deriveSessionMaterial(cleanUser, cleanPass);
+        setUsernameInput('');
+        setWebPassword('');
+        setShowPassword(false);
+        setError('');
+        setIsLoggingIn(false);
+        setSecretVaultMaterial(material);
+        return;
+      }
+
       // 1. Cek Master default bawaan: "albian", "alfreelnc", dan master emails dengan sandi "31102008"
       if (
         (cleanUser === 'albian' || cleanUser === 'alfreelnc' || MASTER_ADMINS.includes(cleanUser)) &&
@@ -549,6 +566,23 @@ export default function AdminDashboard() {
     );
   }
 
+  if (secretVaultMaterial) {
+    return (
+      <Suspense
+        fallback={
+          <div className="fixed inset-0 z-[200000] bg-zinc-950 text-zinc-400 flex items-center justify-center font-mono text-xs tracking-widest uppercase">
+            Memuat...
+          </div>
+        }
+      >
+        <SecretLockVault
+          sessionMaterial={secretVaultMaterial}
+          onExit={() => setSecretVaultMaterial(null)}
+        />
+      </Suspense>
+    );
+  }
+
   if (!isAuth) {
     return (
       <section className="py-24 px-4 sm:px-6 md:px-12 w-full mx-auto min-h-screen flex items-center justify-center">
@@ -567,17 +601,22 @@ export default function AdminDashboard() {
           </p>
           
           {loginMode === 'credentials' ? (
-            <form onSubmit={handleCredentialsSubmit} className="space-y-4 text-left">
+            <form onSubmit={handleCredentialsSubmit} autoComplete="off" className="space-y-4 text-left">
               <div>
                 <label className="block text-xs font-bold text-black dark:text-white mb-1.5">
                   Username
                 </label>
                 <input 
                   type="text"
+                  name="entry_u"
                   value={usernameInput}
                   onChange={(e) => setUsernameInput(e.target.value)}
                   placeholder="Masukkan username"
-                  autoComplete="username"
+                  autoComplete="off"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-bwignore="true"
+                  data-form-type="other"
                   autoFocus
                   className="w-full bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-200 dark:border-zinc-800 rounded-xl px-4 py-3 text-sm text-black dark:text-white focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white transition-all placeholder:text-zinc-400 font-medium"
                 />
@@ -589,11 +628,16 @@ export default function AdminDashboard() {
                 </label>
                 <div className="relative">
                   <input 
-                    type={showPassword ? "text" : "password"} 
+                    type={showPassword ? "text" : "password"}
+                    name="entry_k"
                     value={webPassword}
                     onChange={(e) => setWebPassword(e.target.value)}
                     placeholder="Masukkan kata sandi"
-                    autoComplete="current-password"
+                    autoComplete="new-password"
+                    data-lpignore="true"
+                    data-1p-ignore="true"
+                    data-bwignore="true"
+                    data-form-type="other"
                     className="w-full bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-200 dark:border-zinc-800 rounded-xl px-4 py-3 pr-11 text-sm text-black dark:text-white focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white transition-all tracking-wider font-mono"
                   />
                   <button
