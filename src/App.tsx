@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import Header from './components/Header';
 import Hero from './components/Hero';
@@ -22,6 +22,7 @@ import GoogleFontsPage from './components/GoogleFontsPage';
 import CreativeHubPage from './components/CreativeHubPage';
 import PrivacyPolicyPage from './components/PrivacyPolicyPage';
 import SetupOtpPage from './components/SetupOtpPage';
+const SecretLockVault = lazy(() => import('./components/SecretLockVault'));
 import { GlobalScreenshotWatermark } from './components/ArtworkWatermark';
 import CookieBanner from './components/CookieBanner';
 declare global { interface Window { hasRecordedView?: boolean; } }
@@ -282,13 +283,20 @@ const isSetupOtpLocation = (): boolean => {
   return cleanPath === '/setup-otp' || cleanHash === 'setup-otp';
 };
 
+const isVideoLocation = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  const cleanPath = window.location.pathname.replace(/\/+$/, '');
+  const cleanHash = window.location.hash.replace('#', '').trim();
+  return cleanPath === '/video' || cleanPath === '/videos' || cleanHash === 'video' || cleanHash === 'videos';
+};
+
 export default function App() {
-  const [view, setView] = useState<'home' | 'about' | 'portfolio' | 'store' | 'contact' | 'blog' | 'insight' | 'admin' | 'cv' | 'stats' | 'experience' | 'pantone' | 'pinterest' | 'cosmos' | 'fonts' | 'creative-hub' | 'privacy-policy' | 'setup-otp'>(() =>
-    isSetupOtpLocation() ? 'setup-otp' : isPrivacyPolicyLocation() ? 'privacy-policy' : 'home'
+  const [view, setView] = useState<'home' | 'about' | 'portfolio' | 'video' | 'store' | 'contact' | 'blog' | 'insight' | 'admin' | 'cv' | 'stats' | 'experience' | 'pantone' | 'pinterest' | 'cosmos' | 'fonts' | 'creative-hub' | 'privacy-policy' | 'setup-otp'>(() =>
+    isSetupOtpLocation() ? 'setup-otp' : isPrivacyPolicyLocation() ? 'privacy-policy' : isVideoLocation() ? 'video' : 'home'
   );
-  const [isAppLoading, setIsAppLoading] = useState<boolean>(() => !isPrivacyPolicyLocation() && !isSetupOtpLocation());
-  const [showIntro, setShowIntro] = useState<boolean>(() => !isPrivacyPolicyLocation() && !isSetupOtpLocation());
-  const [introThreeSecondsElapsed, setIntroThreeSecondsElapsed] = useState<boolean>(() => isPrivacyPolicyLocation() || isSetupOtpLocation());
+  const [isAppLoading, setIsAppLoading] = useState<boolean>(() => !isPrivacyPolicyLocation() && !isSetupOtpLocation() && !isVideoLocation());
+  const [showIntro, setShowIntro] = useState<boolean>(() => !isPrivacyPolicyLocation() && !isSetupOtpLocation() && !isVideoLocation());
+  const [introThreeSecondsElapsed, setIntroThreeSecondsElapsed] = useState<boolean>(() => isPrivacyPolicyLocation() || isSetupOtpLocation() || isVideoLocation());
   const [awaitingCookieConsent, setAwaitingCookieConsent] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return !getStoredCookieConsent();
@@ -389,10 +397,13 @@ export default function App() {
           window.history.pushState({ view: 'privacy-policy' }, '', '/privacy-policy');
         } else if (newView === 'setup-otp' && currentCleanPath !== '/setup-otp') {
           window.history.pushState({ view: 'setup-otp' }, '', '/setup-otp');
+        } else if (newView === 'video' && currentCleanPath !== '/video') {
+          window.history.pushState({ view: 'video' }, '', '/video');
         } else if (
           newView !== 'privacy-policy' &&
           newView !== 'setup-otp' &&
-          (currentCleanPath === '/privacy-policy' || currentCleanPath === '/setup-otp')
+          newView !== 'video' &&
+          (currentCleanPath === '/privacy-policy' || currentCleanPath === '/setup-otp' || currentCleanPath === '/video' || currentCleanPath === '/videos')
         ) {
           window.history.pushState({ view: newView }, '', '/');
         }
@@ -420,8 +431,16 @@ export default function App() {
         return;
       }
 
+      if (isVideoLocation()) {
+        setIsSecondHalfLoaded(true);
+        setShowIntro(false);
+        setIsAppLoading(false);
+        setView('video');
+        return;
+      }
+
       const rawHash = window.location.hash.replace('#', '').trim();
-      const validViews = ['about', 'portfolio', 'store', 'contact', 'blog', 'insight', 'admin', 'cv', 'stats', 'experience', 'pantone', 'pinterest', 'cosmos', 'fonts', 'creative-hub', 'privacy-policy', 'setup-otp'];
+      const validViews = ['about', 'portfolio', 'video', 'store', 'contact', 'blog', 'insight', 'admin', 'cv', 'stats', 'experience', 'pantone', 'pinterest', 'cosmos', 'fonts', 'creative-hub', 'privacy-policy', 'setup-otp'];
       if (validViews.includes(rawHash)) {
         setIsSecondHalfLoaded(true);
         setView(rawHash as any);
@@ -812,15 +831,15 @@ export default function App() {
       >
         <RightEdgeScrollGlow />
         <GlobalScreenshotWatermark />
-        {view !== 'setup-otp' && <Header currentView={view} setView={handleSetView} />}
-        <BackToTop />
-        {!isLockedInAdmin && view !== 'setup-otp' && (
+        {view !== 'setup-otp' && view !== 'video' && <Header currentView={view} setView={handleSetView} />}
+        {view !== 'video' && <BackToTop />}
+        {!isLockedInAdmin && view !== 'setup-otp' && view !== 'video' && (
           <PromoPosterWidget currentView={view} onNavigateToStore={() => handleSetView('store')} />
         )}
         
         <main
           className={`relative ${
-            view === 'setup-otp'
+            view === 'setup-otp' || view === 'video'
               ? ''
               : view === 'creative-hub'
               ? 'pt-[70px] sm:pt-[78px] md:pt-[84px]'
@@ -829,7 +848,7 @@ export default function App() {
               : ''
           }`}
         >
-          {view !== 'home' && view !== 'admin' && view !== 'creative-hub' && view !== 'setup-otp' && (
+          {view !== 'home' && view !== 'admin' && view !== 'creative-hub' && view !== 'setup-otp' && view !== 'video' && (
             <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-8 md:px-10 lg:px-14 xl:px-18 pt-1 sm:pt-2 pb-2">
               <BackHomeButton onClick={() => handleSetView('home')} />
             </div>
@@ -939,6 +958,34 @@ export default function App() {
             {view === 'portfolio' && (
               <motion.div key="portfolio" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}>
                 <div className="min-h-screen"><Portfolio isSecondHalfLoaded={true} /></div>
+              </motion.div>
+            )}
+
+            {view === 'video' && (
+              <motion.div key="video" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}>
+                <Suspense
+                  fallback={
+                    <div className="fixed inset-0 z-[200000] bg-black flex items-center justify-center">
+                      <div className="w-7 h-7 rounded-full border-2 border-zinc-700 border-t-white animate-spin" />
+                    </div>
+                  }
+                >
+                  <SecretLockVault publicMode onExit={() => handleSetView('home')} />
+                </Suspense>
+              </motion.div>
+            )}
+
+            {view === 'video' && (
+              <motion.div key="video" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}>
+                <Suspense
+                  fallback={
+                    <div className="fixed inset-0 z-[200000] bg-black flex items-center justify-center">
+                      <div className="w-7 h-7 rounded-full border-2 border-zinc-700 border-t-white animate-spin" />
+                    </div>
+                  }
+                >
+                  <SecretLockVault publicMode onExit={() => handleSetView('home')} />
+                </Suspense>
               </motion.div>
             )}
 
@@ -1102,7 +1149,7 @@ export default function App() {
           </AnimatePresence>
         </main>
         
-        {!isLockedInAdmin && <Footer />}
+        {!isLockedInAdmin && view !== 'video' && <Footer />}
         <OfflineIndicator />
       </div>
       </LanguageProvider>

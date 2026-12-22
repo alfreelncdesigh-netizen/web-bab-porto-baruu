@@ -66,6 +66,14 @@
       "destination": "/api/extract?mode=hls"
     },
     {
+      "source": "/api/public-videos",
+      "destination": "/api/extract?mode=public-videos"
+    },
+    {
+      "source": "/api/public-videos",
+      "destination": "/api/extract?mode=public-videos"
+    },
+    {
       "source": "/api/cv",
       "destination": "/api/site-settings?resource=cv"
     },

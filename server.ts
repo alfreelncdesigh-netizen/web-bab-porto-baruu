@@ -1277,6 +1277,16 @@ app.all('/api/hls', (req: Request, res: Response): void => {
   void extractHandler(req as any, res);
 });
 
+app.all('/api/public-videos', (req: Request, res: Response): void => {
+  req.query = { ...(req.query || {}), mode: 'public-videos' };
+  void extractHandler(req as any, res);
+});
+
+app.all('/api/public-videos', (req: Request, res: Response): void => {
+  req.query = { ...(req.query || {}), mode: 'public-videos' };
+  void extractHandler(req as any, res);
+});
+
 app.get('/og/hero/:version', (req: Request, res: Response): void => {
   req.query = { ...(req.query || {}), type: 'hero', v: req.params.version };
   void ogImageHandler(req as any, res);

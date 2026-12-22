@@ -45,6 +45,7 @@ import {
   MessageCircle,
   Heart,
   Link2,
+  ArrowLeft,
 } from 'lucide-react';
 import Hls from 'hls.js';
 import {
@@ -91,10 +92,18 @@ import {
   setVaultLocalDirty,
   warmSecretVaultMediaCache,
 } from '../lib/secretVault';
+import {
+  fetchBackendPublicVideos,
+  loadLocalPublicVideos,
+  saveBackendPublicVideos,
+  saveLocalPublicVideos,
+} from '../lib/publicVideoHub';
 
 interface SecretLockVaultProps {
-  sessionMaterial: string;
+  sessionMaterial?: string;
   onExit: () => void;
+  /** When true, runs as the public "Video" menu (no password/OTP, no auto-exit, separate storage). */
+  publicMode?: boolean;
 }
 
 const PLATFORM_LABELS: Record<SocialPlatform, string> = {
@@ -2361,8 +2370,14 @@ const VaultMasonryCard = memo(function VaultMasonryCard({
   );
 });
 
-export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockVaultProps) {
-  const [stage, setStage] = useState<'loading' | 'setup_2fa' | 'verify_2fa' | 'unlocked'>('loading');
+export default function SecretLockVault({
+  sessionMaterial = '',
+  onExit,
+  publicMode = false,
+}: SecretLockVaultProps) {
+  const [stage, setStage] = useState<'loading' | 'setup_2fa' | 'verify_2fa' | 'unlocked'>(
+    publicMode ? 'unlocked' : 'loading'
+  );
   const [totpSecret, setTotpSecret] = useState<string>('');
   const [items, setItems] = useState<SecretVaultItem[]>([]);
   const [codeInput, setCodeInput] = useState<string>('');
@@ -2447,13 +2462,34 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
   const persistItems = useCallback(
     async (nextItems: SecretVaultItem[]) => {
       const updatedAt = new Date().toISOString();
+      setItems(nextItems);
+
+      // Public "Video" menu uses completely separate storage (localStorage + /api/public-videos)
+      if (publicMode) {
+        saveLocalPublicVideos(nextItems, updatedAt);
+        const res = await saveBackendPublicVideos(nextItems);
+        if (res.ok === true) {
+          if (res.strippedInlineImages > 0) {
+            showToast(
+              'Link & metadata tersimpan di server. Gambar unggahan besar hanya disimpan lokal.',
+              'warn'
+            );
+          } else if (!res.persistedToCloud) {
+            showToast('Tersimpan di server sementara. Akan disinkronkan ke cloud.', 'warn');
+          }
+        } else {
+          const fail = res as Extract<typeof res, { ok: false }>;
+          showToast(fail.error || 'Gagal menyinkronkan menu Video ke server.', 'err');
+        }
+        return;
+      }
+
       const payload = {
         version: 1 as const,
         totpSecret: totpSecret || 'server-managed',
         items: nextItems,
         updatedAt,
       };
-      setItems(nextItems);
 
       // Always keep an encrypted local copy in sync
       await saveEncryptedVault(sessionMaterial, payload);
@@ -2491,7 +2527,7 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
         setVaultLocalDirty(true);
       }
     },
-    [sessionMaterial, totpSecret, showToast]
+    [publicMode, sessionMaterial, totpSecret, showToast]
   );
 
   // Refresh an existing vault item's media if legacy or expired CDN link
@@ -2653,8 +2689,9 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
     [downloadingKey, showToast]
   );
 
-  // Prevent search engine indexing while mounted
+  // Prevent search engine indexing ONLY for Secret Lock (public Video menu stays indexable)
   useEffect(() => {
+    if (publicMode) return;
     const meta = document.createElement('meta');
     meta.name = 'robots';
     meta.content = 'noindex, nofollow, noarchive';
@@ -2663,12 +2700,12 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
     return () => {
       meta.remove();
     };
-  }, []);
+  }, [publicMode]);
 
   // Auto-exit Secret Lock to the website's Contact view (#contact) after 1 minute away ONLY when unlocked.
-  // Keeping setup_2fa / verify_2fa active prevents losing the setup key or kicking users out while switching to Google Authenticator.
+  // Public "Video" menu stays open without auto-exit.
   useEffect(() => {
-    if (stage !== 'unlocked') return;
+    if (publicMode || stage !== 'unlocked') return;
 
     const clearLeaveTimer = () => {
       if (leaveExitTimerRef.current) {
@@ -2722,11 +2759,11 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('focus', onWindowFocus);
     };
-  }, [stage, onExit]);
+  }, [publicMode, stage, onExit]);
 
-  // Auto-lock after 10 minutes of inactivity when unlocked
+  // Auto-lock after 10 minutes of inactivity when unlocked (Secret Lock only)
   useEffect(() => {
-    if (stage !== 'unlocked') return;
+    if (publicMode || stage !== 'unlocked') return;
     const resetTimer = () => {
       if (inactivityRef.current) window.clearTimeout(inactivityRef.current);
       inactivityRef.current = window.setTimeout(() => {
@@ -2741,7 +2778,7 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
       if (inactivityRef.current) window.clearTimeout(inactivityRef.current);
       events.forEach((ev) => window.removeEventListener(ev, resetTimer));
     };
-  }, [stage, onExit]);
+  }, [publicMode, stage, onExit]);
 
   const checkServerOtpStatus = useCallback(async (retryOnce = false) => {
     const fetchOnce = async () => {
@@ -2765,9 +2802,36 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
     return statusResp;
   }, []);
 
-  // Load encrypted local vault items and check fixed server TOTP_SECRET status (never generates random secrets!)
+  // Load items on mount:
+  // - In publicMode ("Video" menu): read separate localStorage + /api/public-videos directly (no OTP/password!).
+  // - In Secret Lock mode: load encrypted local vault and check fixed server TOTP_SECRET status.
   useEffect(() => {
     let active = true;
+    if (publicMode) {
+      const localItems = loadLocalPublicVideos();
+      setItems(localItems);
+      setFailedVideoIds(new Set(localItems.filter((it) => it.videoFailed).map((it) => it.id)));
+      setStage('unlocked');
+
+      void fetchBackendPublicVideos().then((remote) => {
+        if (!active) return;
+        if (remote.ok === true) {
+          if (remote.items.length > 0 || remote.rev > 0) {
+            setItems(remote.items);
+            setFailedVideoIds(new Set(remote.items.filter((it) => it.videoFailed).map((it) => it.id)));
+            saveLocalPublicVideos(remote.items, remote.updatedAt);
+          } else if (localItems.length > 0) {
+            // Migrate any browser-local public Video items up to the isolated backend doc
+            void saveBackendPublicVideos(localItems);
+          }
+        }
+      });
+
+      return () => {
+        active = false;
+      };
+    }
+
     (async () => {
       const [existing, statusResp] = await Promise.all([
         loadEncryptedVault(sessionMaterial),
@@ -2805,7 +2869,7 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
     return () => {
       active = false;
     };
-  }, [sessionMaterial, checkServerOtpStatus]);
+  }, [publicMode, sessionMaterial, checkServerOtpStatus]);
 
   const handleRecheckStatus = async () => {
     if (isRecheckingStatus) return;
@@ -3426,7 +3490,10 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
       })();
 
     const mediaUrls = finalMedia.map((m) => m.url);
-    const itemId = editingItem ? editingItem.id : `sl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const idPrefix = publicMode ? 'pv' : 'sl';
+    const itemId = editingItem
+      ? editingItem.id
+      : `${idPrefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const newItem: SecretVaultItem = {
       id: itemId,
       imageUrl: mediaUrls[0],
@@ -3841,8 +3908,26 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
       <header className="sticky top-0 z-30 bg-black/90 backdrop-blur-md border-b border-[#2f3336]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Lock size={16} strokeWidth={1.75} className="text-[#e7e9ea] shrink-0" />
-            <h1 className="text-[15px] font-bold tracking-tight truncate">Secret Lock</h1>
+            {publicMode ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onExit}
+                  title="Kembali ke Beranda"
+                  aria-label="Kembali ke Beranda"
+                  className="w-8 h-8 -ml-1 rounded-full hover:bg-white/10 text-[#e7e9ea] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                >
+                  <ArrowLeft size={17} strokeWidth={1.75} />
+                </button>
+                <Film size={16} strokeWidth={1.75} className="text-[#e7e9ea] shrink-0" />
+                <h1 className="text-[15px] font-bold tracking-tight truncate">Video</h1>
+              </>
+            ) : (
+              <>
+                <Lock size={16} strokeWidth={1.75} className="text-[#e7e9ea] shrink-0" />
+                <h1 className="text-[15px] font-bold tracking-tight truncate">Secret Lock</h1>
+              </>
+            )}
             <span className="hidden sm:inline text-xs text-[#71767b] tabular-nums">
               · {items.length}
             </span>
@@ -3863,24 +3948,28 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
                 <Maximize2 size={17} strokeWidth={1.75} />
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setConfirmReset(true)}
-              className="w-9 h-9 rounded-full hover:bg-[#f91880]/10 text-[#71767b] hover:text-[#f91880] flex items-center justify-center transition-colors cursor-pointer"
-              title="Reset Vault & 2FA"
-              aria-label="Reset Vault & 2FA"
-            >
-              <RotateCcw size={17} strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              onClick={onExit}
-              className="w-9 h-9 rounded-full hover:bg-white/10 text-[#e7e9ea] flex items-center justify-center transition-colors cursor-pointer"
-              title="Kunci & Keluar"
-              aria-label="Kunci & Keluar"
-            >
-              <Lock size={17} strokeWidth={1.75} />
-            </button>
+            {!publicMode && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(true)}
+                  className="w-9 h-9 rounded-full hover:bg-[#f91880]/10 text-[#71767b] hover:text-[#f91880] flex items-center justify-center transition-colors cursor-pointer"
+                  title="Reset Vault & 2FA"
+                  aria-label="Reset Vault & 2FA"
+                >
+                  <RotateCcw size={17} strokeWidth={1.75} />
+                </button>
+                <button
+                  type="button"
+                  onClick={onExit}
+                  className="w-9 h-9 rounded-full hover:bg-white/10 text-[#e7e9ea] flex items-center justify-center transition-colors cursor-pointer"
+                  title="Kunci & Keluar"
+                  aria-label="Kunci & Keluar"
+                >
+                  <Lock size={17} strokeWidth={1.75} />
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => openAddModal('')}
@@ -3958,7 +4047,7 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
                     </span>
                     {active && (
                       <motion.span
-                        layoutId="secret-vault-tab-indicator"
+                        layoutId={publicMode ? 'public-video-tab-indicator' : 'secret-vault-tab-indicator'}
                         transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
                         className="absolute bottom-0 left-3 right-3 h-[3px] rounded-full bg-[#1d9bf0]"
                       />

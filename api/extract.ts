@@ -4,8 +4,13 @@ import {
   type ApiRequest,
   getQueryParam,
   logSafeApiError,
+  readJsonBody,
   sendJson,
 } from './_lib/httpHelpers.js';
+import {
+  readPublicVideosFromBackend,
+  savePublicVideosToBackend,
+} from './_lib/publicVideoStore.js';
 import {
   extractSocialMedia,
   fetchProxiedSocialImage,
@@ -83,18 +88,20 @@ function rewriteHlsPlaylist(manifest: string, baseUrl: string, targetRoute: '/ap
     .join('\n');
 }
 
-function detectMode(req: ApiRequest): 'extract' | 'preview' | 'img' | 'video' | 'hls' {
+function detectMode(req: ApiRequest): 'extract' | 'preview' | 'img' | 'video' | 'hls' | 'public-videos' {
   const qMode = (getQueryParam(req, 'mode') || '').toLowerCase().trim();
   if (qMode === 'preview' || qMode === 'social-preview') return 'preview';
   if (qMode === 'img' || qMode === 'image') return 'img';
   if (qMode === 'video') return 'video';
   if (qMode === 'hls') return 'hls';
+  if (qMode === 'public-videos') return 'public-videos';
 
   const pathname = (req.url || '').split('?')[0].toLowerCase();
   if (pathname.endsWith('/api/social-preview')) return 'preview';
   if (pathname.endsWith('/api/img')) return 'img';
   if (pathname.endsWith('/api/video')) return 'video';
   if (pathname.endsWith('/api/hls')) return 'hls';
+  if (pathname.endsWith('/api/public-videos')) return 'public-videos';
   return 'extract';
 }
 
@@ -388,6 +395,62 @@ async function handleVideoOrHls(
   }
 }
 
+async function handlePublicVideos(req: ApiRequest, res: ServerResponse, method: string): Promise<void> {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+
+  if (method === 'GET' || method === 'HEAD') {
+    const stored = await readPublicVideosFromBackend();
+    if (method === 'HEAD') {
+      res.statusCode = 200;
+      res.end();
+      return;
+    }
+    sendJson(
+      res,
+      200,
+      {
+        ok: true,
+        items: stored.items,
+        updatedAt: stored.updatedAt,
+        rev: stored.rev,
+      },
+      'no-store'
+    );
+    return;
+  }
+
+  if (method === 'PUT' || method === 'POST') {
+    const body = await readJsonBody(req).catch(() => null);
+    if (!body || typeof body !== 'object') {
+      sendJson(res, 400, { ok: false, code: 'INVALID_BODY', error: 'Body JSON tidak valid.' }, 'no-store');
+      return;
+    }
+    const saved = await savePublicVideosToBackend((body as any).items);
+    if (saved.ok === false) {
+      const fail = saved as Extract<typeof saved, { ok: false }>;
+      sendJson(res, fail.statusCode, { ok: false, code: fail.code, error: fail.error }, 'no-store');
+      return;
+    }
+    sendJson(
+      res,
+      200,
+      {
+        ok: true,
+        updatedAt: saved.updatedAt,
+        rev: saved.rev,
+        persistedToCloud: saved.persistedToCloud,
+        strippedInlineImages: saved.strippedInlineImages,
+        count: saved.count,
+      },
+      'no-store'
+    );
+    return;
+  }
+
+  sendJson(res, 405, { ok: false, error: 'Method tidak diizinkan. Gunakan GET, PUT, atau POST.' }, 'no-store');
+}
+
 export default async function handler(req: ApiRequest, res: ServerResponse): Promise<void> {
   const method = (req.method || 'GET').toUpperCase();
   const mode = detectMode(req);
@@ -396,6 +459,18 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
     setHlsCorsHeaders(res);
     res.statusCode = 204;
     res.end();
+    return;
+  }
+
+  if (mode === 'public-videos') {
+    try {
+      await handlePublicVideos(req, res, method);
+    } catch (err) {
+      logSafeApiError('API PUBLIC-VIDEOS ERROR', err);
+      if (!res.headersSent) {
+        sendJson(res, 500, { ok: false, error: 'Gagal memproses data menu Video di server.' }, 'no-store');
+      }
+    }
     return;
   }
 

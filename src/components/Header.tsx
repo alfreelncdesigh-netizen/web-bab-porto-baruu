@@ -240,6 +240,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
   { name: t('nav.about'), id: 'about', view: 'about' },
   { name: t('nav.home'), id: 'home', view: 'home' },
   { name: t('nav.portfolio'), id: 'portfolio', view: 'portfolio' },
+  { name: 'Video', id: 'video', view: 'video' },
   { name: t('nav.experience'), id: 'experience', view: 'experience' },
   { name: t('nav.order'), id: 'store', view: 'store' },
   { name: t('nav.stats'), id: 'stats', view: 'stats' },
