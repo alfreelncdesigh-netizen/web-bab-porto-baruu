@@ -9,6 +9,8 @@ import {
   type ChangeEvent,
   type ClipboardEvent,
   type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -31,6 +33,7 @@ import {
   RefreshCw,
   Upload,
   Play,
+  Pause,
   ImageOff,
   Maximize2,
   Minimize2,
@@ -122,6 +125,20 @@ function getInitialMediaSrc(
   return { src: rawUrl, usedProxy: false };
 }
 
+function formatVideoTime(rawSeconds: number): string {
+  if (!Number.isFinite(rawSeconds) || rawSeconds < 0) return '0:00';
+  const total = Math.floor(rawSeconds);
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  const paddedSecs = secs < 10 ? `0${secs}` : String(secs);
+  if (hrs > 0) {
+    const paddedMins = mins < 10 ? `0${mins}` : String(mins);
+    return `${hrs}:${paddedMins}:${paddedSecs}`;
+  }
+  return `${mins}:${paddedSecs}`;
+}
+
 const VaultSlideMedia = ({
   item,
   alt,
@@ -175,10 +192,22 @@ const VaultSlideMedia = ({
   const [failed, setFailed] = useState<boolean>(false);
   const [posterFailed, setPosterFailed] = useState<boolean>(false);
   const [inView, setInView] = useState<boolean>(!autoplayInView);
+  const [userPaused, setUserPaused] = useState<boolean>(false);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [duration, setDuration] = useState<number>(0);
+  const [currentTime, setCurrentTime] = useState<number>(0);
+  const [bufferedEnd, setBufferedEnd] = useState<number>(0);
+  const [isScrubbing, setIsScrubbing] = useState<boolean>(false);
+  const [scrubTime, setScrubTime] = useState<number | null>(null);
+  const [hoverRatio, setHoverRatio] = useState<number | null>(null);
   const triggeredRefreshRef = useRef<boolean>(false);
   const notifiedFailRef = useRef<boolean>(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const seekTrackRef = useRef<HTMLDivElement | null>(null);
+  const lastLiveSeekCommitRef = useRef<number>(0);
+  const isScrubbingRef = useRef<boolean>(false);
+  isScrubbingRef.current = isScrubbing;
 
   useEffect(() => {
     let active = true;
@@ -195,6 +224,14 @@ const VaultSlideMedia = ({
     setIsBuffering(false);
     setFailed(false);
     setPosterFailed(false);
+    setUserPaused(false);
+    setIsPlaying(false);
+    setDuration(0);
+    setCurrentTime(0);
+    setBufferedEnd(0);
+    setIsScrubbing(false);
+    setScrubTime(null);
+    setHoverRatio(null);
     triggeredRefreshRef.current = false;
     notifiedFailRef.current = false;
 
@@ -288,29 +325,84 @@ const VaultSlideMedia = ({
     }
   }, [isHlsVideo, item.url, useHlsProxy, failed, onExpiredOrBroken, onPlaybackFailed]);
 
-  // Smart viewport visibility tracking for autoplay videos in the gallery grid
+  // Center-viewport visibility tracking: autoplay strictly when video is positioned in the middle band of the screen
   useEffect(() => {
-    if (!autoplayInView || item.type !== 'video') {
+    if (item.type !== 'video') {
+      setInView(true);
+      return;
+    }
+    if (!autoplayInView) {
       setInView(true);
       return;
     }
     const el = containerRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') {
+    if (!el || typeof window === 'undefined') {
       setInView(true);
       return;
     }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        setInView(Boolean(entry?.isIntersecting));
-      },
-      { threshold: 0.2 }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
+
+    let rafId = 0;
+    const evaluateCenter = () => {
+      rafId = 0;
+      const rect = el.getBoundingClientRect();
+      if (rect.height <= 0 || rect.width <= 0) {
+        setInView(false);
+        return;
+      }
+      const vh = window.innerHeight || document.documentElement.clientHeight;
+      if (vh <= 0) {
+        setInView(false);
+        return;
+      }
+      const centerLine = vh / 2;
+      const bandTop = vh * 0.28;
+      const bandBottom = vh * 0.72;
+      const elCenter = rect.top + rect.height / 2;
+      const coversCenterLine = rect.top <= centerLine && rect.bottom >= centerLine;
+      const centerInsideBand = elCenter >= bandTop && elCenter <= bandBottom;
+      const nextInView = coversCenterLine || centerInsideBand;
+      setInView((prev) => (prev === nextInView ? prev : nextInView));
+    };
+
+    const scheduleEval = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(evaluateCenter);
+    };
+
+    evaluateCenter();
+
+    const observer =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            () => {
+              scheduleEval();
+            },
+            {
+              rootMargin: '-28% 0px -28% 0px',
+              threshold: [0, 0.15, 0.35, 0.6],
+            }
+          )
+        : null;
+    observer?.observe(el);
+
+    window.addEventListener('scroll', scheduleEval, { passive: true, capture: true });
+    window.addEventListener('resize', scheduleEval, { passive: true });
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      observer?.disconnect();
+      window.removeEventListener('scroll', scheduleEval, true);
+      window.removeEventListener('resize', scheduleEval);
+    };
   }, [autoplayInView, item.type]);
 
-  const shouldPlay = item.type === 'video' && isActive && inView;
+  // Reset manual pause when video scrolls away from the center band or becomes inactive
+  useEffect(() => {
+    if (!inView || !isActive) {
+      setUserPaused(false);
+    }
+  }, [inView, isActive]);
+
+  const shouldPlay = item.type === 'video' && isActive && inView && !userPaused;
 
   const attemptAutoplay = useCallback((vid: HTMLVideoElement | null, wantMuted: boolean) => {
     if (!vid) return;
@@ -327,6 +419,22 @@ const VaultSlideMedia = ({
     }
   }, []);
 
+  const togglePlayPause = useCallback(
+    (e: { stopPropagation: () => void }) => {
+      e.stopPropagation();
+      const vid = videoRef.current;
+      if (!vid || failed) return;
+      if (vid.paused) {
+        setUserPaused(false);
+        attemptAutoplay(vid, isMuted);
+      } else {
+        setUserPaused(true);
+        vid.pause();
+      }
+    },
+    [failed, isMuted, attemptAutoplay]
+  );
+
   useEffect(() => {
     if (item.type !== 'video' || failed) return;
     const vid = videoRef.current;
@@ -338,6 +446,145 @@ const VaultSlideMedia = ({
       vid.pause();
     }
   }, [item.type, shouldPlay, isMuted, currentSrc, useHlsProxy, failed, attemptAutoplay]);
+
+  // Smooth 60fps timeline progress updates while video is playing
+  useEffect(() => {
+    if (item.type !== 'video' || !isPlaying || isScrubbing || failed) return;
+    let rafId = 0;
+    const tick = () => {
+      const vid = videoRef.current;
+      if (vid && !isScrubbingRef.current) {
+        if (Number.isFinite(vid.currentTime)) setCurrentTime(vid.currentTime);
+        if (Number.isFinite(vid.duration) && vid.duration > 0) setDuration(vid.duration);
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [item.type, isPlaying, isScrubbing, failed]);
+
+  const updateBufferedEnd = useCallback((vid: HTMLVideoElement) => {
+    try {
+      if (vid.buffered.length > 0) {
+        const t = vid.currentTime || 0;
+        let end = vid.buffered.end(vid.buffered.length - 1);
+        for (let i = 0; i < vid.buffered.length; i++) {
+          if (vid.buffered.start(i) <= t && vid.buffered.end(i) >= t) {
+            end = vid.buffered.end(i);
+            break;
+          }
+        }
+        if (Number.isFinite(end)) setBufferedEnd(end);
+      }
+    } catch {}
+  }, []);
+
+  const getSeekRatioFromClientX = useCallback((clientX: number): number => {
+    const track = seekTrackRef.current;
+    if (!track) return 0;
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return 0;
+    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  }, []);
+
+  const commitSeekTime = useCallback(
+    (targetSec: number, forceCommit = false) => {
+      const vid = videoRef.current;
+      if (!vid || !Number.isFinite(vid.duration) || vid.duration <= 0) return;
+      const clamped = Math.max(0, Math.min(vid.duration, targetSec));
+      const now = performance.now();
+      if (forceCommit || now - lastLiveSeekCommitRef.current >= 60) {
+        lastLiveSeekCommitRef.current = now;
+        try {
+          if (typeof (vid as HTMLVideoElement & { fastSeek?: (t: number) => void }).fastSeek === 'function' && !forceCommit) {
+            (vid as HTMLVideoElement & { fastSeek: (t: number) => void }).fastSeek(clamped);
+          } else {
+            vid.currentTime = clamped;
+          }
+        } catch {
+          try {
+            vid.currentTime = clamped;
+          } catch {}
+        }
+        setCurrentTime(clamped);
+      }
+    },
+    []
+  );
+
+  const handleSeekPointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.stopPropagation();
+      if (duration <= 0 || !Number.isFinite(duration)) return;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {}
+      const ratio = getSeekRatioFromClientX(e.clientX);
+      const target = ratio * duration;
+      setIsScrubbing(true);
+      setScrubTime(target);
+      setHoverRatio(ratio);
+      commitSeekTime(target, true);
+    },
+    [duration, getSeekRatioFromClientX, commitSeekTime]
+  );
+
+  const handleSeekPointerMove = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.stopPropagation();
+      if (duration <= 0 || !Number.isFinite(duration)) return;
+      const ratio = getSeekRatioFromClientX(e.clientX);
+      setHoverRatio(ratio);
+      if (isScrubbingRef.current) {
+        const target = ratio * duration;
+        setScrubTime(target);
+        commitSeekTime(target, false);
+      }
+    },
+    [duration, getSeekRatioFromClientX, commitSeekTime]
+  );
+
+  const handleSeekPointerUp = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.stopPropagation();
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {}
+      }
+      if (!isScrubbingRef.current) return;
+      if (duration > 0 && Number.isFinite(duration)) {
+        const ratio = getSeekRatioFromClientX(e.clientX);
+        const target = ratio * duration;
+        commitSeekTime(target, true);
+      }
+      setIsScrubbing(false);
+      setScrubTime(null);
+    },
+    [duration, getSeekRatioFromClientX, commitSeekTime]
+  );
+
+  const handleSeekKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (duration <= 0 || !Number.isFinite(duration)) return;
+      const step = 5;
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopPropagation();
+        commitSeekTime((videoRef.current?.currentTime ?? currentTime) + step, true);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        e.stopPropagation();
+        commitSeekTime((videoRef.current?.currentTime ?? currentTime) - step, true);
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        togglePlayPause(e);
+      }
+    },
+    [duration, currentTime, commitSeekTime, togglePlayPause]
+  );
 
   const handleError = () => {
     if (usedCacheBlob) {
@@ -500,34 +747,72 @@ const VaultSlideMedia = ({
           poster={posterSrc}
           autoPlay={shouldPlay}
           loop
-          controls
           muted={isMuted}
           playsInline
           preload={interactiveVideo || inView ? 'metadata' : 'none'}
           onLoadedMetadata={(e) => {
             setLoaded(true);
             const el = e.currentTarget;
+            if (Number.isFinite(el.duration) && el.duration > 0) setDuration(el.duration);
+            if (Number.isFinite(el.currentTime)) setCurrentTime(el.currentTime);
+            updateBufferedEnd(el);
             if (el.videoWidth > 0 && el.videoHeight > 0) {
               onDimensions?.(el.videoWidth, el.videoHeight);
             }
           }}
-          onLoadedData={() => {
+          onDurationChange={(e) => {
+            const el = e.currentTarget;
+            if (Number.isFinite(el.duration) && el.duration > 0) setDuration(el.duration);
+          }}
+          onTimeUpdate={(e) => {
+            if (isScrubbingRef.current) return;
+            const el = e.currentTarget;
+            if (Number.isFinite(el.currentTime)) setCurrentTime(el.currentTime);
+            if (Number.isFinite(el.duration) && el.duration > 0) setDuration(el.duration);
+            updateBufferedEnd(el);
+          }}
+          onProgress={(e) => {
+            updateBufferedEnd(e.currentTarget);
+          }}
+          onLoadedData={(e) => {
             setLoaded(true);
             setIsBuffering(false);
+            updateBufferedEnd(e.currentTarget);
           }}
           onWaiting={() => setIsBuffering(true)}
           onStalled={() => setIsBuffering(true)}
-          onSeeking={() => setIsBuffering(true)}
-          onSeeked={() => setIsBuffering(false)}
-          onPlaying={() => {
-            setLoaded(true);
+          onSeeking={() => {
+            if (!isScrubbingRef.current) setIsBuffering(true);
+          }}
+          onSeeked={(e) => {
+            setIsBuffering(false);
+            if (!isScrubbingRef.current && Number.isFinite(e.currentTarget.currentTime)) {
+              setCurrentTime(e.currentTarget.currentTime);
+            }
+          }}
+          onPlay={() => {
+            setIsPlaying(true);
             setIsBuffering(false);
           }}
-          onPause={() => setIsBuffering(false)}
-          onEnded={() => setIsBuffering(false)}
+          onPlaying={() => {
+            setLoaded(true);
+            setIsPlaying(true);
+            setIsBuffering(false);
+          }}
+          onPause={() => {
+            setIsPlaying(false);
+            setIsBuffering(false);
+          }}
+          onEnded={() => {
+            setIsPlaying(false);
+            setIsBuffering(false);
+          }}
           onCanPlay={(e) => {
             setLoaded(true);
             setIsBuffering(false);
+            if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
+              setDuration(e.currentTarget.duration);
+            }
             if (shouldPlay) {
               attemptAutoplay(e.currentTarget, isMuted);
             }
@@ -536,13 +821,137 @@ const VaultSlideMedia = ({
             if (isResolvingLocal || (!isHlsVideo && !currentSrc)) return;
             handleError();
           }}
-          onClick={(e) => {
-            e.stopPropagation();
-          }}
-          className={`w-full h-full object-contain ${
+          onClick={togglePlayPause}
+          className={`w-full h-full object-contain cursor-pointer ${
             fullScreenSlide ? 'rounded-xl' : 'rounded-2xl'
           } block ${loaded ? 'opacity-100' : 'opacity-0'} transition-opacity duration-200`}
         />
+        {loaded && (() => {
+          const hasDuration = duration > 0 && Number.isFinite(duration);
+          const displayTime = isScrubbing && scrubTime !== null ? scrubTime : currentTime;
+          const progressPct = hasDuration ? Math.max(0, Math.min(100, (displayTime / duration) * 100)) : 0;
+          const bufferedPct = hasDuration ? Math.max(0, Math.min(100, (bufferedEnd / duration) * 100)) : 0;
+          const previewRatio = isScrubbing && hasDuration ? progressPct / 100 : hoverRatio;
+          const previewTime = previewRatio !== null && hasDuration ? previewRatio * duration : null;
+          return (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              onPointerMove={(e) => e.stopPropagation()}
+              onPointerUp={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onTouchMove={(e) => e.stopPropagation()}
+              className={`absolute inset-x-0 bottom-0 z-20 flex items-center bg-gradient-to-t from-black/85 via-black/45 to-transparent ${
+                fullScreenSlide ? 'rounded-b-xl px-3 pb-2.5 pt-8 gap-2.5' : 'rounded-b-2xl px-2 pb-2 pt-7 gap-2'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={togglePlayPause}
+                aria-label={isPlaying ? 'Jeda video' : 'Putar video'}
+                title={isPlaying ? 'Jeda video' : 'Putar video'}
+                className={`shrink-0 rounded-full bg-black/75 hover:bg-black/95 border border-white/15 text-white flex items-center justify-center cursor-pointer transition-colors ${
+                  interactiveVideo ? 'w-8 h-8' : 'w-7 h-7'
+                }`}
+              >
+                {isPlaying ? (
+                  <Pause className="w-3.5 h-3.5" strokeWidth={2} />
+                ) : (
+                  <Play className="w-3.5 h-3.5 translate-x-[1px]" strokeWidth={2} />
+                )}
+              </button>
+
+              {hasDuration && (
+                <div
+                  ref={seekTrackRef}
+                  role="slider"
+                  tabIndex={0}
+                  aria-label="Atur posisi menit video"
+                  aria-valuemin={0}
+                  aria-valuemax={Math.floor(duration)}
+                  aria-valuenow={Math.floor(displayTime)}
+                  aria-valuetext={formatVideoTime(displayTime)}
+                  onPointerDown={handleSeekPointerDown}
+                  onPointerMove={handleSeekPointerMove}
+                  onPointerUp={handleSeekPointerUp}
+                  onPointerCancel={handleSeekPointerUp}
+                  onPointerLeave={() => {
+                    if (!isScrubbingRef.current) setHoverRatio(null);
+                  }}
+                  onKeyDown={handleSeekKeyDown}
+                  className="group/scrub relative flex-1 h-7 flex items-center cursor-pointer touch-none select-none outline-none focus-visible:ring-1 focus-visible:ring-white/60 rounded-full"
+                >
+                  {previewTime !== null && previewRatio !== null && (isScrubbing || interactiveVideo) && (
+                    <div
+                      style={{ left: `${Math.max(6, Math.min(94, previewRatio * 100))}%` }}
+                      className={`pointer-events-none absolute -top-6 -translate-x-1/2 px-1.5 py-0.5 rounded bg-black/90 border border-white/15 text-[10px] font-medium text-white tabular-nums whitespace-nowrap transition-opacity duration-100 ${
+                        isScrubbing ? 'opacity-100' : 'opacity-0 group-hover/scrub:opacity-100'
+                      }`}
+                    >
+                      {formatVideoTime(previewTime)}
+                    </div>
+                  )}
+                  <div
+                    className={`relative w-full rounded-full bg-white/25 overflow-hidden transition-[height] duration-100 ${
+                      isScrubbing ? 'h-[5px]' : 'h-[3px] group-hover/scrub:h-[5px]'
+                    }`}
+                  >
+                    <div
+                      style={{ width: `${bufferedPct}%` }}
+                      className="absolute inset-y-0 left-0 bg-white/40 rounded-full"
+                    />
+                    <div
+                      style={{ width: `${progressPct}%` }}
+                      className="absolute inset-y-0 left-0 bg-white rounded-full"
+                    />
+                  </div>
+                  <div
+                    style={{ left: `${progressPct}%` }}
+                    className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow transition-transform duration-100 ${
+                      isScrubbing
+                        ? 'w-3.5 h-3.5 scale-100'
+                        : interactiveVideo
+                        ? 'w-3 h-3 scale-90 group-hover/scrub:scale-110'
+                        : 'w-2.5 h-2.5 scale-75 sm:scale-0 sm:group-hover/scrub:scale-100'
+                    }`}
+                  />
+                </div>
+              )}
+
+              {hasDuration && (
+                <span
+                  className={`shrink-0 text-white/90 font-medium tabular-nums leading-none whitespace-nowrap ${
+                    interactiveVideo ? 'text-[11px]' : 'text-[10px]'
+                  }`}
+                >
+                  {formatVideoTime(displayTime)}
+                  <span className="text-white/55">
+                    {interactiveVideo ? ` / ${formatVideoTime(duration)}` : `/${formatVideoTime(duration)}`}
+                  </span>
+                </span>
+              )}
+
+              {interactiveVideo && onToggleMute && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleMute();
+                  }}
+                  aria-label={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
+                  title={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
+                  className="shrink-0 w-8 h-8 rounded-full bg-black/75 hover:bg-black/95 border border-white/15 text-white flex items-center justify-center cursor-pointer transition-colors"
+                >
+                  {isMuted ? (
+                    <VolumeX className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  ) : (
+                    <Volume2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  )}
+                </button>
+              )}
+            </div>
+          );
+        })()}
         {!interactiveVideo && loaded && (
           <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-150">
             {onToggleMute && (
@@ -2178,6 +2587,8 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
           setActiveItem((prev) =>
             prev && prev.id === item.id ? { ...prev, comments: res.comments } : prev
           );
+        } else {
+          showToast('Belum ada komentar publik yang bisa diambil dari postingan ini.', 'warn');
         }
       } catch {
         // Ignore network errors cleanly
@@ -2185,7 +2596,7 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
         setRefreshingCommentsId((prev) => (prev === item.id ? null : prev));
       }
     },
-    [persistItems]
+    [persistItems, showToast]
   );
 
   const handleArmLink = (id: string) => {
@@ -2254,7 +2665,7 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
     };
   }, []);
 
-  // Auto-exit Secret Lock to the website's Contact view (#contact) after 4s away ONLY when unlocked.
+  // Auto-exit Secret Lock to the website's Contact view (#contact) after 1 minute away ONLY when unlocked.
   // Keeping setup_2fa / verify_2fa active prevents losing the setup key or kicking users out while switching to Google Authenticator.
   useEffect(() => {
     if (stage !== 'unlocked') return;
@@ -2279,7 +2690,7 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
 
     const scheduleExit = () => {
       if (isFilePickerOpenRef.current || leaveExitTimerRef.current) return;
-      leaveExitTimerRef.current = window.setTimeout(triggerExitToContact, 4000);
+      leaveExitTimerRef.current = window.setTimeout(triggerExitToContact, 60_000);
     };
 
     const onVisibilityChange = () => {

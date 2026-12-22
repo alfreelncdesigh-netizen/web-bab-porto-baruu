@@ -939,14 +939,31 @@ function extractCommentsFromIgGraphNode(node: any): SocialCommentItem[] {
     const imgCandidates: unknown[] = [];
     if (typeof cn?.display_url === 'string') imgCandidates.push(cn.display_url);
     if (typeof cn?.image_url === 'string') imgCandidates.push(cn.image_url);
+    if (typeof cn?.thumbnail_src === 'string') imgCandidates.push(cn.thumbnail_src);
+    if (typeof cn?.thumbnail_url === 'string') imgCandidates.push(cn.thumbnail_url);
+    if (typeof cn?.gif_url === 'string') imgCandidates.push(cn.gif_url);
     if (typeof cn?.media?.display_url === 'string') imgCandidates.push(cn.media.display_url);
+    if (typeof cn?.media?.image_url === 'string') imgCandidates.push(cn.media.image_url);
+    if (typeof cn?.sticker?.url === 'string') imgCandidates.push(cn.sticker.url);
+    if (typeof cn?.giphy_media_info?.images?.original?.url === 'string') {
+      imgCandidates.push(cn.giphy_media_info.images.original.url);
+    }
+    if (typeof cn?.giphy_media_info?.images?.fixed_height?.url === 'string') {
+      imgCandidates.push(cn.giphy_media_info.images.fixed_height.url);
+    }
     const mediaBest = pickBestCandidate(cn);
     if (mediaBest?.url) imgCandidates.push(mediaBest.url);
+    if (cn?.media && typeof cn.media === 'object') {
+      const nestedBest = pickBestCandidate(cn.media);
+      if (nestedBest?.url) imgCandidates.push(nestedBest.url);
+    }
     if (Array.isArray(cn?.attachments)) {
       for (const att of cn.attachments) {
         const bestAtt = pickBestCandidate(att?.media || att);
         if (bestAtt?.url) imgCandidates.push(bestAtt.url);
         if (typeof att?.url === 'string') imgCandidates.push(att.url);
+        if (typeof att?.image_url === 'string') imgCandidates.push(att.image_url);
+        if (typeof att?.media?.image_url === 'string') imgCandidates.push(att.media.image_url);
       }
     }
     const images = sanitizeCommentImages(imgCandidates);
@@ -972,6 +989,11 @@ function extractCommentsFromIgGraphNode(node: any): SocialCommentItem[] {
     }
     if (Array.isArray(cn?.preview_child_comments)) {
       for (const child of cn.preview_child_comments) {
+        pushIgComment(child);
+      }
+    }
+    if (Array.isArray(cn?.child_comments)) {
+      for (const child of cn.child_comments) {
         pushIgComment(child);
       }
     }
@@ -1002,6 +1024,57 @@ function extractCommentsFromThreadsJson(root: any, mainShortcode: string): Socia
   const out: SocialCommentItem[] = [];
   const seenNodes = new WeakSet<object>();
 
+  const pushThreadsPost = (ti: any) => {
+    const post = ti?.post || ti;
+    if (!post || typeof post !== 'object') return;
+    const postCode =
+      typeof post.code === 'string'
+        ? post.code
+        : typeof post.shortcode === 'string'
+        ? post.shortcode
+        : '';
+    if (mainShortcode && postCode === mainShortcode) return;
+
+    const text =
+      (typeof post?.caption?.text === 'string'
+        ? post.caption.text
+        : typeof post?.caption === 'string'
+        ? post.caption
+        : typeof post?.text === 'string'
+        ? post.text
+        : '') || '';
+    const user = post?.user || post?.owner || {};
+    const username = typeof user.username === 'string' ? user.username.trim() : '';
+
+    const replyMedia = extractMediaFromPostObject(post);
+    const imgCandidates: unknown[] = replyMedia.map((m) => m.url);
+    const giphyUrl =
+      post?.giphy_media_info?.images?.original?.url ||
+      post?.giphy_media_info?.images?.fixed_height?.url ||
+      post?.text_post_app_info?.link_preview_attachment?.image_url;
+    if (typeof giphyUrl === 'string') imgCandidates.push(giphyUrl);
+    if (post?.text_post_app_info?.share_info?.quoted_post) {
+      const qMedia = extractMediaFromPostObject(post.text_post_app_info.share_info.quoted_post);
+      imgCandidates.push(...qMedia.map((m) => m.url));
+    }
+    const images = sanitizeCommentImages(imgCandidates);
+    if (!username && !text.trim() && images.length === 0) return;
+    if (!text.trim() && images.length === 0) return;
+
+    out.push({
+      id: post.id ? String(post.id) : postCode || undefined,
+      author:
+        (typeof user.full_name === 'string' && user.full_name.trim()) ||
+        (username ? `@${username.replace(/^@/, '')}` : 'Threads User'),
+      handle: username ? `@${username.replace(/^@/, '')}` : undefined,
+      avatarUrl: typeof user.profile_pic_url === 'string' ? user.profile_pic_url : undefined,
+      text: text.trim(),
+      createdAt: formatUnixOrIsoDate(post.taken_at ?? post.created_at),
+      likesCount: typeof post.like_count === 'number' ? post.like_count : undefined,
+      images: images.length > 0 ? images : undefined,
+    });
+  };
+
   const walk = (node: any, depth: number) => {
     if (!node || typeof node !== 'object' || depth > 28) return;
     if (seenNodes.has(node)) return;
@@ -1012,40 +1085,31 @@ function extractCommentsFromThreadsJson(root: any, mainShortcode: string): Socia
       return;
     }
 
-    // Threads Relay thread_items contain the root post followed by replies (with text & images!)
+    // Threads Relay thread_items & reply containers contain the root post followed by replies (with text & images!)
     if (Array.isArray(node.thread_items)) {
       for (const ti of node.thread_items) {
-        const post = ti?.post || ti;
-        if (!post || typeof post !== 'object') continue;
-        const postCode = typeof post.code === 'string' ? post.code : typeof post.shortcode === 'string' ? post.shortcode : '';
-        if (mainShortcode && postCode === mainShortcode) continue;
-
-        const text =
-          (typeof post?.caption?.text === 'string'
-            ? post.caption.text
-            : typeof post?.caption === 'string'
-            ? post.caption
-            : '') || '';
-        const user = post?.user || post?.owner || {};
-        const username = typeof user.username === 'string' ? user.username.trim() : '';
-        if (!username && !text) continue;
-
-        const replyMedia = extractMediaFromPostObject(post);
-        const images = sanitizeCommentImages(replyMedia.map((m) => m.url));
-        if (!text.trim() && images.length === 0) continue;
-
-        out.push({
-          id: post.id ? String(post.id) : postCode || undefined,
-          author:
-            (typeof user.full_name === 'string' && user.full_name.trim()) ||
-            (username ? `@${username.replace(/^@/, '')}` : 'Threads User'),
-          handle: username ? `@${username.replace(/^@/, '')}` : undefined,
-          avatarUrl: typeof user.profile_pic_url === 'string' ? user.profile_pic_url : undefined,
-          text: text.trim(),
-          createdAt: formatUnixOrIsoDate(post.taken_at ?? post.created_at),
-          likesCount: typeof post.like_count === 'number' ? post.like_count : undefined,
-          images: images.length > 0 ? images : undefined,
-        });
+        pushThreadsPost(ti);
+      }
+    }
+    if (Array.isArray(node.reply_threads)) {
+      for (const rt of node.reply_threads) {
+        if (Array.isArray(rt?.thread_items)) {
+          for (const ti of rt.thread_items) pushThreadsPost(ti);
+        } else {
+          pushThreadsPost(rt);
+        }
+      }
+    }
+    if (Array.isArray(node.child_posts)) {
+      for (const cp of node.child_posts) {
+        pushThreadsPost(cp);
+      }
+    }
+    if (Array.isArray(node.replies)) {
+      for (const r of node.replies) {
+        if (r && typeof r === 'object' && (r.post || r.caption || r.user)) {
+          pushThreadsPost(r);
+        }
       }
     }
 
@@ -1080,7 +1144,13 @@ function extractAnyJsonScriptMedia(html: string, shortcode: string): {
     const rawJson = match[1]?.trim();
     if (!rawJson || rawJson.length < 20) continue;
     const hasCode = shortcode && rawJson.includes(shortcode);
-    const hasThreadItems = rawJson.includes('"thread_items"') || rawJson.includes('edge_media_to_parent_comment');
+    const hasThreadItems =
+      rawJson.includes('"thread_items"') ||
+      rawJson.includes('"reply_threads"') ||
+      rawJson.includes('"child_posts"') ||
+      rawJson.includes('edge_media_to_parent_comment') ||
+      rawJson.includes('edge_media_to_comment') ||
+      rawJson.includes('"preview_comments"');
     if (!hasCode && !hasThreadItems) continue;
 
     try {
@@ -1352,6 +1422,8 @@ async function resolveXPost(parsedUrl: URL): Promise<SocialPreviewResult> {
           collectFxReplies(data?.replies);
           collectFxReplies(tweet?.replies);
           collectFxReplies(data?.thread);
+          collectFxReplies(data?.conversation);
+          collectFxReplies(tweet?.conversation);
           if (tweet.quote && (tweet.quote.text || tweet.quote.media)) {
             const qImgs = extractFxReplyImages(tweet.quote.media);
             comments.push({
@@ -1372,7 +1444,7 @@ async function resolveXPost(parsedUrl: URL): Promise<SocialPreviewResult> {
           images = dedupeImages(images);
           media = dedupeMediaItems(media);
           comments = dedupeComments(comments);
-          if (media.length > 0) break;
+          if (media.length > 0 && comments.length > 0) break;
         }
       } catch {
         // continue to fallback
@@ -1446,8 +1518,56 @@ async function resolveXPost(parsedUrl: URL): Promise<SocialPreviewResult> {
               }
             }
           }
+          if (Array.isArray(data?.replies)) {
+            for (const r of data.replies) {
+              if (!r || typeof r !== 'object') continue;
+              const rText = typeof r.text === 'string' ? r.text.trim() : '';
+              const rImgList: unknown[] = [];
+              if (Array.isArray(r.media_extended)) {
+                for (const rm of r.media_extended) {
+                  const u = rm?.type === 'video' || rm?.type === 'gif' ? rm?.thumbnail_url : rm?.url || rm?.thumbnail_url;
+                  if (typeof u === 'string') rImgList.push(u);
+                }
+              }
+              const rImgs = sanitizeCommentImages(rImgList);
+              if (!rText && rImgs.length === 0) continue;
+              comments.push({
+                id: r.tweetID ? String(r.tweetID) : r.id ? String(r.id) : undefined,
+                author: r.user_name || (r.user_screen_name ? `@${r.user_screen_name}` : 'X User'),
+                handle: r.user_screen_name ? `@${r.user_screen_name}` : undefined,
+                avatarUrl: typeof r.user_profile_image_url === 'string' ? r.user_profile_image_url : undefined,
+                text: rText,
+                createdAt: formatUnixOrIsoDate(r.date_epoch ?? r.date),
+                likesCount: typeof r.likes === 'number' ? r.likes : undefined,
+                images: rImgs.length > 0 ? rImgs : undefined,
+              });
+            }
+          }
+          if (data?.qrt && (data.qrt.text || Array.isArray(data.qrt.media_extended))) {
+            const qImgList: unknown[] = [];
+            if (Array.isArray(data.qrt.media_extended)) {
+              for (const qm of data.qrt.media_extended) {
+                const u = qm?.type === 'video' || qm?.type === 'gif' ? qm?.thumbnail_url : qm?.url || qm?.thumbnail_url;
+                if (typeof u === 'string') qImgList.push(u);
+              }
+            }
+            const qImgs = sanitizeCommentImages(qImgList);
+            if (data.qrt.text || qImgs.length > 0) {
+              comments.push({
+                id: data.qrt.tweetID ? `quote:${data.qrt.tweetID}` : undefined,
+                author: data.qrt.user_name || (data.qrt.user_screen_name ? `@${data.qrt.user_screen_name}` : 'Kutipan X'),
+                handle: data.qrt.user_screen_name ? `@${data.qrt.user_screen_name}` : undefined,
+                avatarUrl: typeof data.qrt.user_profile_image_url === 'string' ? data.qrt.user_profile_image_url : undefined,
+                text: typeof data.qrt.text === 'string' ? data.qrt.text.trim() : '',
+                createdAt: formatUnixOrIsoDate(data.qrt.date_epoch ?? data.qrt.date),
+                likesCount: typeof data.qrt.likes === 'number' ? data.qrt.likes : undefined,
+                images: qImgs.length > 0 ? qImgs : undefined,
+              });
+            }
+          }
           images = dedupeImages(images);
           media = dedupeMediaItems(media);
+          comments = dedupeComments(comments);
         } catch {
           // continue to fallback
         }
@@ -1499,8 +1619,36 @@ async function resolveXPost(parsedUrl: URL): Promise<SocialPreviewResult> {
               });
             }
           }
+          const pushSynContext = (ctx: any, prefix: string) => {
+            if (!ctx || typeof ctx !== 'object') return;
+            const cText = typeof ctx.text === 'string' ? ctx.text.trim() : '';
+            const cMedia: unknown[] = [];
+            if (Array.isArray(ctx.mediaDetails)) {
+              for (const cm of ctx.mediaDetails) {
+                const u = cm?.media_url_https || cm?.media_url;
+                if (typeof u === 'string') {
+                  cMedia.push(u.includes('?') ? u : `${u}?name=large`);
+                }
+              }
+            }
+            const cImgs = sanitizeCommentImages(cMedia);
+            if (!cText && cImgs.length === 0) return;
+            comments.push({
+              id: ctx.id_str ? `${prefix}:${ctx.id_str}` : undefined,
+              author: ctx.user?.name || (ctx.user?.screen_name ? `@${ctx.user.screen_name}` : 'X User'),
+              handle: ctx.user?.screen_name ? `@${ctx.user.screen_name}` : undefined,
+              avatarUrl: typeof ctx.user?.profile_image_url_https === 'string' ? ctx.user.profile_image_url_https : undefined,
+              text: cText,
+              createdAt: formatUnixOrIsoDate(ctx.created_at),
+              likesCount: typeof ctx.favorite_count === 'number' ? ctx.favorite_count : undefined,
+              images: cImgs.length > 0 ? cImgs : undefined,
+            });
+          };
+          pushSynContext(data?.parent, 'parent');
+          pushSynContext(data?.quoted_tweet, 'quote');
           images = dedupeImages(images);
           media = dedupeMediaItems(media);
+          comments = dedupeComments(comments);
         } catch {
           // continue
         }
@@ -1686,8 +1834,8 @@ function parseInstagramEmbedHtml(html: string, shortcode: string): {
     caption = meta.ogDescription;
   }
 
-  // Parse simple HTML comment blocks if Instagram embed rendered them directly
-  const igCommentRegex = /<div[^>]*class=["'][^"']*CaptionComment[^"']*["'][^>]*>([\s\S]*?)<\/div>/gi;
+  // Parse HTML comment blocks if Instagram embed rendered them directly
+  const igCommentRegex = /<(?:div|li)[^>]*class=["'][^"']*(?:CaptionComment|CommentItem|Comment)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|li)>/gi;
   let cmMatch: RegExpExecArray | null;
   while ((cmMatch = igCommentRegex.exec(html)) !== null) {
     const block = cmMatch[1] || '';
@@ -1709,6 +1857,14 @@ function parseInstagramEmbedHtml(html: string, shortcode: string): {
         text: textOnly,
         images: imgs.length > 0 ? imgs : undefined,
       });
+    }
+  }
+
+  // Fallback scan of embedded JSON scripts for comments when embed HTML omits inline comment blocks
+  if (comments.length === 0) {
+    const extraJson = extractAnyJsonScriptMedia(html, shortcode);
+    if (extraJson.comments.length > 0) {
+      comments.push(...extraJson.comments);
     }
   }
 
@@ -1788,14 +1944,14 @@ async function resolveInstagramPost(parsedUrl: URL): Promise<SocialPreviewResult
       if (parsed.media.length > media.length) {
         media = parsed.media;
       }
-      if (parsed.comments.length > comments.length) {
-        comments = parsed.comments;
+      if (parsed.comments.length > 0) {
+        comments = dedupeComments([...comments, ...parsed.comments]);
       }
-      if (media.length > 0 || images.length > 0) break;
+      if ((media.length > 0 || images.length > 0) && comments.length > 0) break;
     }
 
-    // Strategy B: Direct post page with crawler/browser UA (og:image, og:video + embedded JSON)
-    if (media.length === 0 && images.length === 0) {
+    // Strategy B: Direct post page with crawler/browser UA (og:image, og:video + embedded JSON + comments)
+    if ((media.length === 0 && images.length === 0) || comments.length === 0) {
       const canonical = `https://www.instagram.com/${kind}/${code}/`;
       for (const ua of [BROWSER_UA, CRAWLER_UA, TWITTERBOT_UA]) {
         const res = await safeFetch(canonical, {
@@ -1813,8 +1969,8 @@ async function resolveInstagramPost(parsedUrl: URL): Promise<SocialPreviewResult
         if (jsonRes.media.length > media.length) {
           media = jsonRes.media;
         }
-        if (jsonRes.comments.length > comments.length) {
-          comments = jsonRes.comments;
+        if (jsonRes.comments.length > 0) {
+          comments = dedupeComments([...comments, ...jsonRes.comments]);
         }
         if (jsonRes.images.length > images.length) {
           images = jsonRes.images;
@@ -1848,7 +2004,7 @@ async function resolveInstagramPost(parsedUrl: URL): Promise<SocialPreviewResult
             if (handleMatch?.[1]) accountName = `@${handleMatch[1]}`;
           }
         }
-        if (media.length > 0 || images.length > 0) break;
+        if ((media.length > 0 || images.length > 0) && comments.length > 0) break;
       }
     }
   } else {
@@ -1942,7 +2098,7 @@ async function resolveThreadsPost(parsedUrl: URL): Promise<SocialPreviewResult> 
         if (jsonRes.media.length > media.length) {
           media = jsonRes.media;
         }
-        if (jsonRes.comments.length > comments.length) {
+        if (jsonRes.comments.length > 0) {
           comments = dedupeComments([...comments, ...jsonRes.comments]);
         }
         if (jsonRes.images.length > images.length) {
@@ -2010,11 +2166,11 @@ async function resolveThreadsPost(parsedUrl: URL): Promise<SocialPreviewResult> 
         }
       }
 
-      // Stop early once we got full JSON carousel results
-      if (media.length > 1 || images.length > 1) break;
+      // Stop early once we got full media AND comments
+      if ((media.length > 1 || images.length > 1) && comments.length > 0) break;
     }
 
-    if (media.length > 1 || images.length > 1) break;
+    if ((media.length > 1 || images.length > 1) && comments.length > 0) break;
   }
 
   const finalMedia = dedupeMediaItems(
