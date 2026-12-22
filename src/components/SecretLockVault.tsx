@@ -1961,6 +1961,10 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [authMode, setAuthMode] = useState<'totp' | 'backup'>('totp');
   const [serverOtpConfigured, setServerOtpConfigured] = useState<boolean>(true);
+  const [statusCheckFailed, setStatusCheckFailed] = useState<boolean>(false);
+  const [secretInvalidFormat, setSecretInvalidFormat] = useState<boolean>(false);
+  const [secretIsSixDigits, setSecretIsSixDigits] = useState<boolean>(false);
+  const [isRecheckingStatus, setIsRecheckingStatus] = useState<boolean>(false);
   const [remainingBackupCodes, setRemainingBackupCodes] = useState<number>(0);
   const [clockOffsetMs, setClockOffsetMs] = useState<number | null>(null);
   const [totpRemainingSec, setTotpRemainingSec] = useState<number>(() => computeTotpRemainingSeconds());
@@ -2325,15 +2329,35 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
     };
   }, [stage, onExit]);
 
+  const checkServerOtpStatus = useCallback(async (retryOnce = false) => {
+    const fetchOnce = async () => {
+      try {
+        const r = await fetch('/api/otp/status', { cache: 'no-store' });
+        if (!r.ok) return null;
+        const ct = r.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) return null;
+        const data = await r.json();
+        return data && typeof data.configured === 'boolean' ? data : null;
+      } catch {
+        return null;
+      }
+    };
+
+    let statusResp = await fetchOnce();
+    if (!statusResp && retryOnce) {
+      await new Promise((resolve) => window.setTimeout(resolve, 600));
+      statusResp = await fetchOnce();
+    }
+    return statusResp;
+  }, []);
+
   // Load encrypted local vault items and check fixed server TOTP_SECRET status (never generates random secrets!)
   useEffect(() => {
     let active = true;
     (async () => {
       const [existing, statusResp] = await Promise.all([
         loadEncryptedVault(sessionMaterial),
-        fetch('/api/otp/status', { cache: 'no-store' })
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null),
+        checkServerOtpStatus(true),
       ]);
       if (!active) return;
 
@@ -2346,25 +2370,48 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
         setTotpSecret('server-managed');
       }
 
-      if (statusResp && typeof statusResp.configured === 'boolean') {
+      if (statusResp) {
+        setStatusCheckFailed(false);
         setServerOtpConfigured(statusResp.configured);
+        setSecretInvalidFormat(Boolean(statusResp.secretPresentButInvalid));
+        setSecretIsSixDigits(Boolean(statusResp.accidentalSixDigitCode));
         setRemainingBackupCodes(Number(statusResp.remainingBackupCodes || 0));
         if (typeof statusResp.serverTimeMs === 'number') {
           setClockOffsetMs(statusResp.serverTimeMs - Date.now());
         }
-        if (!statusResp.configured) {
-          setAuthError('secret belum diatur');
-        }
+        setAuthError('');
       } else {
-        setServerOtpConfigured(false);
-        setAuthError('secret belum diatur');
+        // Keep input usable so user can still submit directly to /api/otp/verify
+        setStatusCheckFailed(true);
+        setServerOtpConfigured(true);
+        setAuthError('');
       }
       setStage('verify_2fa');
     })();
     return () => {
       active = false;
     };
-  }, [sessionMaterial]);
+  }, [sessionMaterial, checkServerOtpStatus]);
+
+  const handleRecheckStatus = async () => {
+    if (isRecheckingStatus) return;
+    setIsRecheckingStatus(true);
+    const statusResp = await checkServerOtpStatus(false);
+    setIsRecheckingStatus(false);
+    if (statusResp) {
+      setStatusCheckFailed(false);
+      setServerOtpConfigured(statusResp.configured);
+      setSecretInvalidFormat(Boolean(statusResp.secretPresentButInvalid));
+      setSecretIsSixDigits(Boolean(statusResp.accidentalSixDigitCode));
+      setRemainingBackupCodes(Number(statusResp.remainingBackupCodes || 0));
+      if (typeof statusResp.serverTimeMs === 'number') {
+        setClockOffsetMs(statusResp.serverTimeMs - Date.now());
+      }
+      setAuthError('');
+    } else {
+      setStatusCheckFailed(true);
+    }
+  };
 
   // Check clock offset once against same-origin server Date header on 2FA screens
   useEffect(() => {
@@ -2478,8 +2525,9 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
 
       if (!resp.ok || !data?.ok) {
         if (data?.code === 'SECRET_NOT_CONFIGURED') {
+          setStatusCheckFailed(false);
           setServerOtpConfigured(false);
-          setAuthError(data?.error || 'secret belum diatur');
+          setAuthError('');
           return;
         }
         if (data?.code === 'RATE_LIMITED' && typeof data?.retryAfterSec === 'number') {
@@ -3176,20 +3224,64 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
             </button>
           </div>
 
-          {!serverOtpConfigured && authMode === 'totp' && (
-            <div className="mb-4 p-3.5 rounded-xl bg-amber-950/35 border border-amber-800/50 text-xs text-amber-200 leading-relaxed space-y-2">
-              <div className="font-semibold">secret belum diatur</div>
-              <p className="text-amber-200/80">
-                Tambahkan <code className="font-mono text-white">TOTP_SECRET</code> di panel Secrets server melalui halaman setup sekali pakai.
+          {statusCheckFailed && authMode === 'totp' && (
+            <div className="mb-4 p-3.5 rounded-xl bg-zinc-900 border border-[#2f3336] text-xs text-zinc-200 leading-relaxed space-y-2">
+              <div className="font-semibold">Status server OTP belum merespons</div>
+              <p className="text-[#a1a7ad]">
+                Koneksi ke server verifikasi sedang lambat atau belum siap. Kamu tetap bisa memasukkan kode OTP atau cek ulang.
               </p>
               <button
                 type="button"
-                onClick={handleGoToSetupOtp}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-white underline underline-offset-2 cursor-pointer"
+                onClick={() => void handleRecheckStatus()}
+                disabled={isRecheckingStatus}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-white underline underline-offset-2 cursor-pointer disabled:opacity-50"
               >
-                <KeyRound size={12} strokeWidth={1.75} />
-                <span>Buka /setup-otp</span>
+                <RefreshCw size={12} strokeWidth={1.75} className={isRecheckingStatus ? 'animate-spin' : ''} />
+                <span>{isRecheckingStatus ? 'Memeriksa...' : 'Coba cek ulang'}</span>
               </button>
+            </div>
+          )}
+
+          {!statusCheckFailed && !serverOtpConfigured && authMode === 'totp' && (
+            <div className="mb-4 p-3.5 rounded-xl bg-amber-950/35 border border-amber-800/50 text-xs text-amber-200 leading-relaxed space-y-2.5">
+              <div className="font-semibold">
+                {secretIsSixDigits
+                  ? 'TOTP_SECRET berisi kode 6 digit'
+                  : secretInvalidFormat
+                  ? 'Format TOTP_SECRET belum valid'
+                  : 'TOTP_SECRET belum ada di server deploy ini'}
+              </div>
+              <p className="text-amber-200/85">
+                {secretIsSixDigits
+                  ? 'Ganti isi TOTP_SECRET dengan kunci Base32 (32 karakter), bukan kode 6 digit dari Authenticator, lalu Redeploy.'
+                  : secretInvalidFormat
+                  ? 'Pastikan TOTP_SECRET berisi kunci Base32 minimal 16 karakter (huruf A–Z dan angka 2–7), lalu Redeploy.'
+                  : 'Secrets dari Google AI Studio tidak ikut tersalin otomatis ke Vercel/server deploy. Salin nilai TOTP_SECRET yang sama ke Environment Variables di dashboard hosting, lalu Redeploy.'}
+              </p>
+              <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                {remainingBackupCodes > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('backup');
+                      setCodeInput('');
+                      setAuthError('');
+                      otpInputRef.current?.focus();
+                    }}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-black bg-[#e7e9ea] hover:bg-white px-3 py-1.5 rounded-full cursor-pointer transition-colors"
+                  >
+                    <span>Pakai kode cadangan ({remainingBackupCodes})</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleGoToSetupOtp}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-white underline underline-offset-2 cursor-pointer"
+                >
+                  <KeyRound size={12} strokeWidth={1.75} />
+                  <span>Buka /setup-otp</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -3297,7 +3389,7 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
                   const nextMode = authMode === 'totp' ? 'backup' : 'totp';
                   setAuthMode(nextMode);
                   setCodeInput('');
-                  setAuthError(nextMode === 'totp' && !serverOtpConfigured ? 'secret belum diatur' : '');
+                  setAuthError('');
                   otpInputRef.current?.focus();
                 }}
                 className="hover:text-[#e7e9ea] transition-colors cursor-pointer"

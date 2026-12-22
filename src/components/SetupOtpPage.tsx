@@ -402,11 +402,15 @@ export default function SetupOtpPage({ onBackHome }: SetupOtpPageProps) {
           ) : setupData ? (
             <div className="space-y-6">
               {setupData.isDraft && (
-                <div className="p-3.5 rounded-xl bg-amber-950/30 border border-amber-800/40 text-xs text-amber-200 leading-relaxed space-y-1">
-                  <div className="font-semibold">Secret belum diatur di server</div>
-                  <p className="text-amber-200/80">
-                    Salin secret di bawah ke panel <strong>Secrets / Environment Variables</strong> dengan nama{' '}
-                    <code className="font-mono text-white">TOTP_SECRET</code>, lalu muat ulang server agar kode OTP aktif secara permanen.
+                <div className="p-3.5 rounded-xl bg-amber-950/30 border border-amber-800/40 text-xs text-amber-200 leading-relaxed space-y-1.5">
+                  <div className="font-semibold">TOTP_SECRET belum ada di server ini</div>
+                  <p className="text-amber-200/85">
+                    Jika sebelumnya kamu sudah mengatur <code className="font-mono text-white">TOTP_SECRET</code> di Google AI Studio,{' '}
+                    <strong>jangan scan QR baru ini</strong> — salin nilai <code className="font-mono text-white">TOTP_SECRET</code> yang sama ke{' '}
+                    <strong>Vercel → Settings → Environment Variables</strong> lalu <strong>Redeploy</strong> agar Google Authenticator tetap cocok.
+                  </p>
+                  <p className="text-amber-200/70">
+                    QR di bawah hanya dipakai jika kamu memang ingin mendaftar ulang dari awal.
                   </p>
                 </div>
               )}

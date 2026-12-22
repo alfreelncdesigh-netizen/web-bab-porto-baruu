@@ -42,9 +42,7 @@ function getTokenSigningKey(): string {
   const explicit = stripSurroundingQuotes(process.env.OTP_SESSION_SECRET);
   if (explicit.length >= 16) return explicit;
 
-  const baseSecret =
-    normalizeBase32Secret(process.env.TOTP_SECRET) ||
-    normalizeBase32Secret(process.env.TOTP_SECRET_BASE32);
+  const baseSecret = getConfiguredTotpSecret() || '';
   if (baseSecret.length >= 16) {
     return crypto
       .createHmac('sha256', baseSecret)
@@ -91,8 +89,59 @@ function stripSurroundingQuotes(raw?: string | null): string {
   return trimmed;
 }
 
+function getRawEnvCaseInsensitive(names: string[]): string {
+  for (const name of names) {
+    const direct = stripSurroundingQuotes(process.env[name]);
+    if (direct) return direct;
+  }
+  const lowerTargets = new Set(names.map((n) => n.toLowerCase()));
+  for (const [key, value] of Object.entries(process.env)) {
+    // Strictly never read client-exposed prefixes
+    if (/^(VITE_|NEXT_PUBLIC_|PUBLIC_)/i.test(key)) continue;
+    if (lowerTargets.has(key.toLowerCase())) {
+      const cleaned = stripSurroundingQuotes(value);
+      if (cleaned) return cleaned;
+    }
+  }
+  return '';
+}
+
+function getRawPrimaryTotpEnv(): string {
+  return getRawEnvCaseInsensitive(['TOTP_SECRET']);
+}
+
+function getRawFallbackTotpEnv(): string {
+  return getRawEnvCaseInsensitive(['TOTP_SECRET_BASE32']);
+}
+
 export function normalizeBase32Secret(raw?: string | null): string {
-  return stripSurroundingQuotes(raw)
+  let value = stripSurroundingQuotes(raw);
+  if (!value) return '';
+
+  // Handle pasted otpauth://totp/...?secret=XXXX URIs safely
+  if (/^otpauth:\/\//i.test(value)) {
+    try {
+      const parsed = new URL(value);
+      const fromParam = parsed.searchParams.get('secret');
+      if (fromParam) value = fromParam;
+    } catch {
+      const match = value.match(/[?&]secret=([^&\s]+)/i);
+      if (match?.[1]) {
+        try {
+          value = decodeURIComponent(match[1]);
+        } catch {
+          value = match[1];
+        }
+      }
+    }
+  }
+
+  // Handle pasted "TOTP_SECRET=XXXX" or "TOTP_SECRET: XXXX" snippets
+  if (/^(?:totp_secret(?:_base32)?|secret)\s*[:=]\s*/i.test(value)) {
+    value = value.replace(/^(?:totp_secret(?:_base32)?|secret)\s*[:=]\s*/i, '');
+  }
+
+  return stripSurroundingQuotes(value)
     .toUpperCase()
     .replace(/[^A-Z2-7]/g, '');
 }
@@ -112,19 +161,19 @@ export function normalizeBackupCodeInput(raw: unknown): string {
     .replace(/[^A-Z0-9]/g, '');
 }
 
-/** Single fixed source of truth: process.env.TOTP_SECRET (Base32), with fallback to process.env.TOTP_SECRET_BASE32 if TOTP_SECRET is unset or accidentally holds a 6-digit OTP code. */
+/** Single fixed source of truth: process.env.TOTP_SECRET (case-insensitive, never VITE_*), with fallback to TOTP_SECRET_BASE32. */
 export function getConfiguredTotpSecret(): string | null {
-  const primaryNorm = normalizeBase32Secret(process.env.TOTP_SECRET);
+  const primaryNorm = normalizeBase32Secret(getRawPrimaryTotpEnv());
   if (isValidBase32Secret(primaryNorm)) return primaryNorm;
 
-  const altNorm = normalizeBase32Secret(process.env.TOTP_SECRET_BASE32);
+  const altNorm = normalizeBase32Secret(getRawFallbackTotpEnv());
   if (isValidBase32Secret(altNorm)) return altNorm;
 
   return null;
 }
 
 function isAccidentalSixDigitSecret(): boolean {
-  const raw = stripSurroundingQuotes(process.env.TOTP_SECRET).replace(/\s+/g, '');
+  const raw = getRawPrimaryTotpEnv().replace(/\s+/g, '');
   return /^\d{6}$/.test(raw);
 }
 
@@ -627,10 +676,8 @@ function clearRateLimit(key: string): void {
 
 export async function getOtpPublicStatus() {
   const secret = getConfiguredTotpSecret();
-  const envRawPresent = Boolean(
-    stripSurroundingQuotes(process.env.TOTP_SECRET) ||
-      stripSurroundingQuotes(process.env.TOTP_SECRET_BASE32)
-  );
+  const envRawPresent = Boolean(getRawPrimaryTotpEnv() || getRawFallbackTotpEnv());
+  const accidentalSixDigitCode = !secret && isAccidentalSixDigitSecret();
   const adminPasswordConfigured = Boolean(getConfiguredAdminSetupPassword());
   const meta = await readOtpMeta();
   const remainingBackupCodes = meta.backupCodes.filter((c) => !c.used).length;
@@ -638,6 +685,7 @@ export async function getOtpPublicStatus() {
   return {
     configured: Boolean(secret),
     secretPresentButInvalid: envRawPresent && !secret,
+    accidentalSixDigitCode,
     setupLocked: Boolean(secret),
     adminPasswordConfigured,
     hasBackupCodes: meta.backupCodes.length > 0,
@@ -820,10 +868,7 @@ export async function verifyOtpOrBackupCode(params: {
   // 2. Standard 6-digit TOTP verification strictly against process.env.TOTP_SECRET (or TOTP_SECRET_BASE32)
   const configuredSecret = getConfiguredTotpSecret();
   if (!configuredSecret) {
-    const rawPresent = Boolean(
-      stripSurroundingQuotes(process.env.TOTP_SECRET) ||
-        stripSurroundingQuotes(process.env.TOTP_SECRET_BASE32)
-    );
+    const rawPresent = Boolean(getRawPrimaryTotpEnv() || getRawFallbackTotpEnv());
     const accidentalDigits = isAccidentalSixDigitSecret();
     console.warn('[OTP_VERIFY] Gagal karena TOTP_SECRET belum diatur atau tidak valid base32.', {
       at: new Date(serverTimeMs).toISOString(),
