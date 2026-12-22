@@ -14,6 +14,7 @@ import {
 import {
   buildCanonicalOtpAuthUri,
   createSetupSessionToken,
+  createVaultSessionToken,
   formatSecretGroups,
   generateAndStoreBackupCodes,
   generateQrCodeDataUrl,
@@ -22,10 +23,13 @@ import {
   getOrCreateSetupDraftSecret,
   getOtpPublicStatus,
   getRateLimitStatus,
+  readEncryptedVaultFromBackend,
+  saveEncryptedVaultToBackend,
   verifyAdminSetupPassword,
   verifyOtpOrBackupCode,
   verifySetupSessionToken,
   verifyTotpAgainstSecret,
+  verifyVaultSessionToken,
 } from './_lib/otpService.js';
 
 function getClientRateKey(req: ApiRequest, scope: string): string {
@@ -89,7 +93,12 @@ async function handleOtpRequest(req: ApiRequest, res: ServerResponse): Promise<v
         });
         return;
       }
-      sendJson(res, 200, result);
+      const vaultSession = createVaultSessionToken();
+      sendJson(res, 200, {
+        ...result,
+        vaultToken: vaultSession.token,
+        vaultExpiresAt: vaultSession.expiresAt,
+      });
       return;
     }
 
@@ -292,6 +301,67 @@ async function handleOtpRequest(req: ApiRequest, res: ServerResponse): Promise<v
         code: skewed ? 'CLOCK_SKEW' : 'INVALID_CODE',
         error: skewed ? 'waktu server tidak sinkron' : 'kode salah',
       });
+      return;
+    }
+
+    // 7. Authenticated encrypted Secret Lock vault storage (zero-knowledge AES-256-GCM ciphertext only)
+    if (action === 'vault') {
+      const hasValidVaultToken = verifyVaultSessionToken(getBearerToken(req));
+      if (!hasValidVaultToken) {
+        sendJson(res, 401, {
+          ok: false,
+          code: 'VAULT_LOCKED',
+          error: 'Sesi Secret Lock belum terbuka atau sudah kedaluwarsa. Masukkan kode OTP terlebih dahulu.',
+        });
+        return;
+      }
+
+      if (method === 'GET' || method === 'HEAD') {
+        const stored = await readEncryptedVaultFromBackend();
+        if (method === 'HEAD') {
+          res.statusCode = 200;
+          res.end();
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          envelope: stored?.envelope ?? null,
+          updatedAt: stored?.updatedAt ?? null,
+          rev: stored?.rev ?? 0,
+        });
+        return;
+      }
+
+      if (method === 'PUT' || method === 'POST') {
+        const body = await readJsonBody(req).catch(() => null);
+        if (!body || typeof body !== 'object') {
+          sendJson(res, 400, {
+            ok: false,
+            code: 'INVALID_BODY',
+            error: 'Body JSON tidak valid.',
+          });
+          return;
+        }
+        const saved = await saveEncryptedVaultToBackend((body as any).envelope);
+        if (saved.ok === false) {
+          const fail = saved as Extract<typeof saved, { ok: false }>;
+          sendJson(res, fail.statusCode, {
+            ok: false,
+            code: fail.code,
+            error: fail.error,
+          });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          updatedAt: saved.updatedAt,
+          rev: saved.rev,
+          persistedToCloud: saved.persistedToCloud,
+        });
+        return;
+      }
+
+      sendJson(res, 405, { ok: false, error: 'Method tidak diizinkan. Gunakan GET, PUT, atau POST.' });
       return;
     }
 

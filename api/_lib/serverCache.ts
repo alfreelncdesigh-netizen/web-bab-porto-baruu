@@ -290,12 +290,12 @@ function writeTmpFileAtomic(filePath: string, content: string | Buffer): void {
 // ============================================================================
 // JSON SERVER CACHE (L1 Memory + L2 /tmp + L3 Cloud Firestore)
 // ============================================================================
-export async function syncJsonToServerCache<T>(
+export async function syncJsonToServerCacheWithStatus<T>(
   pathname: string,
   data: T,
   etag: string,
   options?: { awaitFirestore?: boolean }
-): Promise<void> {
+): Promise<{ ok: boolean; firestoreSynced: boolean; skippedTooLarge: boolean }> {
   const state = getRuntimeState();
   const cleanClone = stripSensitiveSettingsForPublicCache(pathname, data);
   const serialized = JSON.stringify(cleanClone);
@@ -326,14 +326,15 @@ export async function syncJsonToServerCache<T>(
   const docId = getFirestoreJsonDocId(pathname);
   const prevSyncedSha1 = state.lastFirestoreJsonSyncSha1.get(pathname);
   if (prevSyncedSha1 === sha1 && !options?.awaitFirestore) {
-    return;
+    return { ok: true, firestoreSynced: true, skippedTooLarge: false };
   }
 
   // Respect Firestore 1 MiB document size cap
   if (Buffer.byteLength(serialized, 'utf-8') > 750 * 1024) {
-    return;
+    return { ok: false, firestoreSynced: false, skippedTooLarge: true };
   }
 
+  let firestoreSynced = false;
   const syncTask = (async () => {
     try {
       const firestoreUrl = getFirestoreDocUrl('settings', docId);
@@ -355,6 +356,7 @@ export async function syncJsonToServerCache<T>(
       });
       if (res.ok) {
         state.lastFirestoreJsonSyncSha1.set(pathname, sha1);
+        firestoreSynced = true;
       }
     } catch {
       // Non-fatal server cache mirror error
@@ -363,15 +365,70 @@ export async function syncJsonToServerCache<T>(
 
   if (options?.awaitFirestore) {
     await syncTask;
-  } else {
-    void syncTask;
+    return { ok: firestoreSynced, firestoreSynced, skippedTooLarge: false };
   }
+  void syncTask;
+  return { ok: true, firestoreSynced: false, skippedTooLarge: false };
 }
 
-export async function readJsonFromServerCache<T>(
+export async function syncJsonToServerCache<T>(
+  pathname: string,
+  data: T,
+  etag: string,
+  options?: { awaitFirestore?: boolean }
+): Promise<void> {
+  await syncJsonToServerCacheWithStatus(pathname, data, etag, options);
+}
+
+async function fetchJsonFromFirestoreL3<T>(
   pathname: string
 ): Promise<{ data: T; etag: string; source: ServerCacheSource } | null> {
   const state = getRuntimeState();
+  try {
+    const docId = getFirestoreJsonDocId(pathname);
+    const firestoreUrl = getFirestoreDocUrl('settings', docId);
+    const res = await fetch(firestoreUrl, {
+      method: 'GET',
+      signal: AbortSignal.timeout(4500),
+    });
+    if (res.ok) {
+      const json: any = await res.json();
+      const rawPayload = json?.fields?.payloadJson?.stringValue;
+      if (rawPayload) {
+        const data = JSON.parse(rawPayload) as T;
+        const etag = String(json?.fields?.etag?.stringValue || `"fs-${Date.now()}"`);
+        const sha1 = String(json?.fields?.sha1?.stringValue || computeUrlSha1(rawPayload));
+        state.jsonCache.set(pathname, {
+          data,
+          etag,
+          cachedAt: Number(json?.fields?.cachedAt?.integerValue || Date.now()),
+          sha1,
+        });
+        state.lastFirestoreJsonSyncSha1.set(pathname, sha1);
+        writeTmpFileAtomic(
+          path.join(SERVER_CACHE_TMP_JSON_DIR, `${getJsonCacheSlug(pathname)}.json`),
+          JSON.stringify({ pathname, etag, sha1, cachedAt: Date.now(), data })
+        );
+        return { data: structuredClone(data), etag, source: 'firestore-cache' };
+      }
+    }
+  } catch {
+    // Caller falls back to other layers
+  }
+  return null;
+}
+
+export async function readJsonFromServerCache<T>(
+  pathname: string,
+  options?: { preferFirestore?: boolean }
+): Promise<{ data: T; etag: string; source: ServerCacheSource } | null> {
+  const state = getRuntimeState();
+
+  // When cross-lambda freshness is required (e.g. encrypted Secret Lock vault), read Firestore first
+  if (options?.preferFirestore) {
+    const fresh = await fetchJsonFromFirestoreL3<T>(pathname);
+    if (fresh) return fresh;
+  }
 
   // 1. L1 Memory Cache
   const mem = state.jsonCache.get(pathname);
@@ -408,36 +465,8 @@ export async function readJsonFromServerCache<T>(
   }
 
   // 3. L3 Cloud Firestore Server Cache
-  try {
-    const docId = getFirestoreJsonDocId(pathname);
-    const firestoreUrl = getFirestoreDocUrl('settings', docId);
-    const res = await fetch(firestoreUrl, {
-      method: 'GET',
-      signal: AbortSignal.timeout(4500),
-    });
-    if (res.ok) {
-      const json: any = await res.json();
-      const rawPayload = json?.fields?.payloadJson?.stringValue;
-      if (rawPayload) {
-        const data = JSON.parse(rawPayload) as T;
-        const etag = String(json?.fields?.etag?.stringValue || `"fs-${Date.now()}"`);
-        const sha1 = String(json?.fields?.sha1?.stringValue || computeUrlSha1(rawPayload));
-        state.jsonCache.set(pathname, {
-          data,
-          etag,
-          cachedAt: Number(json?.fields?.cachedAt?.integerValue || Date.now()),
-          sha1,
-        });
-        state.lastFirestoreJsonSyncSha1.set(pathname, sha1);
-        writeTmpFileAtomic(
-          path.join(SERVER_CACHE_TMP_JSON_DIR, `${getJsonCacheSlug(pathname)}.json`),
-          JSON.stringify({ pathname, etag, sha1, cachedAt: Date.now(), data })
-        );
-        return { data: structuredClone(data), etag, source: 'firestore-cache' };
-      }
-    }
-  } catch {
-    // Continue to caller's seed fallback
+  if (!options?.preferFirestore) {
+    return fetchJsonFromFirestoreL3<T>(pathname);
   }
 
   return null;

@@ -56,10 +56,12 @@ import {
   clearPendingTotpSecret,
   compressUploadedImageFile,
   computeTotpRemainingSeconds,
+  decryptVaultPayload,
   deleteLocalVideoFile,
   destroyStoredVault,
   downloadVaultMediaItem,
   extractSocialPostMedia,
+  fetchBackendEncryptedVault,
   getCachedMediaObjectUrl,
   getLocalVideoObjectUrl,
   getTotpClockOffsetMs,
@@ -72,12 +74,18 @@ import {
   isSafeRasterDataUrl,
   isSocialCdnNeedingProxy,
   isSocialCdnProxyEligible,
+  isVaultBackendMigrated,
+  isVaultLocalDirty,
   loadEncryptedVault,
+  mergeVaultItems,
   parseSocialSourceUrl,
   revokeAllVaultObjectUrls,
   sanitizeExternalUrl,
+  saveBackendEncryptedVault,
   saveEncryptedVault,
   saveLocalVideoFile,
+  setVaultBackendMigrated,
+  setVaultLocalDirty,
   warmSecretVaultMediaCache,
 } from '../lib/secretVault';
 
@@ -2009,21 +2017,65 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
   const autoRefreshedIdsRef = useRef<Set<string>>(new Set());
   const itemsRef = useRef<SecretVaultItem[]>(items);
   itemsRef.current = items;
+  const vaultTokenRef = useRef<string | null>(null);
   const inactivityRef = useRef<number | null>(null);
+
+  const showToast = useCallback((text: string, tone: 'ok' | 'warn' | 'err' = 'ok') => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    setToastMessage({ text, tone });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+    }, 3200);
+  }, []);
 
   const persistItems = useCallback(
     async (nextItems: SecretVaultItem[]) => {
+      const updatedAt = new Date().toISOString();
+      const payload = {
+        version: 1 as const,
+        totpSecret: totpSecret || 'server-managed',
+        items: nextItems,
+        updatedAt,
+      };
       setItems(nextItems);
-      if (totpSecret) {
-        await saveEncryptedVault(sessionMaterial, {
-          version: 1,
-          totpSecret,
-          items: nextItems,
-          updatedAt: new Date().toISOString(),
-        });
+
+      // Always keep an encrypted local copy in sync
+      await saveEncryptedVault(sessionMaterial, payload);
+
+      // Automatically lock & persist to backend whenever Secret Lock session is unlocked
+      const token = vaultTokenRef.current;
+      if (token) {
+        const res = await saveBackendEncryptedVault(token, sessionMaterial, payload);
+        if (res.ok === true) {
+          setVaultBackendMigrated(true);
+          setVaultLocalDirty(false);
+          if (res.strippedInlineImages > 0) {
+            showToast(
+              'Link & metadata tersimpan aman di backend. Gambar unggahan besar hanya disimpan lokal.',
+              'warn'
+            );
+          } else if (!res.persistedToCloud) {
+            setVaultLocalDirty(true);
+            showToast(
+              'Tersimpan di server sementara. Sinkronisasi cloud akan dicoba ulang saat login berikutnya.',
+              'warn'
+            );
+          }
+        } else {
+          const fail = res as Extract<typeof res, { ok: false }>;
+          setVaultLocalDirty(true);
+          if (fail.code === 'VAULT_LOCKED' || fail.statusCode === 401) {
+            vaultTokenRef.current = null;
+            showToast('Sesi Secret Lock kedaluwarsa. Masuk ulang untuk menyinkronkan ke server.', 'err');
+          } else {
+            showToast(fail.error || 'Gagal menyinkronkan ke backend.', 'err');
+          }
+        }
+      } else {
+        setVaultLocalDirty(true);
       }
     },
-    [sessionMaterial, totpSecret]
+    [sessionMaterial, totpSecret, showToast]
   );
 
   // Refresh an existing vault item's media if legacy or expired CDN link
@@ -2149,16 +2201,9 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
       if (leaveExitTimerRef.current) window.clearTimeout(leaveExitTimerRef.current);
       if (extractDebounceRef.current) window.clearTimeout(extractDebounceRef.current);
       extractAbortRef.current?.abort();
+      vaultTokenRef.current = null;
       revokeAllVaultObjectUrls();
     };
-  }, []);
-
-  const showToast = useCallback((text: string, tone: 'ok' | 'warn' | 'err' = 'ok') => {
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    setToastMessage({ text, tone });
-    toastTimerRef.current = window.setTimeout(() => {
-      setToastMessage(null);
-    }, 3200);
   }, []);
 
   const handleDownloadMedia = useCallback(
@@ -2216,6 +2261,7 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
 
     const triggerExitToContact = () => {
       clearLeaveTimer();
+      vaultTokenRef.current = null;
       revokeAllVaultObjectUrls();
       onExit();
       try {
@@ -2266,6 +2312,7 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
     const resetTimer = () => {
       if (inactivityRef.current) window.clearTimeout(inactivityRef.current);
       inactivityRef.current = window.setTimeout(() => {
+        vaultTokenRef.current = null;
         onExit();
       }, 10 * 60 * 1000);
     };
@@ -2448,16 +2495,89 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
         return;
       }
 
-      // Ensure local encrypted vault envelope exists (strictly for encrypted vault items)
-      const existing = await loadEncryptedVault(sessionMaterial);
-      if (!existing) {
-        await saveEncryptedVault(sessionMaterial, {
-          version: 1,
-          totpSecret: 'server-managed',
-          items: itemsRef.current,
-          updatedAt: new Date().toISOString(),
-        });
+      // Store short-lived vault access Bearer token strictly in React memory (never localStorage/sessionStorage)
+      const issuedVaultToken = typeof data.vaultToken === 'string' && data.vaultToken ? data.vaultToken : null;
+      vaultTokenRef.current = issuedVaultToken;
+
+      const localVault = await loadEncryptedVault(sessionMaterial);
+      const localItems = localVault?.items || [];
+      let resolvedItems = localItems;
+
+      if (issuedVaultToken) {
+        const remoteResp = await fetchBackendEncryptedVault(issuedVaultToken);
+        if (remoteResp.ok === true) {
+          const remoteDecrypted = remoteResp.envelope
+            ? await decryptVaultPayload(sessionMaterial, remoteResp.envelope)
+            : null;
+          const remoteItems = remoteDecrypted?.items || null;
+          const alreadyMigrated = isVaultBackendMigrated();
+          const hasDirtyLocal = isVaultLocalDirty();
+
+          if (remoteItems !== null) {
+            if (hasDirtyLocal) {
+              // Offline edit/delete occurred locally before re-login: prefer local and push upstream
+              resolvedItems = localItems;
+              const pushed = await saveBackendEncryptedVault(issuedVaultToken, sessionMaterial, {
+                version: 1,
+                totpSecret: 'server-managed',
+                items: resolvedItems,
+                updatedAt: new Date().toISOString(),
+              });
+              if (pushed.ok === true && pushed.persistedToCloud) {
+                setVaultLocalDirty(false);
+              }
+            } else if (!alreadyMigrated && localItems.length > 0) {
+              // First-time migration on this browser: union-merge so zero pre-existing links are lost
+              resolvedItems = mergeVaultItems(remoteItems, localItems);
+              if (resolvedItems.length !== remoteItems.length) {
+                const pushed = await saveBackendEncryptedVault(issuedVaultToken, sessionMaterial, {
+                  version: 1,
+                  totpSecret: 'server-managed',
+                  items: resolvedItems,
+                  updatedAt: new Date().toISOString(),
+                });
+                if (pushed.ok === true && pushed.persistedToCloud) {
+                  setVaultLocalDirty(false);
+                }
+              }
+            } else {
+              // Backend is authoritative — preserves deletions & changes across devices/accounts
+              resolvedItems = remoteItems;
+            }
+            setVaultBackendMigrated(true);
+          } else if (localItems.length > 0) {
+            // Backend is empty while this browser already has saved links: auto-migrate up to backend
+            resolvedItems = localItems;
+            const pushed = await saveBackendEncryptedVault(issuedVaultToken, sessionMaterial, {
+              version: 1,
+              totpSecret: 'server-managed',
+              items: resolvedItems,
+              updatedAt: new Date().toISOString(),
+            });
+            if (pushed.ok === true && pushed.persistedToCloud) {
+              setVaultBackendMigrated(true);
+              setVaultLocalDirty(false);
+              showToast(`${resolvedItems.length} link berhasil diamankan otomatis ke backend.`, 'ok');
+            } else {
+              setVaultLocalDirty(true);
+            }
+          } else {
+            setVaultBackendMigrated(true);
+            setVaultLocalDirty(false);
+          }
+        } else {
+          showToast('Tidak dapat memuat sinkronisasi backend. Menampilkan cache lokal sementara.', 'warn');
+        }
       }
+
+      setItems(resolvedItems);
+      setFailedVideoIds(new Set(resolvedItems.filter((it) => it.videoFailed).map((it) => it.id)));
+      await saveEncryptedVault(sessionMaterial, {
+        version: 1,
+        totpSecret: 'server-managed',
+        items: resolvedItems,
+        updatedAt: new Date().toISOString(),
+      });
       clearPendingTotpSecret();
 
       if (data.method === 'backup') {
@@ -2901,6 +3021,7 @@ export default function SecretLockVault({ sessionMaterial, onExit }: SecretLockV
   };
 
   const handleResetVault = () => {
+    vaultTokenRef.current = null;
     destroyStoredVault();
     setItems([]);
     setConfirmReset(false);

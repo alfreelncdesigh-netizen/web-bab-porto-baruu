@@ -48,7 +48,7 @@ export interface SecretVaultPayload {
   updatedAt: string;
 }
 
-interface EncryptedEnvelope {
+export interface EncryptedEnvelope {
   v: 1;
   s: string; // base64 PBKDF2 salt
   iv: string; // base64 AES-GCM IV
@@ -58,6 +58,9 @@ interface EncryptedEnvelope {
 const VAULT_STORAGE_KEY = '__sl_v1_blob';
 const VAULT_LINKS_STORAGE_KEY = '__sl_v1_links';
 const VAULT_PENDING_TOTP_KEY = '__sl_v1_pending_totp';
+const VAULT_BACKEND_MIGRATED_KEY = '__sl_v1_backend_migrated';
+const VAULT_LOCAL_DIRTY_KEY = '__sl_v1_local_dirty';
+const VAULT_BACKEND_MAX_ENVELOPE_BYTES = 650_000;
 const VAULT_MEDIA_CACHE_NAME = 'secret-lock-media-v1';
 const MAX_CACHED_MEDIA_ENTRIES = 120;
 const MAX_CACHE_FILE_BYTES = 30 * 1024 * 1024; // 30 MB per media file
@@ -269,10 +272,228 @@ export function destroyStoredVault(): void {
     window.localStorage.removeItem(VAULT_STORAGE_KEY);
     window.localStorage.removeItem(VAULT_LINKS_STORAGE_KEY);
     window.localStorage.removeItem(VAULT_PENDING_TOTP_KEY);
+    window.localStorage.removeItem(VAULT_BACKEND_MIGRATED_KEY);
+    window.localStorage.removeItem(VAULT_LOCAL_DIRTY_KEY);
   } catch {}
   revokeAllVaultObjectUrls();
   void clearSecretVaultMediaCache();
   void clearLocalVideoStore();
+}
+
+// ---------- Zero-Knowledge Encrypted Backend Vault Sync ----------
+
+export function isVaultBackendMigrated(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(VAULT_BACKEND_MIGRATED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setVaultBackendMigrated(migrated = true): void {
+  try {
+    if (migrated) {
+      window.localStorage.setItem(VAULT_BACKEND_MIGRATED_KEY, '1');
+    } else {
+      window.localStorage.removeItem(VAULT_BACKEND_MIGRATED_KEY);
+    }
+  } catch {}
+}
+
+export function isVaultLocalDirty(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(VAULT_LOCAL_DIRTY_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setVaultLocalDirty(dirty: boolean): void {
+  try {
+    if (dirty) {
+      window.localStorage.setItem(VAULT_LOCAL_DIRTY_KEY, '1');
+    } else {
+      window.localStorage.removeItem(VAULT_LOCAL_DIRTY_KEY);
+    }
+  } catch {}
+}
+
+export async function encryptVaultPayload(
+  material: string,
+  payload: SecretVaultPayload
+): Promise<EncryptedEnvelope> {
+  const serialized = await encryptJsonEnvelope(material, payload);
+  return JSON.parse(serialized) as EncryptedEnvelope;
+}
+
+export async function decryptVaultPayload(
+  material: string,
+  envelope: EncryptedEnvelope | null | undefined
+): Promise<SecretVaultPayload | null> {
+  if (!envelope || envelope.v !== 1 || !envelope.s || !envelope.iv || !envelope.ct) return null;
+  const parsed = await decryptJsonEnvelope<SecretVaultPayload>(material, JSON.stringify(envelope));
+  if (!parsed || !Array.isArray(parsed.items)) return null;
+  return {
+    version: 1,
+    totpSecret: typeof parsed.totpSecret === 'string' ? parsed.totpSecret : 'server-managed',
+    items: parsed.items,
+    updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+  };
+}
+
+function stripLargeInlineImagesForBackend(payload: SecretVaultPayload): {
+  payload: SecretVaultPayload;
+  strippedCount: number;
+} {
+  let strippedCount = 0;
+  const cleanItems: SecretVaultItem[] = payload.items.map((it) => {
+    const keepUrl = (u: string) => {
+      if (isSafeRasterDataUrl(u) && u.length > 2_000) {
+        strippedCount += 1;
+        return false;
+      }
+      return true;
+    };
+
+    const nextMedia = Array.isArray(it.media)
+      ? it.media
+          .filter((m) => keepUrl(m.url))
+          .map((m) =>
+            m.poster && isSafeRasterDataUrl(m.poster) && m.poster.length > 2_000
+              ? { ...m, poster: undefined }
+              : m
+          )
+      : undefined;
+    const nextImageUrls = Array.isArray(it.imageUrls) ? it.imageUrls.filter(keepUrl) : undefined;
+    const nextImageUrl =
+      it.imageUrl && isSafeRasterDataUrl(it.imageUrl) && it.imageUrl.length > 2_000
+        ? (nextMedia?.[0]?.url || nextImageUrls?.[0] || '')
+        : it.imageUrl;
+
+    return {
+      ...it,
+      imageUrl: nextImageUrl,
+      ...(nextImageUrls ? { imageUrls: nextImageUrls } : {}),
+      ...(nextMedia ? { media: nextMedia } : {}),
+    };
+  });
+
+  return {
+    payload: {
+      ...payload,
+      items: cleanItems,
+    },
+    strippedCount,
+  };
+}
+
+export function mergeVaultItems(
+  primaryItems: SecretVaultItem[],
+  secondaryItems: SecretVaultItem[]
+): SecretVaultItem[] {
+  const seenIds = new Set<string>();
+  const merged: SecretVaultItem[] = [];
+  for (const item of primaryItems) {
+    if (!item?.id || seenIds.has(item.id)) continue;
+    seenIds.add(item.id);
+    merged.push(item);
+  }
+  for (const item of secondaryItems) {
+    if (!item?.id || seenIds.has(item.id)) continue;
+    seenIds.add(item.id);
+    merged.push(item);
+  }
+  return merged;
+}
+
+export async function fetchBackendEncryptedVault(vaultToken: string): Promise<
+  | { ok: true; envelope: EncryptedEnvelope | null; updatedAt: string | null; rev: number }
+  | { ok: false; statusCode: number; code?: string; error: string }
+> {
+  try {
+    const resp = await fetch('/api/otp/vault', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${vaultToken}`,
+        Accept: 'application/json',
+      },
+      cache: 'no-store',
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      return {
+        ok: false,
+        statusCode: resp.status,
+        code: data?.code,
+        error: data?.error || 'Gagal memuat vault terenkripsi dari server.',
+      };
+    }
+    return {
+      ok: true,
+      envelope: (data.envelope as EncryptedEnvelope | null) ?? null,
+      updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : null,
+      rev: typeof data.rev === 'number' ? data.rev : 0,
+    };
+  } catch {
+    return {
+      ok: false,
+      statusCode: 0,
+      error: 'Tidak dapat terhubung ke server untuk memuat vault.',
+    };
+  }
+}
+
+export async function saveBackendEncryptedVault(
+  vaultToken: string,
+  material: string,
+  payload: SecretVaultPayload
+): Promise<
+  | { ok: true; updatedAt: string; rev: number; persistedToCloud: boolean; strippedInlineImages: number }
+  | { ok: false; statusCode: number; code?: string; error: string }
+> {
+  try {
+    let strippedInlineImages = 0;
+    let envelope = await encryptVaultPayload(material, payload);
+
+    if (JSON.stringify(envelope).length > VAULT_BACKEND_MAX_ENVELOPE_BYTES) {
+      const trimmed = stripLargeInlineImagesForBackend(payload);
+      strippedInlineImages = trimmed.strippedCount;
+      envelope = await encryptVaultPayload(material, trimmed.payload);
+    }
+
+    const resp = await fetch('/api/otp/vault', {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${vaultToken}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ envelope }),
+      cache: 'no-store',
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      return {
+        ok: false,
+        statusCode: resp.status,
+        code: data?.code,
+        error: data?.error || 'Gagal menyimpan vault terenkripsi ke server.',
+      };
+    }
+    return {
+      ok: true,
+      updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString(),
+      rev: typeof data.rev === 'number' ? data.rev : 1,
+      persistedToCloud: Boolean(data.persistedToCloud),
+      strippedInlineImages,
+    };
+  } catch {
+    return {
+      ok: false,
+      statusCode: 0,
+      error: 'Tidak dapat terhubung ke server saat menyimpan vault.',
+    };
+  }
 }
 
 // ---------- RFC 6238 TOTP (HMAC-SHA1, 6 digits, 30s period) via Web Crypto ----------

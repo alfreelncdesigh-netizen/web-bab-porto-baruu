@@ -4,7 +4,11 @@ import os from 'os';
 import path from 'path';
 import speakeasy from 'speakeasy';
 import QRCode from 'qrcode';
-import { readJsonFromServerCache, syncJsonToServerCache } from './serverCache.js';
+import {
+  readJsonFromServerCache,
+  syncJsonToServerCache,
+  syncJsonToServerCacheWithStatus,
+} from './serverCache.js';
 
 export const OTP_ISSUER = 'Portofolio';
 export const OTP_LABEL = 'SecretLock';
@@ -16,15 +20,40 @@ export const BACKUP_CODE_COUNT = 8;
 
 const BACKUP_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const OTP_STATE_CACHE_KEY = 'secret-lock-otp-meta.json';
+const VAULT_ENC_CACHE_KEY = 'secret-lock-vault-enc.json';
 const OTP_TMP_DIR = path.join(os.tmpdir(), 'alfreelnc-otp-state');
 const OTP_TMP_FILE = path.join(OTP_TMP_DIR, 'otp-meta.json');
+const VAULT_ENC_TMP_FILE = path.join(OTP_TMP_DIR, 'vault-enc.json');
 const MAX_VERIFY_ATTEMPTS = 5;
 const LOCKOUT_MS = 30_000;
 const SETUP_TOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const VAULT_TOKEN_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+const MAX_VAULT_ENVELOPE_BYTES = 700_000; // safely under Firestore 1 MiB cap
 
-// Ephemeral HMAC key for short-lived /setup-otp unlock tokens (never persisted or logged)
-const EPHEMERAL_SIGNING_KEY =
-  (process.env.OTP_SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
+// Fallback random key generated once per cold start only when no env secret is configured
+const FALLBACK_RANDOM_SIGNING_KEY = crypto.randomBytes(32).toString('hex');
+
+/**
+ * Derives a consistent HMAC signing key across serverless lambda instances when
+ * OTP_SESSION_SECRET or TOTP_SECRET / TOTP_SECRET_BASE32 is configured in env.
+ * Never logs or exposes the derived key.
+ */
+function getTokenSigningKey(): string {
+  const explicit = stripSurroundingQuotes(process.env.OTP_SESSION_SECRET);
+  if (explicit.length >= 16) return explicit;
+
+  const baseSecret =
+    normalizeBase32Secret(process.env.TOTP_SECRET) ||
+    normalizeBase32Secret(process.env.TOTP_SECRET_BASE32);
+  if (baseSecret.length >= 16) {
+    return crypto
+      .createHmac('sha256', baseSecret)
+      .update('alfreelnc:secret-lock-session-signing:v1')
+      .digest('hex');
+  }
+
+  return FALLBACK_RANDOM_SIGNING_KEY;
+}
 
 interface StoredBackupCodeHash {
   id: string;
@@ -329,32 +358,231 @@ export async function generateAndStoreBackupCodes(): Promise<{
   };
 }
 
-// ---------- Short-lived HMAC Setup Unlock Token ----------
+// ---------- Short-lived HMAC Session Tokens (setup + vault access) ----------
 
-export function createSetupSessionToken(): { token: string; expiresAt: number } {
-  const expiresAt = Date.now() + SETUP_TOKEN_TTL_MS;
-  const payload = Buffer.from(JSON.stringify({ scope: 'otp-setup', exp: expiresAt })).toString('base64url');
-  const sig = crypto.createHmac('sha256', EPHEMERAL_SIGNING_KEY).update(payload).digest('base64url');
+function createScopedToken(scope: 'otp-setup' | 'vault-access', ttlMs: number): {
+  token: string;
+  expiresAt: number;
+} {
+  const expiresAt = Date.now() + ttlMs;
+  const payload = Buffer.from(JSON.stringify({ scope, exp: expiresAt })).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getTokenSigningKey())
+    .update(payload)
+    .digest('base64url');
   return { token: `${payload}.${sig}`, expiresAt };
 }
 
-export function verifySetupSessionToken(rawToken?: string | null): boolean {
+function verifyScopedToken(
+  expectedScope: 'otp-setup' | 'vault-access',
+  rawToken?: string | null
+): boolean {
   if (!rawToken) return false;
   const token = rawToken.replace(/^Bearer\s+/i, '').trim();
   const parts = token.split('.');
   if (parts.length !== 2) return false;
   const [payload, sig] = parts;
   const expectedSig = crypto
-    .createHmac('sha256', EPHEMERAL_SIGNING_KEY)
+    .createHmac('sha256', getTokenSigningKey())
     .update(payload)
     .digest('base64url');
   if (!timingSafeStringEqual(sig, expectedSig)) return false;
   try {
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
-    return parsed?.scope === 'otp-setup' && typeof parsed?.exp === 'number' && Date.now() < parsed.exp;
+    return (
+      parsed?.scope === expectedScope &&
+      typeof parsed?.exp === 'number' &&
+      Date.now() < parsed.exp
+    );
   } catch {
     return false;
   }
+}
+
+export function createSetupSessionToken(): { token: string; expiresAt: number } {
+  return createScopedToken('otp-setup', SETUP_TOKEN_TTL_MS);
+}
+
+export function verifySetupSessionToken(rawToken?: string | null): boolean {
+  return verifyScopedToken('otp-setup', rawToken);
+}
+
+export function createVaultSessionToken(): { token: string; expiresAt: number } {
+  return createScopedToken('vault-access', VAULT_TOKEN_TTL_MS);
+}
+
+export function verifyVaultSessionToken(rawToken?: string | null): boolean {
+  return verifyScopedToken('vault-access', rawToken);
+}
+
+// ---------- Persistent Encrypted Secret Lock Vault (Zero-Knowledge Ciphertext Only) ----------
+
+export interface StoredVaultEnvelope {
+  v: 1;
+  s: string; // base64 PBKDF2 salt
+  iv: string; // base64 AES-GCM IV
+  ct: string; // base64 AES-GCM ciphertext
+}
+
+export interface StoredEncryptedVaultRecord {
+  version: 1;
+  envelope: StoredVaultEnvelope;
+  updatedAt: string;
+  rev: number;
+}
+
+const STRICT_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+
+function validateEncryptedEnvelope(input: unknown):
+  | { ok: true; envelope: StoredVaultEnvelope }
+  | { ok: false; error: string } {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { ok: false, error: 'Format envelope terenkripsi tidak valid.' };
+  }
+  const obj = input as Record<string, unknown>;
+  if (obj.v !== 1) {
+    return { ok: false, error: 'Versi enkripsi tidak didukung.' };
+  }
+
+  const s = typeof obj.s === 'string' ? obj.s.trim() : '';
+  const iv = typeof obj.iv === 'string' ? obj.iv.trim() : '';
+  const ct = typeof obj.ct === 'string' ? obj.ct.trim() : '';
+
+  if (!s || !iv || !ct) {
+    return { ok: false, error: 'Data terenkripsi tidak lengkap.' };
+  }
+  if (!STRICT_BASE64_RE.test(s) || !STRICT_BASE64_RE.test(iv) || !STRICT_BASE64_RE.test(ct)) {
+    return { ok: false, error: 'Encoding data terenkripsi tidak valid.' };
+  }
+
+  const saltLen = Buffer.from(s, 'base64').length;
+  const ivLen = Buffer.from(iv, 'base64').length;
+  const ctLen = Buffer.from(ct, 'base64').length;
+
+  if (saltLen < 8 || saltLen > 64 || ivLen < 12 || ivLen > 16 || ctLen < 16) {
+    return { ok: false, error: 'Parameter kriptografi tidak valid.' };
+  }
+
+  // Strictly retain ONLY ciphertext fields — never accept or persist plaintext properties
+  return {
+    ok: true,
+    envelope: { v: 1, s, iv, ct },
+  };
+}
+
+function readTmpEncryptedVault(): StoredEncryptedVaultRecord | null {
+  try {
+    if (!fs.existsSync(VAULT_ENC_TMP_FILE)) return null;
+    const parsed = JSON.parse(fs.readFileSync(VAULT_ENC_TMP_FILE, 'utf-8')) as StoredEncryptedVaultRecord;
+    if (!parsed || !parsed.envelope) return null;
+    const check = validateEncryptedEnvelope(parsed.envelope);
+    if (check.ok === false) return null;
+    return {
+      version: 1,
+      envelope: check.envelope,
+      updatedAt: String(parsed.updatedAt || new Date().toISOString()),
+      rev: typeof parsed.rev === 'number' && Number.isFinite(parsed.rev) ? parsed.rev : 1,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeTmpEncryptedVault(record: StoredEncryptedVaultRecord): void {
+  try {
+    fs.mkdirSync(OTP_TMP_DIR, { recursive: true });
+    const tmpPath = `${VAULT_ENC_TMP_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(record), 'utf-8');
+    fs.renameSync(tmpPath, VAULT_ENC_TMP_FILE);
+  } catch {
+    // Non-fatal /tmp error
+  }
+}
+
+export async function readEncryptedVaultFromBackend(): Promise<StoredEncryptedVaultRecord | null> {
+  const cached = await readJsonFromServerCache<StoredEncryptedVaultRecord>(VAULT_ENC_CACHE_KEY, {
+    preferFirestore: true,
+  });
+  if (cached?.data?.envelope) {
+    const check = validateEncryptedEnvelope(cached.data.envelope);
+    if (check.ok === true) {
+      return {
+        version: 1,
+        envelope: check.envelope,
+        updatedAt: String(cached.data.updatedAt || new Date().toISOString()),
+        rev:
+          typeof cached.data.rev === 'number' && Number.isFinite(cached.data.rev)
+            ? cached.data.rev
+            : 1,
+      };
+    }
+  }
+  return readTmpEncryptedVault();
+}
+
+export async function saveEncryptedVaultToBackend(rawEnvelope: unknown): Promise<
+  | { ok: true; updatedAt: string; rev: number; persistedToCloud: boolean }
+  | { ok: false; statusCode: number; code: string; error: string }
+> {
+  const check = validateEncryptedEnvelope(rawEnvelope);
+  if (check.ok === false) {
+    const fail = check as Extract<typeof check, { ok: false }>;
+    return {
+      ok: false,
+      statusCode: 400,
+      code: 'INVALID_ENVELOPE',
+      error: fail.error,
+    };
+  }
+
+  const prev = await readEncryptedVaultFromBackend();
+  const nextRev = (prev?.rev || 0) + 1;
+  const updatedAt = new Date().toISOString();
+  const record: StoredEncryptedVaultRecord = {
+    version: 1,
+    envelope: check.envelope,
+    updatedAt,
+    rev: nextRev,
+  };
+
+  const serializedBytes = Buffer.byteLength(JSON.stringify(record), 'utf-8');
+  if (serializedBytes > MAX_VAULT_ENVELOPE_BYTES) {
+    return {
+      ok: false,
+      statusCode: 413,
+      code: 'VAULT_TOO_LARGE',
+      error: 'Ukuran data terenkripsi melebihi batas penyimpanan server (700 KB).',
+    };
+  }
+
+  writeTmpEncryptedVault(record);
+  const etag = `"slv-${crypto.createHash('sha1').update(check.envelope.ct).digest('hex').slice(0, 12)}-${nextRev}"`;
+  const syncResult = await syncJsonToServerCacheWithStatus(VAULT_ENC_CACHE_KEY, record, etag, {
+    awaitFirestore: true,
+  });
+
+  if (syncResult.skippedTooLarge) {
+    return {
+      ok: false,
+      statusCode: 413,
+      code: 'VAULT_TOO_LARGE',
+      error: 'Ukuran data terenkripsi melebihi batas penyimpanan cloud.',
+    };
+  }
+
+  console.info('[VAULT_SYNC] Vault terenkripsi diperbarui di backend.', {
+    at: updatedAt,
+    rev: nextRev,
+    sizeBytes: serializedBytes,
+    persistedToCloud: syncResult.firestoreSynced,
+  });
+
+  return {
+    ok: true,
+    updatedAt,
+    rev: nextRev,
+    persistedToCloud: syncResult.firestoreSynced,
+  };
 }
 
 export function verifyAdminSetupPassword(candidate: string): boolean {
