@@ -68,7 +68,7 @@ export default function Stats({
   isAdmin?: boolean;
   isFullView?: boolean;
 }) {
-  const { t } = useLanguage();
+  const { t, translateDynamic } = useLanguage();
   const statsRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
   const [showCharts, setShowCharts] = useState(false);
@@ -550,7 +550,7 @@ export default function Stats({
                 aria-expanded={showCharts}
               >
                 <BarChart3 className="w-4 h-4 text-blue-500 shrink-0" />
-                <span>{showCharts ? 'Sembunyikan Rincian Diagram' : 'Lihat Detail Diagram / Statistik'}</span>
+                <span>{translateDynamic(showCharts ? 'Sembunyikan Rincian Diagram' : 'Lihat Detail Diagram / Statistik')}</span>
                 <ChevronDown className={`w-4 h-4 text-zinc-400 transition-transform duration-200 ${showCharts ? 'rotate-180' : ''}`} />
               </button>
             </motion.div>

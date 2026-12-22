@@ -18,7 +18,7 @@ interface HeaderProps {
  currentView: string;
 }
 
-const SHOW_CREATIVE_HUB_MENU = false;
+export const SHOW_CREATIVE_HUB_MENU = false;
 
 export default function Header({ setView, currentView }: HeaderProps) {
  const [settings, setSettings] = useState<SiteSettings>(() => getStoredSettings());
@@ -855,11 +855,8 @@ export default function Header({ setView, currentView }: HeaderProps) {
          <GoogleGIcon className="w-5 h-5 shrink-0" />
          <div>
           <h3 className="text-xs sm:text-sm font-extrabold text-black dark:text-white tracking-tight">
-           Pencarian Cepat Insight & Pertanyaan Desain
+           {translateDynamic('Pencarian Cepat Insight & Pertanyaan Desain')}
           </h3>
-          <p className="text-[10.5px] sm:text-[11px] text-zinc-500 dark:text-zinc-400">
-           Pilih topik atau pertanyaan di bawah untuk membuka jawaban di Halaman Insight Khusus.
-          </p>
          </div>
         </div>
         <button
@@ -873,9 +870,6 @@ export default function Header({ setView, currentView }: HeaderProps) {
 
        {/* Preset Topic Buttons */}
        <div className="mb-4">
-        <span className="block text-[10px] font-mono uppercase font-bold text-zinc-400 dark:text-zinc-500 mb-2 tracking-wider">
-         {translateDynamic('Topik Kurasi Populer:')}
-        </span>
         <div className="flex flex-wrap gap-1.5 sm:gap-2">
          {['Tren Warna', 'Tren Desain', 'Tips Branding', 'Jasa & Order'].map((cat) => (
           <button
@@ -892,9 +886,6 @@ export default function Header({ setView, currentView }: HeaderProps) {
 
        {/* List of Curated Questions */}
        <div>
-        <span className="block text-[10px] font-mono uppercase font-bold text-zinc-400 dark:text-zinc-500 mb-2 tracking-wider">
-         {translateDynamic('Pertanyaan Umum (Klik untuk Membuka Jawaban):')}
-        </span>
         <div className="max-h-[240px] sm:max-h-[280px] overflow-y-auto space-y-1.5 pr-1 no-scrollbar">
          {insightItems.slice(0, 8).map((qItem) => (
           <button

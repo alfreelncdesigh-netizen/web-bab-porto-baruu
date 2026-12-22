@@ -1,11 +1,10 @@
 import { useLanguage } from '../contexts/LanguageContext';
 import { ArrowUp } from 'lucide-react';
 import BrandLogo from './BrandLogo';
-
-const SHOW_CREATIVE_HUB_LINK = false;
+import { SHOW_CREATIVE_HUB_MENU } from './Header';
 
 export default function Footer() {
-  const { t } = useLanguage();
+  const { t, translateDynamic } = useLanguage();
   const currentYear = new Date().getFullYear();
 
   const scrollToSection = (e: React.MouseEvent, sectionId: string) => {
@@ -43,10 +42,10 @@ export default function Footer() {
 
             <div className="text-xs text-zinc-600 dark:text-zinc-400 font-normal leading-[1.75] max-w-sm space-y-1.5">
               <span className="block font-semibold text-zinc-800 dark:text-zinc-200">
-                Undang-Undang Perlindungan Hak Cipta
+                {translateDynamic('Undang-Undang Perlindungan Hak Cipta')}
               </span>
               <p className="text-zinc-500 dark:text-zinc-400 text-left leading-[1.75]">
-                Seluruh konten, desain, dan materi pada situs ini dilindungi oleh UU No. 28 Tahun 2014 tentang Hak Cipta. Dilarang menjiplak, memperbanyak, atau mendistribusikan karya tanpa izin tertulis dari ALFREELNC.
+                {translateDynamic('Seluruh konten, desain, dan materi pada situs ini dilindungi oleh UU No. 28 Tahun 2014 tentang Hak Cipta. Dilarang menjiplak, memperbanyak, atau mendistribusikan karya tanpa izin tertulis dari ALFREELNC.')}
               </p>
             </div>
           </div>
@@ -54,7 +53,7 @@ export default function Footer() {
           {/* Column 2: Quick Links (3 cols on Desktop) */}
           <div className="col-span-1 md:col-span-3 flex flex-col gap-3">
             <h4 className="text-[11px] font-mono font-bold uppercase tracking-widest text-zinc-950 dark:text-white">
-              Pintasan Web
+              {translateDynamic('Pintasan Web')}
             </h4>
             <nav className="grid grid-cols-2 gap-x-4 gap-y-2 pt-0.5">
               <button 
@@ -62,28 +61,28 @@ export default function Footer() {
                 onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'home' } }))} 
                 className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
               >
-                Beranda
+                {t('nav.home')}
               </button>
               <button 
                 type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'portfolio' } }))} 
                 className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
               >
-                Karya
+                {t('nav.portfolio')}
               </button>
               <button 
                 type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'store' } }))} 
                 className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
               >
-                Order
+                {t('nav.store')}
               </button>
               <button 
                 type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'experience' } }))} 
                 className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
               >
-                Pengalaman
+                {t('nav.experience')}
               </button>
               <button 
                 type="button"
@@ -92,58 +91,60 @@ export default function Footer() {
                 }} 
                 className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
               >
-                Tanya Jawab
+                {t('nav.insight')}
               </button>
               <button 
                 type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'cv' } }))} 
                 className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
               >
-                CV &amp; Detail
+                {t('nav.cv')}
               </button>
-              {SHOW_CREATIVE_HUB_LINK && (
-              <button 
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'creative-hub' } }))} 
-                className="text-xs sm:text-[13px] text-[#1E3A8A] dark:text-blue-400 font-semibold hover:underline transition-colors text-left py-1 cursor-pointer"
-              >
-                Creative Hub
-              </button>
+              {SHOW_CREATIVE_HUB_MENU && (
+                <>
+                  <button 
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'creative-hub' } }))} 
+                    className="text-xs sm:text-[13px] text-[#1E3A8A] dark:text-blue-400 font-semibold hover:underline transition-colors text-left py-1 cursor-pointer"
+                  >
+                    Creative Hub
+                  </button>
+                  <button 
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'pantone' } }))} 
+                    className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
+                  >
+                    Pantone
+                  </button>
+                  <button 
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'pinterest' } }))} 
+                    className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
+                  >
+                    Pinterest
+                  </button>
+                  <button 
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'cosmos' } }))} 
+                    className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
+                  >
+                    Cosmos
+                  </button>
+                  <button 
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'fonts' } }))} 
+                    className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
+                  >
+                    Google Fonts
+                  </button>
+                </>
               )}
-              <button 
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'pantone' } }))} 
-                className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
-              >
-                Pantone
-              </button>
-              <button 
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'pinterest' } }))} 
-                className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
-              >
-                Pinterest
-              </button>
-              <button 
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'cosmos' } }))} 
-                className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
-              >
-                Cosmos
-              </button>
-              <button 
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'fonts' } }))} 
-                className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
-              >
-                Google Fonts
-              </button>
               <button 
                 type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'stats' } }))} 
                 className="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 font-medium hover:text-black dark:hover:text-white transition-colors text-left py-1 cursor-pointer"
               >
-                Statistik
+                {t('nav.stats')}
               </button>
             </nav>
           </div>
@@ -151,7 +152,7 @@ export default function Footer() {
           {/* Column 3: Social Media & Contacts (4 cols on Desktop) */}
           <div className="col-span-1 md:col-span-4 flex flex-col gap-3">
             <h4 className="text-[11px] font-mono font-bold uppercase tracking-widest text-zinc-950 dark:text-white">
-              Kontak &amp; Media Sosial
+              {translateDynamic('Kontak & Media Sosial')}
             </h4>
             
             <div className="flex items-center gap-2.5 pt-0.5">
@@ -250,22 +251,22 @@ export default function Footer() {
               }}
               className="text-xs text-zinc-600 hover:text-black dark:text-zinc-400 dark:hover:text-white transition-colors underline underline-offset-4 decoration-zinc-300 dark:decoration-zinc-700 cursor-pointer"
             >
-              Privacy Policy
+              {translateDynamic('Privacy Policy')}
             </a>
             <button
               type="button"
               onClick={() => window.dispatchEvent(new CustomEvent('openCookieSettings'))}
               className="text-xs text-zinc-600 hover:text-black dark:text-zinc-400 dark:hover:text-white transition-colors underline underline-offset-4 decoration-zinc-300 dark:decoration-zinc-700 cursor-pointer"
             >
-              Preferensi Cookie
+              {translateDynamic('Preferensi Cookie')}
             </button>
             <button
               type="button"
               onClick={(e) => scrollToSection(e, 'top')}
               className="inline-flex items-center gap-1.5 text-xs text-zinc-600 hover:text-black dark:text-zinc-400 dark:hover:text-white transition-colors cursor-pointer"
-              title="Ke Paling Atas"
+              title={translateDynamic('Atas')}
             >
-              <span>Atas</span>
+              <span>{translateDynamic('Atas')}</span>
               <ArrowUp className="w-3.5 h-3.5" />
             </button>
           </div>

@@ -455,6 +455,8 @@ export default function PortfolioAdmin() {
         archiveFolderId: null,
       };
 
+      const isNewProject = !projects.some((p) => p.id.toString() === docId);
+
       const savedResult = await saveProjectToBlob(savedProj, {
         baseUpdatedAt: editingBaseUpdatedAtRef.current,
       });
@@ -489,24 +491,30 @@ export default function PortfolioAdmin() {
       try {
         const u = JSON.parse(sessionStorage.getItem('admin_auth_user') || '{}');
         if (u.role === 'collaborator') {
-          const isNew = !projects.some(p => p.id.toString() === docId);
           recordCollaboratorActivity(
-            isNew ? 'Menambahkan Karya Baru' : 'Memperbarui Karya',
-            `Kolaborator ${isNew ? 'membuat' : 'memperbarui'} karya "${savedProj.title}" (Kategori: ${savedProj.category}).`,
+            isNewProject ? 'Menambahkan Karya Baru' : 'Memperbarui Karya',
+            `Kolaborator ${isNewProject ? 'membuat' : 'memperbarui'} karya "${savedProj.title}" (Kategori: ${savedProj.category}).`,
             '/admin#portfolio'
           );
         }
       } catch {}
 
       const persistedProj = savedResult.item || savedProj;
-      editingBaseUpdatedAtRef.current =
-        typeof persistedProj.updatedAt === 'number' && persistedProj.updatedAt > 0
-          ? persistedProj.updatedAt
-          : savedProj.updatedAt;
-      setEditingProject(persistedProj);
       markSaved(persistedProj);
-      showToast("Karya berhasil disimpan ke Vercel Blob & langsung tampil di web!");
       setUploadError(null);
+
+      if (isNewProject) {
+        editingBaseUpdatedAtRef.current = undefined;
+        setEditingProject(null);
+        showToast("Karya baru berhasil diunggah & tampil di website!");
+      } else {
+        editingBaseUpdatedAtRef.current =
+          typeof persistedProj.updatedAt === 'number' && persistedProj.updatedAt > 0
+            ? persistedProj.updatedAt
+            : savedProj.updatedAt;
+        setEditingProject(persistedProj);
+        showToast("Karya berhasil disimpan ke Vercel Blob & langsung tampil di web!");
+      }
     } catch (err: any) {
       showToast(err?.message || "Gagal menyimpan karya ke Vercel Blob.", "error");
     } finally {

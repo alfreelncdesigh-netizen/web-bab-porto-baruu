@@ -25,7 +25,7 @@ import { GlobalScreenshotWatermark } from './components/ArtworkWatermark';
 import CookieBanner from './components/CookieBanner';
 declare global { interface Window { hasRecordedView?: boolean; } }
 import { ThemeProvider } from './contexts/ThemeContext';
-import { LanguageProvider } from './contexts/LanguageContext';
+import { LanguageProvider, useLanguage } from './contexts/LanguageContext';
 import { ArrowLeft, AlertTriangle, RefreshCw, X } from 'lucide-react';
 import { 
   getStoredSettings, subscribeSettingsRealtime, subscribeProjectsRealtime,
@@ -40,6 +40,27 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import IntroVideoSplash from './components/IntroVideoSplash';
 import { getStoredCookieConsent } from './lib/cookies';
 import { installContentProtection, setAdminModeAttribute } from './lib/contentProtection';
+import { initScrollReveal, scanScrollRevealElements } from './lib/scrollReveal';
+
+const DynamicLabel = ({ text }: { text: string }) => {
+  const { translateDynamic } = useLanguage();
+  return <>{translateDynamic(text)}</>;
+};
+
+const BackHomeButton = ({ onClick }: { onClick: () => void }) => {
+  const { t } = useLanguage();
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#64748b] dark:text-zinc-400 hover:text-black dark:hover:text-white transition-all duration-200 group cursor-pointer active:-translate-x-[3px] hover:-translate-x-[3px] bg-transparent p-0 border-0 outline-none select-none"
+      aria-label={t('common.back_home')}
+    >
+      <ArrowLeft className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
+      <span>{t('common.back_home')}</span>
+    </button>
+  );
+};
 
 const skeletonGradient = "animate-shimmer";
 const skeletonCard = "bg-white/80 dark:bg-zinc-900/60 border border-zinc-200/60 dark:border-zinc-800/60";
@@ -329,6 +350,18 @@ export default function App() {
     return installContentProtection();
   }, []);
 
+  useEffect(() => {
+    if (view === 'admin' || showIntro) return;
+    const cleanup = initScrollReveal();
+    const timer = setTimeout(() => {
+      scanScrollRevealElements();
+    }, 120);
+    return () => {
+      clearTimeout(timer);
+      cleanup();
+    };
+  }, [view, showIntro, isSecondHalfLoaded]);
+
   const handleSetView = (newView: any) => {
     // Saat sedang berada di dalam Mode Admin (terautentikasi), tetap kunci di halaman admin sampai klik "Keluar dari Admin"
     if (isLockedInAdminRef.current && newView !== 'admin') {
@@ -414,6 +447,12 @@ export default function App() {
         description: 'Eksplorasi portofolio design graphic, jasa buat poster, desain identitas brand, mockup 3D, dan proyek freelance desain grafis oleh Albian.',
         image: heroImage,
         hash: '#portfolio',
+      },
+      video: {
+        title: 'Video & Karya Visual – Alfreelnc Design',
+        description: 'Koleksi video kreatif, motion, dan dokumentasi karya visual Alfreelnc Design.',
+        image: heroImage,
+        hash: '#video',
       },
       about: {
         title: 'Tentang Desainer & Filosofi Desain – Muhammad Albiansyah (Albian)',
@@ -769,15 +808,7 @@ export default function App() {
         >
           {view !== 'home' && view !== 'admin' && view !== 'creative-hub' && (
             <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-8 md:px-10 lg:px-14 xl:px-18 pt-1 sm:pt-2 pb-2">
-              <button
-                type="button"
-                onClick={() => handleSetView('home')}
-                className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#64748b] dark:text-zinc-400 hover:text-black dark:hover:text-white transition-all duration-200 group cursor-pointer active:-translate-x-[3px] hover:-translate-x-[3px] bg-transparent p-0 border-0 outline-none select-none"
-                aria-label="Kembali ke Beranda"
-              >
-                <ArrowLeft className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
-                <span>Kembali ke Beranda</span>
-              </button>
+              <BackHomeButton onClick={() => handleSetView('home')} />
             </div>
           )}
 
@@ -786,7 +817,7 @@ export default function App() {
               <div className="p-3 sm:p-3.5 rounded-2xl bg-red-500/10 border border-red-500/25 text-red-700 dark:text-red-300 text-xs sm:text-sm flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span className="truncate sm:whitespace-normal">{settingsBlobError}</span>
+                  <span className="truncate sm:whitespace-normal"><DynamicLabel text={settingsBlobError} /></span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <button
@@ -794,13 +825,13 @@ export default function App() {
                     onClick={() => fetchSettingsFromBlob().catch(() => {})}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 transition-colors cursor-pointer"
                   >
-                    <RefreshCw className="w-3 h-3" /> Coba Lagi
+                    <RefreshCw className="w-3 h-3" /> <DynamicLabel text="Coba Lagi" />
                   </button>
                   <button
                     type="button"
                     onClick={() => setDismissedSettingsError(true)}
                     className="p-1 rounded-full hover:bg-red-500/15 transition-colors cursor-pointer"
-                    aria-label="Tutup pesan error"
+                    aria-label="Close"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -842,7 +873,7 @@ export default function App() {
                         onClick={() => setIsSecondHalfLoaded(true)}
                         className="group inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800/80 text-xs font-semibold text-zinc-700 dark:text-zinc-200 cursor-pointer hover:border-black dark:hover:border-white transition-all active:scale-95"
                       >
-                        <span>Muat Statistik, Pengalaman &amp; Kontak</span>
+                        <span><DynamicLabel text="Muat Statistik, Pengalaman & Kontak" /></span>
                         <ArrowLeft className="w-3.5 h-3.5 -rotate-90 group-hover:translate-y-0.5 transition-transform" />
                       </button>
                     </div>

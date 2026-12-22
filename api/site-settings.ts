@@ -118,6 +118,76 @@ async function handleCv(req: ApiRequest, res: ServerResponse): Promise<void> {
   }
 }
 
+const ALLOWED_VIDEO_ASPECTS = new Set(['auto', '16:9', '9:16', '4:5', '1:1', '4:3', '21:9']);
+
+function sanitizeExternalVideoUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || /^(data|blob|javascript|file):/i.test(trimmed)) return '';
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? trimmed : '';
+  } catch {
+    return '';
+  }
+}
+
+function sanitizeVideoPage(raw: any) {
+  const base = DEFAULT_SITE_SETTINGS_SEED.videoPage || {
+    heroImage: '',
+    heroTitle1: 'KOLEKSI',
+    heroTitle2: 'VIDEO & KARYA VISUAL',
+    description: '',
+    videos: [],
+  };
+  if (!raw || typeof raw !== 'object') {
+    return { ...base, videos: [] };
+  }
+  const videos = Array.isArray(raw.videos)
+    ? raw.videos
+        .filter((v: any) => v && typeof v === 'object')
+        .map((v: any, idx: number) => {
+          const cleanUrl = sanitizeExternalVideoUrl(v.url);
+          if (!cleanUrl) return null;
+          const aspect = ALLOWED_VIDEO_ASPECTS.has(String(v.aspectRatio))
+            ? String(v.aspectRatio)
+            : 'auto';
+          const dw = Number(v.detectedWidth);
+          const dh = Number(v.detectedHeight);
+          const ct = Number(v.cropTopPx);
+          const cb = Number(v.cropBottomPx);
+          return {
+            id: String(v.id || `video-${Date.now()}-${idx}`).trim(),
+            url: cleanUrl,
+            title: typeof v.title === 'string' ? v.title.trim().slice(0, 200) : '',
+            description: typeof v.description === 'string' ? v.description.trim().slice(0, 1500) : '',
+            aspectRatio: aspect,
+            ...(Number.isFinite(dw) && dw > 0 ? { detectedWidth: Math.round(dw) } : {}),
+            ...(Number.isFinite(dh) && dh > 0 ? { detectedHeight: Math.round(dh) } : {}),
+            ...(Number.isFinite(ct) && ct >= 0 ? { cropTopPx: Math.min(300, Math.round(ct)) } : {}),
+            ...(Number.isFinite(cb) && cb >= 0 ? { cropBottomPx: Math.min(400, Math.round(cb)) } : {}),
+            active: v.active !== false,
+            addedAt: Number(v.addedAt) || Date.now(),
+          };
+        })
+        .filter(Boolean)
+    : [];
+
+  return {
+    heroImage:
+      raw.heroImage === '__RESET_DEFAULT__'
+        ? ''
+        : sanitizeStoredMediaUrl(raw.heroImage) || '',
+    heroTitle1:
+      raw.heroTitle1 !== undefined ? String(raw.heroTitle1).slice(0, 120) : base.heroTitle1,
+    heroTitle2:
+      raw.heroTitle2 !== undefined ? String(raw.heroTitle2).slice(0, 120) : base.heroTitle2,
+    description:
+      raw.description !== undefined ? String(raw.description).slice(0, 5000) : base.description,
+    videos,
+  };
+}
+
 async function handleSiteSettings(req: ApiRequest, res: ServerResponse): Promise<void> {
   const method = (req.method || 'GET').toUpperCase();
 
@@ -146,6 +216,7 @@ async function handleSiteSettings(req: ApiRequest, res: ServerResponse): Promise
           : [],
         defaultPortfolioLayout:
           data?.defaultPortfolioLayout === 'grid-2' ? 'grid-2' : 'grid-3',
+        videoPage: sanitizeVideoPage(data?.videoPage),
         collaboration: {
           ...DEFAULT_SITE_SETTINGS_SEED.collaboration,
           ...(data?.collaboration || {}),
@@ -214,6 +285,9 @@ async function handleSiteSettings(req: ApiRequest, res: ServerResponse): Promise
         sanitizedIncoming.defaultPortfolioLayout =
           sanitizedIncoming.defaultPortfolioLayout === 'grid-2' ? 'grid-2' : 'grid-3';
       }
+      if (sanitizedIncoming.videoPage !== undefined) {
+        sanitizedIncoming.videoPage = sanitizeVideoPage(sanitizedIncoming.videoPage);
+      }
       if (sanitizedIncoming.collaboration && typeof sanitizedIncoming.collaboration === 'object') {
         sanitizedIncoming.collaboration = {
           ...sanitizedIncoming.collaboration,
@@ -244,6 +318,10 @@ async function handleSiteSettings(req: ApiRequest, res: ServerResponse): Promise
           ...DEFAULT_SITE_SETTINGS_SEED,
           ...current,
           ...sanitizedIncoming,
+          videoPage:
+            sanitizedIncoming.videoPage !== undefined
+              ? sanitizedIncoming.videoPage
+              : sanitizeVideoPage(current.videoPage),
           collaboration: {
             ...DEFAULT_SITE_SETTINGS_SEED.collaboration,
             ...(current.collaboration || {}),

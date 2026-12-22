@@ -6,6 +6,7 @@ import { Download, Mail, Phone, MapPin, Link as LinkIcon, Copy, Check, X, Chevro
 
 import { resolveImageUrl, getServerMediaCacheUrl, handleImageError as globalHandleImageError } from '../lib/imageResolver';
 import { useHideHeaderWhileOpen } from '../lib/overlayVisibility';
+import { useLanguage } from '../contexts/LanguageContext';
 
 // Variasi rotasi alami ala Instagram Chat Stacked (-3° hingga 3°)
 const STACK_ROTATIONS = [-3, 2, -2, 3, -2.5, 1.8, -1.5, 2.5];
@@ -151,6 +152,7 @@ export function IrregularPhotoCollage({
 }
 
 export default function CvDetail() {
+  const { translateDynamic, translateHtml } = useLanguage();
   const [settings, setSettings] = useState<SiteSettings>(() => {
     const stored = getStoredSettings();
     if (!stored.cvSections || stored.cvSections.length === 0) {
@@ -306,7 +308,7 @@ export default function CvDetail() {
               {settings.fullName || 'Muhammad Albiansyah'}
             </h1>
             <p className="text-[13px] font-normal text-zinc-500 dark:text-zinc-400 mt-0.5">
-              {settings.cvRole || 'Desainer Grafis'}
+              {translateDynamic(settings.cvRole || 'Desainer Grafis')}
             </p>
           </div>
           
@@ -340,8 +342,8 @@ export default function CvDetail() {
                 download={Boolean(settings.cvPdfFile)}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label="Unduh PL"
-                title="Unduh PL"
+                aria-label={translateDynamic('Unduh PL')}
+                title={translateDynamic('Unduh PL')}
                 onClick={(e) => {
                   if (!settings.cvPdfFile) {
                     e.preventDefault();
@@ -351,7 +353,7 @@ export default function CvDetail() {
                 className="relative z-10 inline-flex items-center gap-2 bg-zinc-950 text-white dark:bg-white dark:text-black px-4 py-2 sm:px-5 sm:py-2.5 rounded-full text-xs sm:text-[13px] font-semibold group-hover:scale-[1.02] active:scale-95 transition-all duration-200 shrink-0 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" /> 
-                <span>Unduh PL</span>
+                <span>{translateDynamic('Unduh PL')}</span>
               </a>
             </div>
           </div>
@@ -361,14 +363,14 @@ export default function CvDetail() {
           <div className="mb-6 p-4 rounded-2xl bg-red-500/10 border border-red-500/25 text-red-700 dark:text-red-300 text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start sm:items-center gap-2.5">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
-              <span>{cvError}</span>
+              <span>{translateDynamic(cvError)}</span>
             </div>
             <button
               type="button"
               onClick={() => fetchSettingsFromBlob().catch(() => {})}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition-colors shrink-0 w-fit cursor-pointer"
             >
-              <RefreshCw className="w-3.5 h-3.5" /> Muat Ulang
+              <RefreshCw className="w-3.5 h-3.5" /> {translateDynamic('Muat Ulang')}
             </button>
           </div>
         )}
@@ -397,7 +399,7 @@ export default function CvDetail() {
                 href={`mailto:${settings.contactEmail || 'alfreelnc.desigh@gmail.com'}`}
                 className="text-[11px] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 transition-colors shrink-0 ml-2"
               >
-                Kirim Email
+                {translateDynamic('Kirim Email')}
               </a>
             </div>
 
@@ -421,7 +423,7 @@ export default function CvDetail() {
                 rel="noreferrer"
                 className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium hover:underline shrink-0 ml-2"
               >
-                Chat WA
+                {translateDynamic('Chat WA')}
               </a>
             </div>
 
@@ -429,9 +431,9 @@ export default function CvDetail() {
             <div className="flex items-center justify-between py-2.5 text-[13px]">
               <div className="flex items-center gap-3 overflow-hidden">
                 <MapPin className="w-4 h-4 text-zinc-400 dark:text-zinc-500 shrink-0" />
-                <span className="text-zinc-400 dark:text-zinc-500 text-xs hidden sm:inline">Lokasi:</span>
+                <span className="text-zinc-400 dark:text-zinc-500 text-xs hidden sm:inline">{translateDynamic('Lokasi')}:</span>
                 <span className="font-medium text-zinc-800 dark:text-zinc-200 truncate">
-                  {settings.contactLocation || 'Kabupaten Sinjai Utara'}
+                  {translateDynamic(settings.contactLocation || 'Kabupaten Sinjai Utara')}
                 </span>
               </div>
               <span className="text-[11px] text-zinc-400 dark:text-zinc-500 shrink-0 ml-2">Sinjai, Sulsel</span>
@@ -442,23 +444,23 @@ export default function CvDetail() {
               <div className="flex items-center gap-3 overflow-hidden">
                 <LinkIcon className="w-4 h-4 text-zinc-400 dark:text-zinc-500 shrink-0" />
                 <span className="font-medium text-zinc-800 dark:text-zinc-200 truncate">
-                  Salin Tautan Portofolio
+                  {translateDynamic('Salin Tautan Portofolio')}
                 </span>
               </div>
               <button 
                 onClick={handleCopyUrl} 
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-600 dark:text-zinc-300 border border-zinc-200/80 dark:border-zinc-700/80 transition-all duration-150 text-xs cursor-pointer shadow-xs active:scale-95 shrink-0"
-                title="Salin Tautan Portofolio"
+                title={translateDynamic('Salin Tautan Portofolio')}
               >
                 {copied ? (
                   <>
                     <Check className="w-3.5 h-3.5 text-emerald-500" />
-                    <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">Tersalin</span>
+                    <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">{translateDynamic('Tersalin')}</span>
                   </>
                 ) : (
                   <>
                     <Copy className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-400" />
-                    <span className="text-[11px] font-medium">Salin</span>
+                    <span className="text-[11px] font-medium">{translateDynamic('Salin')}</span>
                   </>
                 )}
               </button>
@@ -491,7 +493,7 @@ export default function CvDetail() {
               >
                 {/* 1. Judul Blok/Card (Teks Tebal / Bold) */}
                 <h3 className="text-base sm:text-2xl md:text-3xl font-extrabold text-black dark:text-white tracking-tight mb-2 sm:mb-4 text-left w-full">
-                  {section.title}
+                  {translateDynamic(section.title)}
                 </h3>
 
                 {/* 2. LAYOUT RESPONSIVE BERDASARKAN BREAKPOINT */}
@@ -501,7 +503,7 @@ export default function CvDetail() {
                     <div className="block sm:hidden mb-3 overflow-visible">
                       <IrregularPhotoCollage
                         images={images}
-                        title={section.title}
+                        title={translateDynamic(section.title)}
                         onImageClick={openLightbox}
                         variant="mobile"
                       />
@@ -513,7 +515,7 @@ export default function CvDetail() {
                       <div className="hidden sm:flex shrink-0 items-start justify-start self-start pt-1 overflow-visible">
                         <IrregularPhotoCollage
                           images={images}
-                          title={section.title}
+                          title={translateDynamic(section.title)}
                           onImageClick={openLightbox}
                           variant="desktop"
                         />
@@ -523,7 +525,7 @@ export default function CvDetail() {
                       <div className="w-full min-w-0">
                         <p 
                           className="text-xs sm:text-sm md:text-base text-zinc-600 dark:text-zinc-400 leading-relaxed md:leading-loose whitespace-pre-wrap text-left w-full" 
-                          dangerouslySetInnerHTML={{ __html: section.content || '' }} 
+                          dangerouslySetInnerHTML={{ __html: translateHtml(section.content || '') }} 
                         />
                       </div>
                     </div>
@@ -533,7 +535,7 @@ export default function CvDetail() {
                   <div className="w-full min-w-0">
                     <p 
                       className="text-xs sm:text-sm md:text-base text-zinc-600 dark:text-zinc-400 leading-relaxed md:leading-loose whitespace-pre-wrap text-left w-full" 
-                      dangerouslySetInnerHTML={{ __html: section.content || '' }} 
+                      dangerouslySetInnerHTML={{ __html: translateHtml(section.content || '') }} 
                     />
                   </div>
                 )}
@@ -566,11 +568,11 @@ export default function CvDetail() {
                 <div className="w-full flex items-center justify-between p-3 sm:pb-3 sm:px-2 mb-0 sm:mb-3 text-white shrink-0 bg-black/40 sm:bg-transparent">
                   <div className="flex items-center gap-2 truncate pr-4">
                     <span className="text-xs sm:text-sm font-bold truncate">
-                      {lightbox.title}
+                      {translateDynamic(lightbox.title)}
                     </span>
                     {lightbox.images.length > 1 && (
                       <span className="text-[10px] sm:text-xs font-semibold px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 shrink-0">
-                        Foto {lightbox.index + 1} dari {lightbox.images.length}
+                        {lightbox.index + 1} / {lightbox.images.length}
                       </span>
                     )}
                   </div>
@@ -578,7 +580,7 @@ export default function CvDetail() {
                   <button
                     onClick={() => setLightbox(null)}
                     className="p-1.5 sm:p-2 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white transition-colors shrink-0 cursor-pointer"
-                    title="Tutup (Esc)"
+                    title={translateDynamic('Tutup (Esc)')}
                   >
                     <X className="w-4 h-4 sm:w-5 sm:h-5" />
                   </button>
@@ -592,8 +594,8 @@ export default function CvDetail() {
                   {lightboxError ? (
                     <div className="w-64 h-64 flex flex-col items-center justify-center bg-zinc-900 border border-dashed border-zinc-800 rounded-2xl text-zinc-400 p-4 text-center select-none z-10 m-auto">
                       <ImageOff className="w-10 h-10 opacity-50 mb-2" />
-                      <span className="text-sm font-semibold">Gambar Gagal Dimuat</span>
-                      <span className="text-xs text-zinc-500 mt-1">Sumber file tidak dapat diakses</span>
+                      <span className="text-sm font-semibold">{translateDynamic('Gambar Gagal Dimuat')}</span>
+                      <span className="text-xs text-zinc-500 mt-1">{translateDynamic('Sumber file tidak dapat diakses')}</span>
                     </div>
                   ) : (
                     <img

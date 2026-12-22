@@ -1,4 +1,4 @@
-import { SiteSettings, defaultSettings, defaultCvSections } from '../types/site';
+import { SiteSettings, defaultSettings, defaultCvSections, defaultVideoPage } from '../types/site';
 import { Project } from '../types/project';
 import { BlogPost } from '../types/blog';
 import { TemplateProduct } from '../types/store';
@@ -695,6 +695,63 @@ export function cleanSettings(settings: Partial<SiteSettings>): Partial<SiteSett
 
   if (cleaned.defaultPortfolioLayout !== undefined) {
     cleaned.defaultPortfolioLayout = cleaned.defaultPortfolioLayout === 'grid-2' ? 'grid-2' : 'grid-3';
+  }
+
+  if (cleaned.videoPage && typeof cleaned.videoPage === 'object') {
+    const allowedRatios = new Set(['auto', '16:9', '9:16', '4:5', '1:1', '4:3', '21:9']);
+    const rawVp = cleaned.videoPage;
+    const rawVideos = Array.isArray(rawVp.videos) ? rawVp.videos : [];
+    const seenVideoIds = new Set<string>();
+    const cleanVideos = rawVideos
+      .filter((v: any) => v && typeof v === 'object')
+      .map((v: any, idx: number) => {
+        const rawUrl = typeof v.url === 'string' ? v.url.trim() : '';
+        if (!rawUrl || /^(data|blob|javascript|file):/i.test(rawUrl)) return null;
+        try {
+          const parsed = new URL(rawUrl);
+          if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+        } catch {
+          return null;
+        }
+        let id = String(v.id || `video-${idx + 1}-${Date.now()}`).trim();
+        if (seenVideoIds.has(id)) id = `${id}-${idx}`;
+        seenVideoIds.add(id);
+        const ratio = allowedRatios.has(String(v.aspectRatio)) ? (String(v.aspectRatio) as any) : 'auto';
+        const dw = Number(v.detectedWidth);
+        const dh = Number(v.detectedHeight);
+        const ct = Number(v.cropTopPx);
+        const cb = Number(v.cropBottomPx);
+        return {
+          id,
+          url: rawUrl,
+          title: typeof v.title === 'string' ? v.title.trim() : '',
+          description: typeof v.description === 'string' ? v.description.trim() : '',
+          aspectRatio: ratio,
+          ...(Number.isFinite(dw) && dw > 0 ? { detectedWidth: Math.round(dw) } : {}),
+          ...(Number.isFinite(dh) && dh > 0 ? { detectedHeight: Math.round(dh) } : {}),
+          ...(Number.isFinite(ct) && ct >= 0 ? { cropTopPx: Math.min(300, Math.round(ct)) } : {}),
+          ...(Number.isFinite(cb) && cb >= 0 ? { cropBottomPx: Math.min(400, Math.round(cb)) } : {}),
+          active: v.active !== false,
+          addedAt: Number(v.addedAt) || Date.now(),
+        };
+      })
+      .filter((v): v is NonNullable<typeof v> => v !== null);
+
+    cleaned.videoPage = {
+      heroImage:
+        rawVp.heroImage === '__RESET_DEFAULT__'
+          ? ''
+          : sanitizeMediaUrl(typeof rawVp.heroImage === 'string' ? rawVp.heroImage : ''),
+      heroTitle1:
+        rawVp.heroTitle1 !== undefined ? String(rawVp.heroTitle1) : defaultVideoPage.heroTitle1,
+      heroTitle2:
+        rawVp.heroTitle2 !== undefined ? String(rawVp.heroTitle2) : defaultVideoPage.heroTitle2,
+      description:
+        rawVp.description !== undefined ? String(rawVp.description) : '',
+      videos: cleanVideos,
+    };
+  } else if (cleaned.videoPage === undefined) {
+    cleaned.videoPage = { ...defaultVideoPage, videos: [] };
   }
 
   return cleaned;

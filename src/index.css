@@ -724,7 +724,7 @@ html[data-low-spec="true"] .animate-shimmer {
    ========================================================================= */
 html:not([data-admin-mode="true"]) img,
 html:not([data-admin-mode="true"]) picture,
-html:not([data-admin-mode="true"]) video,
+html:not([data-admin-mode="true"]) video:not([data-allow-video-controls="true"]),
 html:not([data-admin-mode="true"]) canvas,
 html:not([data-admin-mode="true"]) object {
   pointer-events: none !important;
@@ -742,3 +742,30 @@ html:not([data-admin-mode="true"]) [data-protected-media="true"] {
   -webkit-user-drag: none !important;
 }
 
+/* =========================================================================
+   SMOOTH LIGHTWEIGHT BOTTOM-TO-TOP SCROLL REVEAL (GPU-ONLY)
+   ========================================================================= */
+[data-reveal="pending"] {
+  opacity: 0;
+  transform: translate3d(0, 22px, 0);
+  will-change: opacity, transform;
+}
+
+[data-reveal="visible"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1) var(--reveal-delay, 0ms),
+    transform 0.65s cubic-bezier(0.22, 1, 0.36, 1) var(--reveal-delay, 0ms);
+  will-change: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-reveal="pending"],
+  [data-reveal="visible"] {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+    will-change: auto !important;
+  }
+}

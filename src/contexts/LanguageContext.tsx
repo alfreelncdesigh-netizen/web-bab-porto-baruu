@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { getCookie, setCookie } from '../lib/cookies';
 
 export type LanguageCode = 'id' | 'en' | 'ja' | 'zh' | 'es' | 'ar' | 'fr' | 'de' | 'pt' | 'ko';
@@ -946,14 +946,23 @@ export const translations: Record<LanguageCode, Record<string, string>> = {
   },
 };
 
-import { translateDynamicSync, fetchDynamicTranslation } from '../lib/dynamicTranslator';
+import {
+  translateDynamicSync,
+  translateHtmlSync,
+  fetchDynamicTranslation,
+  flushPendingTranslations,
+  hasPendingTranslations,
+  waitForPendingTranslations,
+} from '../lib/dynamicTranslator';
 
 interface LanguageContextType {
   language: LanguageCode;
   setLanguage: (lang: LanguageCode) => void;
   t: (key: string, fallback?: string) => string;
   translateDynamic: (text: string) => string;
+  translateHtml: (html: string) => string;
   translateAsync: (text: string) => Promise<string>;
+  isTranslating: boolean;
   languages: LanguageInfo[];
   currentLangInfo: LanguageInfo;
 }
@@ -975,20 +984,119 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   });
 
   const [, setTranslationVersion] = useState(0);
+  const [isTranslating, setIsTranslating] = useState(false);
+  const switchTokenRef = useRef(0);
+  const safetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const languageRef = useRef<LanguageCode>(language);
+  languageRef.current = language;
+
+  const clearSafetyTimer = () => {
+    if (safetyTimerRef.current) {
+      clearTimeout(safetyTimerRef.current);
+      safetyTimerRef.current = null;
+    }
+  };
+
+  const revealContentAtomically = (token: number) => {
+    if (token !== switchTokenRef.current) return;
+    requestAnimationFrame(() => {
+      if (token !== switchTokenRef.current) return;
+      clearSafetyTimer();
+      setIsTranslating(false);
+    });
+  };
 
   useEffect(() => {
     const handleTransUpdate = () => {
       setTranslationVersion(v => v + 1);
     };
+
+    const handleBatchStart = (e: Event) => {
+      const detail = (e as CustomEvent<{ lang: LanguageCode; count: number }>).detail;
+      if (!detail || detail.lang !== languageRef.current || detail.lang === 'id') return;
+      // Show curtain for any non-trivial uncached batch so untranslated text is never flashed
+      if (detail.count >= 2) {
+        const token = switchTokenRef.current;
+        setIsTranslating(true);
+        clearSafetyTimer();
+        safetyTimerRef.current = setTimeout(() => {
+          revealContentAtomically(token);
+        }, 12000);
+      }
+    };
+
+    const handleBatchDone = (e: Event) => {
+      const detail = (e as CustomEvent<{ lang: LanguageCode }>).detail;
+      if (!detail || detail.lang !== languageRef.current) return;
+      const token = switchTokenRef.current;
+      revealContentAtomically(token);
+    };
+
     window.addEventListener('app_translation_updated', handleTransUpdate);
-    return () => window.removeEventListener('app_translation_updated', handleTransUpdate);
+    window.addEventListener('app_translation_batch_start', handleBatchStart);
+    window.addEventListener('app_translation_batch_done', handleBatchDone);
+    return () => {
+      clearSafetyTimer();
+      window.removeEventListener('app_translation_updated', handleTransUpdate);
+      window.removeEventListener('app_translation_batch_start', handleBatchStart);
+      window.removeEventListener('app_translation_batch_done', handleBatchDone);
+    };
   }, []);
 
   const setLanguage = (lang: LanguageCode) => {
-    setLanguageState(lang);
+    const token = ++switchTokenRef.current;
+    clearSafetyTimer();
     localStorage.setItem('app-language', lang);
     setCookie('app-language', lang, { days: 365 });
+
+    if (lang === 'id') {
+      setLanguageState('id');
+      setIsTranslating(false);
+      return;
+    }
+
+    // Hold curtain up immediately so old/untranslated text never mixes with the new language
+    setIsTranslating(true);
+    setLanguageState(lang);
+
+    safetyTimerRef.current = setTimeout(() => {
+      revealContentAtomically(token);
+    }, 12000);
+
+    // Wait a tick for components to render in the target language & enqueue uncached strings
+    setTimeout(async () => {
+      if (token !== switchTokenRef.current) return;
+      if (hasPendingTranslations(lang)) {
+        await flushPendingTranslations(lang);
+        await waitForPendingTranslations(lang, 10000);
+      }
+      // Run one extra frame check in case newly-revealed children queued more strings
+      setTimeout(async () => {
+        if (token !== switchTokenRef.current) return;
+        if (hasPendingTranslations(lang)) {
+          await waitForPendingTranslations(lang, 8000);
+        }
+        revealContentAtomically(token);
+      }, 40);
+    }, 45);
   };
+
+  // On initial load into a non-Indonesian language, wait for visible strings before revealing
+  useEffect(() => {
+    if (language === 'id') return;
+    const token = ++switchTokenRef.current;
+    const timer = setTimeout(async () => {
+      if (token !== switchTokenRef.current) return;
+      if (hasPendingTranslations(language)) {
+        setIsTranslating(true);
+        await waitForPendingTranslations(language, 10000);
+        revealContentAtomically(token);
+      }
+    }, 50);
+    return () => clearTimeout(timer);
+    // Run only once on mount for saved non-Indonesian preference
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -1006,7 +1114,6 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     if (currentDict && currentDict[key]) {
       return currentDict[key];
     }
-    // Fallback to id or provided fallback or key
     if (translations.id[key]) {
       return translations.id[key];
     }
@@ -1016,6 +1123,11 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   const translateDynamic = (text: string): string => {
     if (!text || language === 'id') return text;
     return translateDynamicSync(text, language);
+  };
+
+  const translateHtml = (html: string): string => {
+    if (!html || language === 'id') return html;
+    return translateHtmlSync(html, language);
   };
 
   const translateAsync = async (text: string): Promise<string> => {
@@ -1031,11 +1143,31 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
       setLanguage,
       t,
       translateDynamic,
+      translateHtml,
       translateAsync,
+      isTranslating,
       languages: SUPPORTED_LANGUAGES,
       currentLangInfo
     }}>
-      {children}
+      <div
+        className={isTranslating ? 'opacity-0 pointer-events-none select-none' : 'opacity-100 transition-opacity duration-150'}
+        aria-hidden={isTranslating || undefined}
+      >
+        {children}
+      </div>
+      {isTranslating && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-0 z-[99999] flex flex-col items-center justify-center gap-3 bg-white dark:bg-[#0A0A0A] text-zinc-900 dark:text-white"
+        >
+          <div className="w-7 h-7 rounded-full border-2 border-zinc-300 dark:border-zinc-700 border-t-zinc-950 dark:border-t-white animate-spin" />
+          <div className="flex items-center gap-2 text-sm font-semibold tracking-tight">
+            <span>{currentLangInfo.flag}</span>
+            <span>{currentLangInfo.nativeName}</span>
+          </div>
+        </div>
+      )}
     </LanguageContext.Provider>
   );
 }

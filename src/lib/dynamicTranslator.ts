@@ -1,5 +1,23 @@
 import { LanguageCode } from '../contexts/LanguageContext';
 
+// Locale map for Intl.DateTimeFormat across supported languages
+const INTL_LOCALE_MAP: Record<LanguageCode, string> = {
+  id: 'id-ID',
+  en: 'en-US',
+  ja: 'ja-JP',
+  zh: 'zh-CN',
+  es: 'es-ES',
+  ar: 'ar-SA',
+  fr: 'fr-FR',
+  de: 'de-DE',
+  pt: 'pt-PT',
+  ko: 'ko-KR',
+};
+
+export function getLocaleForLanguage(lang: LanguageCode): string {
+  return INTL_LOCALE_MAP[lang] || 'id-ID';
+}
+
 // Comprehensive dictionary for instant 0ms translation of known terms & default content
 export const BUILTIN_TRANSLATIONS: Record<string, Partial<Record<LanguageCode, string>>> = {
   // Categories & Topics
@@ -39,6 +57,9 @@ export const BUILTIN_TRANSLATIONS: Record<string, Partial<Record<LanguageCode, s
   'Desain Grafis': {
     en: 'Graphic Design', ja: 'グラフィックデザイン', zh: '平面设计', es: 'Diseño Gráfico', ar: 'التصميم الجرافيكي', fr: 'Design Graphique', de: 'Grafikdesign', pt: 'Design Gráfico', ko: '그래픽 디자인'
   },
+  'Desainer Grafis': {
+    en: 'Graphic Designer', ja: 'グラフィックデザイナー', zh: '平面设计师', es: 'Diseñador Gráfico', ar: 'مصمم جرافيك', fr: 'Designer Graphique', de: 'Grafikdesigner', pt: 'Designer Gráfico', ko: '그래픽 디자이너'
+  },
   'Desain Logo': {
     en: 'Logo Design', ja: 'ロゴデザイン', zh: '标志设计', es: 'Diseño de Logo', ar: 'تصميم الشعار', fr: 'Design de Logo', de: 'Logo-Design', pt: 'Design de Logotipo', ko: '로고 디자인'
   },
@@ -53,6 +74,229 @@ export const BUILTIN_TRANSLATIONS: Record<string, Partial<Record<LanguageCode, s
   },
   'PowerPoint': {
     en: 'PowerPoint', ja: 'PowerPoint', zh: 'PowerPoint', es: 'PowerPoint', ar: 'باوربوينت', fr: 'PowerPoint', de: 'PowerPoint', pt: 'PowerPoint', ko: '파워포인트'
+  },
+
+  // Common UI Labels (0ms instant switch across CV, Contact, Experience, Portfolio, Footer)
+  'Kembali ke Beranda': {
+    en: 'Back to Home', ja: 'ホームに戻る', zh: '返回首页', es: 'Volver al Inicio', ar: 'العودة إلى الرئيسية', fr: 'Retour à l\'accueil', de: 'Zurück zur Startseite', pt: 'Voltar ao Início', ko: '홈으로 돌아가기'
+  },
+  'Muat Ulang': {
+    en: 'Reload', ja: '再読み込み', zh: '重新加载', es: 'Recargar', ar: 'إعادة التحميل', fr: 'Recharger', de: 'Neu laden', pt: 'Recarregar', ko: '새로고침'
+  },
+  'Coba Lagi': {
+    en: 'Try Again', ja: '再試行', zh: '重试', es: 'Intentar de nuevo', ar: 'حاول مجدداً', fr: 'Réessayer', de: 'Erneut versuchen', pt: 'Tentar novamente', ko: '다시 시도'
+  },
+  'Unduh PL': {
+    en: 'Download PL', ja: 'PLをダウンロード', zh: '下载价目表', es: 'Descargar PL', ar: 'تحميل قائمة الأسعار', fr: 'Télécharger PL', de: 'PL herunterladen', pt: 'Baixar PL', ko: 'PL 다운로드'
+  },
+  'Kirim Email': {
+    en: 'Send Email', ja: 'メール送信', zh: '发送邮件', es: 'Enviar Correo', ar: 'إرسال بريد', fr: 'Envoyer un e-mail', de: 'E-Mail senden', pt: 'Enviar E-mail', ko: '이메일 보내기'
+  },
+  'Chat WA': {
+    en: 'Chat WA', ja: 'WAで相談', zh: 'WA 咨询', es: 'Chat WA', ar: 'محادثة واتساب', fr: 'Discuter sur WA', de: 'WA-Chat', pt: 'Chat WA', ko: 'WA 채팅'
+  },
+  'Lokasi': {
+    en: 'Location', ja: '所在地', zh: '地点', es: 'Ubicación', ar: 'الموقع', fr: 'Lieu', de: 'Standort', pt: 'Localização', ko: '위치'
+  },
+  'Salin Tautan Portofolio': {
+    en: 'Copy Portfolio Link', ja: 'ポートフォリオリンクをコピー', zh: '复制作品集链接', es: 'Copiar enlace del portafolio', ar: 'نسخ رابط المعرض', fr: 'Copier le lien du portfolio', de: 'Portfolio-Link kopieren', pt: 'Copiar link do portfólio', ko: '포트폴리오 링크 복사'
+  },
+  'Salin Tautan': {
+    en: 'Copy Link', ja: 'リンクをコピー', zh: '复制链接', es: 'Copiar enlace', ar: 'نسخ الرابط', fr: 'Copier le lien', de: 'Link kopieren', pt: 'Copiar link', ko: '링크 복사'
+  },
+  'Salin': {
+    en: 'Copy', ja: 'コピー', zh: '复制', es: 'Copiar', ar: 'نسخ', fr: 'Copier', de: 'Kopieren', pt: 'Copiar', ko: '복사'
+  },
+  'Tersalin': {
+    en: 'Copied', ja: 'コピー済み', zh: '已复制', es: 'Copiado', ar: 'تم النسخ', fr: 'Copié', de: 'Kopiert', pt: 'Copiado', ko: '복사됨'
+  },
+  'Tutup (Esc)': {
+    en: 'Close (Esc)', ja: '閉じる (Esc)', zh: '关闭 (Esc)', es: 'Cerrar (Esc)', ar: 'إغلاق (Esc)', fr: 'Fermer (Esc)', de: 'Schließen (Esc)', pt: 'Fechar (Esc)', ko: '닫기 (Esc)'
+  },
+  'Gambar Gagal Dimuat': {
+    en: 'Failed to Load Image', ja: '画像を読み込めませんでした', zh: '图片加载失败', es: 'No se pudo cargar la imagen', ar: 'فشل تحميل الصورة', fr: 'Échec du chargement de l\'image', de: 'Bild konnte nicht geladen werden', pt: 'Falha ao carregar imagem', ko: '이미지 로드 실패'
+  },
+  'Sumber file tidak dapat diakses': {
+    en: 'File source cannot be accessed', ja: 'ファイルソースにアクセスできません', zh: '无法访问文件源', es: 'No se puede acceder a la fuente del archivo', ar: 'لا يمكن الوصول إلى مصدر الملف', fr: 'Source du fichier inaccessible', de: 'Dateiquelle nicht erreichbar', pt: 'Fonte do arquivo inacessível', ko: '파일 소스에 접근할 수 없습니다'
+  },
+  'Bagikan': {
+    en: 'Share', ja: '共有', zh: '分享', es: 'Compartir', ar: 'مشاركة', fr: 'Partager', de: 'Teilen', pt: 'Compartilhar', ko: '공유'
+  },
+  'Layar Penuh': {
+    en: 'Fullscreen', ja: '全画面', zh: '全屏', es: 'Pantalla completa', ar: 'ملء الشاشة', fr: 'Plein écran', de: 'Vollbild', pt: 'Tela cheia', ko: '전체 화면'
+  },
+  'Diskusi Proyek': {
+    en: 'Discuss Project', ja: 'プロジェクト相談', zh: '洽谈项目', es: 'Discutir proyecto', ar: 'مناقشة المشروع', fr: 'Discuter du projet', de: 'Projekt besprechen', pt: 'Discutir projeto', ko: '프로젝트 상담'
+  },
+  'Kunjungi Tautan': {
+    en: 'Visit Link', ja: 'リンクを開く', zh: '访问链接', es: 'Visitar enlace', ar: 'زيارة الرابط', fr: 'Visiter le lien', de: 'Link besuchen', pt: 'Visitar link', ko: '링크 방문'
+  },
+  'Karya Lainnya': {
+    en: 'More Works', ja: 'その他の作品', zh: '更多作品', es: 'Más obras', ar: 'أعمال أخرى', fr: 'Autres œuvres', de: 'Weitere Werke', pt: 'Mais trabalhos', ko: '다른 작품'
+  },
+  'Bagikan Karya ke Media Sosial': {
+    en: 'Share Artwork to Social Media', ja: '作品をSNSで共有', zh: '分享作品到社交媒体', es: 'Compartir obra en redes sociales', ar: 'مشاركة العمل على وسائل التواصل', fr: 'Partager l\'œuvre sur les réseaux', de: 'Werk in sozialen Medien teilen', pt: 'Compartilhar obra nas redes sociais', ko: '소셜 미디어에 작품 공유'
+  },
+  'Tautan berhasil disalin ke clipboard!': {
+    en: 'Link copied to clipboard!', ja: 'リンクをクリップボードにコピーしました！', zh: '链接已复制到剪贴板！', es: '¡Enlace copiado al portapapeles!', ar: 'تم نسخ الرابط إلى الحافظة!', fr: 'Lien copié dans le presse-papiers !', de: 'Link in die Zwischenablage kopiert!', pt: 'Link copiado para a área de transferência!', ko: '링크가 클립보드에 복사되었습니다!'
+  },
+  'Reset Pencarian': {
+    en: 'Reset Search', ja: '検索をリセット', zh: '重置搜索', es: 'Restablecer búsqueda', ar: 'إعادة ضبط البحث', fr: 'Réinitialiser la recherche', de: 'Suche zurücksetzen', pt: 'Redefinir busca', ko: '검색 초기화'
+  },
+  'Belum ada karya yang ditampilkan.': {
+    en: 'No artworks displayed yet.', ja: '表示する作品はまだありません。', zh: '暂无可展示的作品。', es: 'Aún no hay obras para mostrar.', ar: 'لا توجد أعمال معروضة بعد.', fr: 'Aucune œuvre affichée pour le moment.', de: 'Noch keine Werke vorhanden.', pt: 'Nenhum trabalho exibido ainda.', ko: '표시된 작품이 없습니다.'
+  },
+  'Data karya gagal dimuat dari Vercel Blob.': {
+    en: 'Failed to load artwork data.', ja: '作品データの読み込みに失敗しました。', zh: '作品数据加载失败。', es: 'Error al cargar los datos de las obras.', ar: 'فشل تحميل بيانات الأعمال.', fr: 'Échec du chargement des œuvres.', de: 'Werkdaten konnten nicht geladen werden.', pt: 'Falha ao carregar os trabalhos.', ko: '작품 데이터를 불러오지 못했습니다.'
+  },
+  'Kolaborasi': {
+    en: 'Collaboration', ja: 'コラボレーション', zh: '合作', es: 'Colaboración', ar: 'تعاون', fr: 'Collaboration', de: 'Zusammenarbeit', pt: 'Colaboração', ko: '협업'
+  },
+  'Kolaborasi dengan': {
+    en: 'Collaboration with', ja: 'コラボ相手：', zh: '合作方：', es: 'Colaboración con', ar: 'تعاون مع', fr: 'Collaboration avec', de: 'Zusammenarbeit mit', pt: 'Colaboração com', ko: '협업:'
+  },
+  'Karya Kolaborasi Mitra': {
+    en: 'Partner Collaboration Work', ja: 'パートナーコラボ作品', zh: '合作伙伴联名作品', es: 'Obra en colaboración', ar: 'عمل تعاوني مع شريك', fr: 'Œuvre en collaboration', de: 'Partner-Kooperationswerk', pt: 'Obra em colaboração', ko: '파트너 협업 작품'
+  },
+  'Pengalaman Kolaborasi Mitra': {
+    en: 'Partner Collaboration Experience', ja: 'パートナーコラボ経験', zh: '合作伙伴协作经验', es: 'Experiencia de colaboración', ar: 'خبرة تعاون مع شريك', fr: 'Expérience de collaboration', de: 'Partner-Kooperationserfahrung', pt: 'Experiência de colaboração', ko: '파트너 협업 경험'
+  },
+  'Pengalaman & Prestasi': {
+    en: 'Experience & Achievements', ja: '経歴・実績', zh: '经历与成就', es: 'Experiencia y Logros', ar: 'الخبرات والإنجازات', fr: 'Expériences & Réalisations', de: 'Erfahrung & Erfolge', pt: 'Experiência e Conquistas', ko: '경력 및 성과'
+  },
+  'Detail Lengkap': {
+    en: 'Full Details', ja: '詳細', zh: '详细信息', es: 'Detalles completos', ar: 'التفاصيل الكاملة', fr: 'Détails complets', de: 'Alle Details', pt: 'Detalhes completos', ko: '상세 정보'
+  },
+  'Dokumentasi & Sertifikat': {
+    en: 'Documentation & Certificates', ja: '資料・証明書', zh: '文档与证书', es: 'Documentación y Certificados', ar: 'التوثيق والشهادات', fr: 'Documentation & Certificats', de: 'Dokumentation & Zertifikate', pt: 'Documentação e Certificados', ko: '기록 및 인증서'
+  },
+  'Aktif': {
+    en: 'Active', ja: '選択中', zh: '当前', es: 'Activo', ar: 'نشط', fr: 'Actif', de: 'Aktiv', pt: 'Ativo', ko: '활성'
+  },
+  'Hubungi & Diskusikan': {
+    en: 'Contact & Discuss', ja: '連絡して相談する', zh: '联系与洽谈', es: 'Contactar y discutir', ar: 'تواصل وناقش', fr: 'Contacter & Discuter', de: 'Kontaktieren & Besprechen', pt: 'Contatar e discutir', ko: '문의 및 상담'
+  },
+  'Pengalaman Lainnya': {
+    en: 'Other Experience', ja: 'その他の経験', zh: '其他经历', es: 'Otra experiencia', ar: 'خبرات أخرى', fr: 'Autres expériences', de: 'Weitere Erfahrungen', pt: 'Outras experiências', ko: '기타 경력'
+  },
+  'Dokumentasi Karir': {
+    en: 'Career Documentation', ja: 'キャリア記録', zh: '职业记录', es: 'Documentación profesional', ar: 'توثيق مهني', fr: 'Parcours professionnel', de: 'Karrieredokumentation', pt: 'Documentação de carreira', ko: '경력 기록'
+  },
+  'Dokumentasi Pengalaman': {
+    en: 'Experience Documentation', ja: '経験ドキュメント', zh: '经历文档', es: 'Documentación de experiencia', ar: 'توثيق الخبرة', fr: 'Documentation d\'expérience', de: 'Erfahrungsdokumentation', pt: 'Documentação de experiência', ko: '경력 문서'
+  },
+  'Bagikan Pengalaman ke Media Sosial': {
+    en: 'Share Experience to Social Media', ja: '経験をSNSで共有', zh: '分享经历到社交媒体', es: 'Compartir experiencia en redes sociales', ar: 'مشاركة الخبرة على وسائل التواصل', fr: 'Partager l\'expérience sur les réseaux', de: 'Erfahrung in sozialen Medien teilen', pt: 'Compartilhar experiência nas redes sociais', ko: '소셜 미디어에 경력 공유'
+  },
+  'Tautan pengalaman berhasil disalin!': {
+    en: 'Experience link copied!', ja: '経験リンクをコピーしました！', zh: '经历链接已复制！', es: '¡Enlace de experiencia copiado!', ar: 'تم نسخ رابط الخبرة!', fr: 'Lien de l\'expérience copié !', de: 'Erfahrungslink kopiert!', pt: 'Link da experiência copiado!', ko: '경력 링크가 복사되었습니다!'
+  },
+  'Ketuk untuk lihat detail & foto lengkap': {
+    en: 'Tap to view details & full photos', ja: 'タップして詳細と写真を見る', zh: '点击查看详情和完整照片', es: 'Toca para ver detalles y fotos completas', ar: 'اضغط لعرض التفاصيل والصور الكاملة', fr: 'Appuyez pour voir les détails et photos', de: 'Tippen für Details & vollständige Fotos', pt: 'Toque para ver detalhes e fotos', ko: '탭하여 상세 정보 및 사진 보기'
+  },
+  'Belum ada riwayat pengalaman yang ditampilkan saat ini.': {
+    en: 'No experience records displayed at the moment.', ja: '現在表示されている経歴はありません。', zh: '暂无展示的经历记录。', es: 'No hay registros de experiencia por ahora.', ar: 'لا توجد سجلات خبرة معروضة حالياً.', fr: 'Aucune expérience affichée pour le moment.', de: 'Derzeit keine Erfahrungen vorhanden.', pt: 'Nenhum registro de experiência exibido.', ko: '현재 표시된 경력이 없습니다.'
+  },
+  'Data pengalaman gagal dimuat dari Vercel Blob.': {
+    en: 'Failed to load experience data.', ja: '経歴データの読み込みに失敗しました。', zh: '经历数据加载失败。', es: 'Error al cargar los datos de experiencia.', ar: 'فشل تحميل بيانات الخبرة.', fr: 'Échec du chargement des expériences.', de: 'Erfahrungsdaten konnten nicht geladen werden.', pt: 'Falha ao carregar os dados de experiência.', ko: '경력 데이터를 불러오지 못했습니다.'
+  },
+  'Baru saja': {
+    en: 'Just now', ja: 'たった今', zh: '刚刚', es: 'Hace un momento', ar: 'الآن', fr: 'À l\'instant', de: 'Gerade eben', pt: 'Agora mesmo', ko: '방금 전'
+  },
+  'Pengunjung Anonim': {
+    en: 'Anonymous Visitor', ja: '匿名の訪問者', zh: '匿名访客', es: 'Visitante anónimo', ar: 'زائر مجهول', fr: 'Visiteur anonyme', de: 'Anonymer Besucher', pt: 'Visitante anônimo', ko: '익명 방문자'
+  },
+  'Tinggalkan Pesan & Komentar': {
+    en: 'Leave a Message & Comment', ja: 'メッセージ・コメントを残す', zh: '留言与评论', es: 'Deja un mensaje y comentario', ar: 'اترك رسالة وتعليقاً', fr: 'Laisser un message & commentaire', de: 'Nachricht & Kommentar hinterlassen', pt: 'Deixe uma mensagem e comentário', ko: '메시지 및 댓글 남기기'
+  },
+  'Sampaikan pertanyaan, kebutuhan proyek, atau komentar Anda melalui formulir di bawah.': {
+    en: 'Share your questions, project needs, or comments using the form below.', ja: 'ご質問、プロジェクトのご相談、コメントを以下のフォームから送信してください。', zh: '通过下方表单分享您的问题、项目需求或评论。', es: 'Envía tus preguntas, necesidades de proyecto o comentarios usando el formulario.', ar: 'شارك أسئلتك أو متطلبات مشروعك أو تعليقاتك عبر النموذج أدناه.', fr: 'Partagez vos questions, besoins de projet ou commentaires via le formulaire ci-dessous.', de: 'Teilen Sie Ihre Fragen, Projektanforderungen oder Kommentare über das Formular mit.', pt: 'Compartilhe suas dúvidas, necessidades de projeto ou comentários no formulário abaixo.', ko: '아래 양식을 통해 질문, 프로젝트 문의 또는 댓글을 남겨주세요.'
+  },
+  'Nama atau nama brand kamu': {
+    en: 'Your name or brand name', ja: 'お名前またはブランド名', zh: '您的姓名或品牌名称', es: 'Tu nombre o marca', ar: 'اسمك أو اسم علامتك التجارية', fr: 'Votre nom ou marque', de: 'Ihr Name oder Markenname', pt: 'Seu nome ou marca', ko: '이름 또는 브랜드명'
+  },
+  'Jelaskan kebutuhan proyek, pesan, atau komentar Anda...': {
+    en: 'Describe your project needs, message, or comment...', ja: 'プロジェクトの内容、メッセージ、またはコメントをご記入ください...', zh: '请描述您的项目需求、留言或评论...', es: 'Describe tu proyecto, mensaje o comentario...', ar: 'صف احتياجات مشروعك أو رسالتك أو تعليقك...', fr: 'Décrivez votre projet, message ou commentaire...', de: 'Beschreiben Sie Ihr Projekt, Ihre Nachricht oder Ihren Kommentar...', pt: 'Descreva seu projeto, mensagem ou comentário...', ko: '프로젝트 내용, 메시지 또는 댓글을 입력하세요...'
+  },
+  'Mengirim...': {
+    en: 'Sending...', ja: '送信中...', zh: '发送中...', es: 'Enviando...', ar: 'جاري الإرسال...', fr: 'Envoi...', de: 'Wird gesendet...', pt: 'Enviando...', ko: '전송 중...'
+  },
+  'Semua Komentar & Pesan': {
+    en: 'All Comments & Messages', ja: 'すべてのコメント・メッセージ', zh: '全部评论与留言', es: 'Todos los comentarios y mensajes', ar: 'جميع التعليقات والرسائل', fr: 'Tous les commentaires & messages', de: 'Alle Kommentare & Nachrichten', pt: 'Todos os comentários e mensagens', ko: '모든 댓글 및 메시지'
+  },
+  'Memuat daftar komentar...': {
+    en: 'Loading comments...', ja: 'コメントを読み込み中...', zh: '正在加载评论...', es: 'Cargando comentarios...', ar: 'جاري تحميل التعليقات...', fr: 'Chargement des commentaires...', de: 'Kommentare werden geladen...', pt: 'Carregando comentários...', ko: '댓글 불러오는 중...'
+  },
+  'Belum ada komentar yang masuk': {
+    en: 'No comments yet', ja: 'まだコメントはありません', zh: '暂无评论', es: 'Aún no hay comentarios', ar: 'لا توجد تعليقات بعد', fr: 'Aucun commentaire pour le moment', de: 'Noch keine Kommentare', pt: 'Nenhum comentário ainda', ko: '아직 댓글이 없습니다'
+  },
+  'Jadilah yang pertama menuliskan pesan atau komentar melalui formulir di samping.': {
+    en: 'Be the first to write a message or comment using the form.', ja: 'フォームから最初のメッセージやコメントを書いてみましょう。', zh: '成为第一个通过表单留言或评论的人。', es: 'Sé el primero en escribir un mensaje o comentario.', ar: 'كن أول من يكتب رسالة أو تعليقاً عبر النموذج.', fr: 'Soyez le premier à écrire un message ou commentaire.', de: 'Schreiben Sie den ersten Kommentar über das Formular.', pt: 'Seja o primeiro a escrever uma mensagem ou comentário.', ko: '양식을 통해 첫 번째 메시지나 댓글을 남겨보세요.'
+  },
+  'Tampilkan Lebih Sedikit (3 Terbaru)': {
+    en: 'Show Less (3 Latest)', ja: '折りたたむ（最新3件）', zh: '收起（最新3条）', es: 'Mostrar menos (3 recientes)', ar: 'عرض أقل (أحدث 3)', fr: 'Afficher moins (3 récents)', de: 'Weniger anzeigen (3 neueste)', pt: 'Mostrar menos (3 recentes)', ko: '간략히 보기 (최신 3개)'
+  },
+  'Ngobrol Langsung di WhatsApp': {
+    en: 'Chat Directly on WhatsApp', ja: 'WhatsAppで直接相談', zh: '在 WhatsApp 直接交流', es: 'Chatea directamente en WhatsApp', ar: 'تحدث مباشرة عبر واتساب', fr: 'Discuter directement sur WhatsApp', de: 'Direkt auf WhatsApp chatten', pt: 'Converse direto no WhatsApp', ko: 'WhatsApp에서 바로 상담'
+  },
+  'Chat di WhatsApp': {
+    en: 'Chat on WhatsApp', ja: 'WhatsAppで開く', zh: '打开 WhatsApp', es: 'Abrir WhatsApp', ar: 'محادثة واتساب', fr: 'Ouvrir WhatsApp', de: 'WhatsApp öffnen', pt: 'Conversar no WhatsApp', ko: 'WhatsApp 채팅'
+  },
+  'Kunjungi Instagram Resmi': {
+    en: 'Visit Official Instagram', ja: '公式Instagramへ', zh: '访问官方 Instagram', es: 'Visita el Instagram oficial', ar: 'زيارة إنستغرام الرسمي', fr: 'Visiter l\'Instagram officiel', de: 'Offizielles Instagram besuchen', pt: 'Visite o Instagram oficial', ko: '공식 Instagram 방문'
+  },
+  'Buka Instagram': {
+    en: 'Open Instagram', ja: 'Instagramを開く', zh: '打开 Instagram', es: 'Abrir Instagram', ar: 'فتح إنستغرام', fr: 'Ouvrir Instagram', de: 'Instagram öffnen', pt: 'Abrir Instagram', ko: 'Instagram 열기'
+  },
+  'Kunjungi Threads Resmi': {
+    en: 'Visit Official Threads', ja: '公式Threadsへ', zh: '访问官方 Threads', es: 'Visita el Threads oficial', ar: 'زيارة ثريدز الرسمي', fr: 'Visiter le Threads officiel', de: 'Offizielles Threads besuchen', pt: 'Visite o Threads oficial', ko: '공식 Threads 방문'
+  },
+  'Buka Threads': {
+    en: 'Open Threads', ja: 'Threadsを開く', zh: '打开 Threads', es: 'Abrir Threads', ar: 'فتح ثريدز', fr: 'Ouvrir Threads', de: 'Threads öffnen', pt: 'Abrir Threads', ko: 'Threads 열기'
+  },
+  'Hubungi Lewat Email': {
+    en: 'Contact via Email', ja: 'メールでお問い合わせ', zh: '通过邮件联系', es: 'Contactar por correo', ar: 'تواصل عبر البريد', fr: 'Contacter par e-mail', de: 'Per E-Mail kontaktieren', pt: 'Contatar por e-mail', ko: '이메일로 문의하기'
+  },
+  'Pesan Berhasil Terkirim!': {
+    en: 'Message Sent Successfully!', ja: 'メッセージを送信しました！', zh: '留言发送成功！', es: '¡Mensaje enviado con éxito!', ar: 'تم إرسال الرسالة بنجاح!', fr: 'Message envoyé avec succès !', de: 'Nachricht erfolgreich gesendet!', pt: 'Mensagem enviada com sucesso!', ko: '메시지가 전송되었습니다!'
+  },
+  'Gagal Mengirim Pesan': {
+    en: 'Failed to Send Message', ja: '送信に失敗しました', zh: '发送失败', es: 'Error al enviar el mensaje', ar: 'فشل إرسال الرسالة', fr: 'Échec de l\'envoi du message', de: 'Nachricht konnte nicht gesendet werden', pt: 'Falha ao enviar mensagem', ko: '메시지 전송 실패'
+  },
+  'Silakan coba lagi.': {
+    en: 'Please try again.', ja: 'もう一度お試しください。', zh: '请重试。', es: 'Por favor, inténtalo de nuevo.', ar: 'يرجى المحاولة مرة أخرى.', fr: 'Veuillez réessayer.', de: 'Bitte versuchen Sie es erneut.', pt: 'Por favor, tente novamente.', ko: '다시 시도해 주세요.'
+  },
+  'Muat Statistik, Pengalaman & Kontak': {
+    en: 'Load Stats, Experience & Contact', ja: '統計・経歴・連絡先を表示', zh: '加载统计、经历与联系', es: 'Cargar estadísticas, experiencia y contacto', ar: 'تحميل الإحصاءات والخبرات والتواصل', fr: 'Charger stats, expérience & contact', de: 'Statistiken, Erfahrung & Kontakt laden', pt: 'Carregar estatísticas, experiência e contato', ko: '통계, 경력 및 연락처 불러오기'
+  },
+  'Undang-Undang Perlindungan Hak Cipta': {
+    en: 'Copyright Protection Law', ja: '著作権保護法', zh: '版权保护声明', es: 'Ley de Protección de Derechos de Autor', ar: 'قانون حماية حقوق النشر', fr: 'Loi sur la protection du droit d\'auteur', de: 'Urheberrechtsschutzgesetz', pt: 'Lei de Proteção de Direitos Autorais', ko: '저작권 보호법'
+  },
+  'Seluruh konten, desain, dan materi pada situs ini dilindungi oleh UU No. 28 Tahun 2014 tentang Hak Cipta. Dilarang menjiplak, memperbanyak, atau mendistribusikan karya tanpa izin tertulis dari ALFREELNC.': {
+    en: 'All content, designs, and materials on this site are protected by Indonesian Copyright Law No. 28 of 2014. Copying, reproducing, or distributing works without written permission from ALFREELNC is prohibited.',
+    ja: '本サイトのすべてのコンテンツ・デザイン・素材はインドネシア著作権法（2014年第28号）により保護されています。ALFREELNCの書面による許可なく複製・転載・配布することを禁じます。',
+    zh: '本网站的所有内容、设计和素材均受印度尼西亚《2014年第28号著作权法》保护。未经 ALFREELNC 书面许可，严禁抄袭、复制或分发任何作品。',
+    es: 'Todo el contenido, diseños y materiales de este sitio están protegidos por la Ley de Derechos de Autor N.° 28 de 2014. Queda prohibido copiar, reproducir o distribuir obras sin permiso escrito de ALFREELNC.',
+    ar: 'جميع المحتويات والتصاميم والمواد على هذا الموقع محمية بموجب قانون حقوق النشر رقم 28 لعام 2014. يُحظر نسخ أو إعادة إنتاج أو توزيع الأعمال دون إذن خطي من ALFREELNC.',
+    fr: 'Tout le contenu, les designs et les matériaux de ce site sont protégés par la loi sur le droit d\'auteur n° 28 de 2014. Toute reproduction ou distribution sans autorisation écrite d\'ALFREELNC est interdite.',
+    de: 'Alle Inhalte, Designs und Materialien auf dieser Website sind durch das Urheberrechtsgesetz Nr. 28 von 2014 geschützt. Das Kopieren, Vervielfältigen oder Verbreiten ohne schriftliche Genehmigung von ALFREELNC ist untersagt.',
+    pt: 'Todo o conteúdo, designs e materiais deste site são protegidos pela Lei de Direitos Autorais nº 28 de 2014. É proibido copiar, reproduzir ou distribuir obras sem permissão por escrito da ALFREELNC.',
+    ko: '본 사이트의 모든 콘텐츠, 디자인 및 자료는 2014년 법률 제28호 저작권법의 보호를 받습니다. ALFREELNC의 서면 허가 없이 복제, 무단 도용 또는 배포하는 것을 금합니다.'
+  },
+  'Pintasan Web': {
+    en: 'Quick Links', ja: 'クイックリンク', zh: '快捷导航', es: 'Enlaces rápidos', ar: 'روابط سريعة', fr: 'Liens rapides', de: 'Schnelllinks', pt: 'Links rápidos', ko: '빠른 링크'
+  },
+  'Kontak & Media Sosial': {
+    en: 'Contact & Social Media', ja: '連絡先・SNS', zh: '联系与社交媒体', es: 'Contacto y redes sociales', ar: 'التواصل والشبكات الاجتماعية', fr: 'Contact & Réseaux sociaux', de: 'Kontakt & Soziale Medien', pt: 'Contato e redes sociais', ko: '연락처 및 소셜 미디어'
+  },
+  'Preferensi Cookie': {
+    en: 'Cookie Preferences', ja: 'Cookie設定', zh: 'Cookie 偏好设置', es: 'Preferencias de cookies', ar: 'تفضيلات ملفات الارتباط', fr: 'Préférences des cookies', de: 'Cookie-Einstellungen', pt: 'Preferências de cookies', ko: '쿠키 설정'
+  },
+  'Atas': {
+    en: 'Top', ja: 'トップ', zh: '顶部', es: 'Arriba', ar: 'الأعلى', fr: 'Haut', de: 'Nach oben', pt: 'Topo', ko: '맨 위로'
+  },
+  'Privacy Policy': {
+    en: 'Privacy Policy', ja: 'プライバシーポリシー', zh: '隐私政策', es: 'Política de privacidad', ar: 'سياسة الخصوصية', fr: 'Politique de confidentialité', de: 'Datenschutzrichtlinie', pt: 'Política de privacidade', ko: '개인정보 처리방침'
   },
 
   // Common Tags
@@ -92,7 +336,7 @@ export const BUILTIN_TRANSLATIONS: Record<string, Partial<Record<LanguageCode, s
     fr: 'Comment la règle 60-30-10 est-elle appliquée dans le choix des couleurs d\'identité visuelle ?',
     de: 'Wie wird die 60-30-10-Regel bei der Farbauswahl für die visuelle Identität angewendet?',
     pt: 'Como a regra 60-30-10 é aplicada na seleção de cores da identidade visual?',
-    ko: '시각적 아이덴티티 색상 선택에서 60-30-10 규칙은 어떻게 적용되나요?'
+    ko: '시각적 아이デン티티 색상 선택에서 60-30-10 규칙은 어떻게 적용되나요?'
   },
   'Apa saja ciri khas utama tren desain visual dan poster kreatif terkini?': {
     en: 'What are the main characteristics of current visual design and creative poster trends?',
@@ -208,53 +452,123 @@ export const BUILTIN_TRANSLATIONS: Record<string, Partial<Record<LanguageCode, s
     fr: 'Conception de feed Instagram simple mais percutant avec une typographie visuelle forte et des proportions de couleurs harmonieuses.',
     de: 'Einfaches, aber wirkungsvolles Instagram-Feed-Design mit ausdrucksstarker Typografie und harmonischer Farbgebung.',
     pt: 'Design de feed do Instagram simples mas impactante com tipografia marcante e proporções harmoniosas de cor.',
-    ko: '강렬한 타이포그래피와 조화로운 색상 비율을 갖춘 단순하지만 임팩트 있는 인스타그램 피드 디자인.'
+    ko: '강렬한 타이ポ그래피와 조화로운 색상 비율을 갖춘 단순하지만 임팩트 있는 인스타그램 피드 디자인.'
   },
   'Idul Fitri Story': {
     en: 'Eid Mubarak Story', ja: 'イード・アル＝フィトル ストーリー', zh: '开斋节快拍设计', es: 'Historia de Eid Mubarak', ar: 'قصة عيد الفطر', fr: 'Story de l\'Aïd', de: 'Zuckerfest Story-Format', pt: 'Story do Eid Mubarak', ko: '이드 무바라크 스토리'
   },
   'Coffee Brand Identity': {
-    en: 'Coffee Brand Identity', ja: 'コーヒーブランドアイデンティティ', zh: '咖啡品牌视觉识别', es: 'Identidad de Marca de Café', ar: 'هوية علامة تجارية للقهوة', fr: 'Identité de Marque de Café', de: 'Kaffeemarken-Identität', pt: 'Identidade de Marca de Café', ko: '커피 브랜드 아이덴티티'
+    en: 'Coffee Brand Identity', ja: 'コーヒーブランドアイデンティティ', zh: '咖啡品牌视觉识别', es: 'Identidad de Marca de Café', ar: 'هوية علامة تجارية للقهوة', fr: 'Identité de Marque de Café', de: 'Kaffeemarken-Identität', pt: 'Identidade de Marca de Café', ko: '커피 브랜드 아이デン티티'
   },
   'Minimalist 3D Studio': {
     en: 'Minimalist 3D Studio', ja: 'ミニマリスト3Dスタジオ', zh: '极简 3D 工作室', es: 'Estudio 3D Minimalista', ar: 'استوديو ثلاثي الأبعاد بسيط', fr: 'Studio 3D Minimaliste', de: 'Minimalistisches 3D-Studio', pt: 'Estúdio 3D Minimalista', ko: '미니멀 3D 스튜디오'
   }
 };
 
+// Pre-build lowercase lookup map for instant O(1) dictionary hits
+const BUILTIN_LOWER = new Map<string, Partial<Record<LanguageCode, string>>>();
+for (const [k, v] of Object.entries(BUILTIN_TRANSLATIONS)) {
+  BUILTIN_LOWER.set(k.trim().toLowerCase(), v);
+}
+
 // In-memory runtime translation cache
 const memoryCache = new Map<string, string>();
+const failedCache = new Map<string, number>();
+const FAILED_RETRY_MS = 60_000;
 
-// LocalStorage persistent cache helpers
+// Short deterministic FNV-1a hash for safe localStorage keys on long paragraphs
+function hashText(str: string): string {
+  let h1 = 0xdeadbeef ^ str.length;
+  let h2 = 0x41c6ce57 ^ str.length;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${(h2 >>> 0).toString(36)}${(h1 >>> 0).toString(36)}_${str.length}`;
+}
+
 function getCacheKey(lang: string, text: string): string {
-  return `app_trans_${lang}_${text.trim()}`;
+  return `app_t2_${lang}_${hashText(text.trim())}`;
+}
+
+// Debounced global update emitter so React batches re-renders smoothly
+let notifyTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleTranslationNotify() {
+  if (typeof window === 'undefined' || notifyTimer !== null) return;
+  notifyTimer = setTimeout(() => {
+    notifyTimer = null;
+    window.dispatchEvent(new CustomEvent('app_translation_updated'));
+  }, 16);
+}
+
+// Track active batch state so LanguageProvider can hold the transition curtain until all strings finish
+const pendingQueuesByLang = new Map<LanguageCode, Set<string>>();
+const flushTimersByLang = new Map<LanguageCode, ReturnType<typeof setTimeout>>();
+const activeBatchFlushes = new Map<LanguageCode, Promise<void>>();
+const batchWaiters = new Map<LanguageCode, Set<() => void>>();
+
+// Concurrency limiter queue so switching language never floods external APIs
+const MAX_CONCURRENT = 6;
+let activeCount = 0;
+const taskQueue: Array<() => void> = [];
+
+function runWithConcurrency<T>(fn: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const execute = () => {
+      activeCount++;
+      fn()
+        .then(resolve, reject)
+        .finally(() => {
+          activeCount--;
+          const next = taskQueue.shift();
+          if (next) next();
+        });
+    };
+    if (activeCount < MAX_CONCURRENT) {
+      execute();
+    } else {
+      taskQueue.push(execute);
+    }
+  });
+}
+
+// Skip pure numbers, emails, URLs, symbols, or whitespace
+function isNonTranslatable(text: string): boolean {
+  const t = text.trim();
+  if (!t || t.length < 2) return true;
+  if (/^[\d\s+\-.,:;!?/\\|@#$%^&*()[\]{}<>=~`'"]+$/.test(t)) return true;
+  if (/^https?:\/\/\S+$/i.test(t)) return true;
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)) return true;
+  return false;
 }
 
 export function getCachedTranslation(text: string, lang: LanguageCode): string | null {
   if (!text || lang === 'id') return text;
   const trimmed = text.trim();
+  if (!trimmed) return text;
+  if (isNonTranslatable(trimmed)) return trimmed;
 
-  // 1. Check in-memory cache
+  // 1. In-memory cache
   const memKey = `${lang}::${trimmed}`;
-  if (memoryCache.has(memKey)) {
-    return memoryCache.get(memKey)!;
+  const memHit = memoryCache.get(memKey);
+  if (memHit !== undefined) return memHit;
+
+  // 2. Built-in curated dictionary (instant O(1))
+  const directDict = BUILTIN_TRANSLATIONS[trimmed]?.[lang];
+  if (directDict) {
+    memoryCache.set(memKey, directDict);
+    return directDict;
+  }
+  const lowerDict = BUILTIN_LOWER.get(trimmed.toLowerCase())?.[lang];
+  if (lowerDict) {
+    memoryCache.set(memKey, lowerDict);
+    return lowerDict;
   }
 
-  // 2. Check built-in curated dictionary
-  if (BUILTIN_TRANSLATIONS[trimmed] && BUILTIN_TRANSLATIONS[trimmed][lang]) {
-    const val = BUILTIN_TRANSLATIONS[trimmed][lang]!;
-    memoryCache.set(memKey, val);
-    return val;
-  }
-
-  // Also check without trailing punctuation or spaces
-  for (const [k, v] of Object.entries(BUILTIN_TRANSLATIONS)) {
-    if (k.toLowerCase() === trimmed.toLowerCase() && v[lang]) {
-      memoryCache.set(memKey, v[lang]!);
-      return v[lang]!;
-    }
-  }
-
-  // 3. Check localStorage
+  // 3. Persistent localStorage cache
   if (typeof window !== 'undefined') {
     try {
       const stored = localStorage.getItem(getCacheKey(lang, trimmed));
@@ -277,99 +591,408 @@ export function saveCachedTranslation(text: string, lang: LanguageCode, translat
   if (typeof window !== 'undefined') {
     try {
       localStorage.setItem(getCacheKey(lang, trimmed), translated);
-    } catch {}
+    } catch {
+      // Ignore quota exceeded errors gracefully
+    }
+  }
+}
+
+// Split long text into chunks preserving line breaks so GTX URL stays compact
+function splitTextIntoChunks(text: string, maxLen = 900): string[] {
+  if (text.length <= maxLen) return [text];
+  const chunks: string[] = [];
+  const paragraphs = text.split(/(\n+)/);
+  let current = '';
+
+  for (const part of paragraphs) {
+    if ((current + part).length <= maxLen) {
+      current += part;
+      continue;
+    }
+    if (current) {
+      chunks.push(current);
+      current = '';
+    }
+    if (part.length <= maxLen) {
+      current = part;
+    } else {
+      const sentences = part.split(/(?<=[.!?])\s+/);
+      for (const sentence of sentences) {
+        if ((current + (current ? ' ' : '') + sentence).length <= maxLen) {
+          current += (current ? ' ' : '') + sentence;
+        } else {
+          if (current) chunks.push(current);
+          if (sentence.length <= maxLen) {
+            current = sentence;
+          } else {
+            for (let i = 0; i < sentence.length; i += maxLen) {
+              chunks.push(sentence.slice(i, i + maxLen));
+            }
+            current = '';
+          }
+        }
+      }
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+const GTX_LANG_MAP: Record<LanguageCode, string> = {
+  id: 'id',
+  en: 'en',
+  ja: 'ja',
+  zh: 'zh-CN',
+  es: 'es',
+  ar: 'ar',
+  fr: 'fr',
+  de: 'de',
+  pt: 'pt',
+  ko: 'ko',
+};
+
+const MYMEMORY_LANG_MAP: Record<LanguageCode, string> = {
+  id: 'id-ID',
+  en: 'en-GB',
+  ja: 'ja-JP',
+  zh: 'zh-CN',
+  es: 'es-ES',
+  ar: 'ar-SA',
+  fr: 'fr-FR',
+  de: 'de-DE',
+  pt: 'pt-PT',
+  ko: 'ko-KR',
+};
+
+async function translateChunkViaGtx(chunk: string, targetLang: LanguageCode): Promise<string | null> {
+  try {
+    const tl = GTX_LANG_MAP[targetLang] || targetLang;
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(chunk)}`;
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!Array.isArray(data) || !Array.isArray(data[0])) return null;
+    const translated = data[0]
+      .map((seg: unknown) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+      .join('');
+    return translated.trim().length > 0 ? translated : null;
+  } catch {
+    return null;
+  }
+}
+
+async function translateChunkViaMyMemory(chunk: string, targetLang: LanguageCode): Promise<string | null> {
+  if (chunk.length > 480) return null;
+  try {
+    const targetCode = MYMEMORY_LANG_MAP[targetLang] || targetLang;
+    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk)}&langpair=id|${targetCode}`;
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const json = await res.json();
+    const translated = json?.responseData?.translatedText;
+    if (
+      translated &&
+      typeof translated === 'string' &&
+      !translated.includes('MYMEMORY WARNING') &&
+      !translated.includes('INVALID LANGUAGE')
+    ) {
+      return translated;
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
 
 // Active in-flight requests to avoid duplicating calls
 const inFlightRequests = new Map<string, Promise<string>>();
 
-export async function fetchDynamicTranslation(text: string, targetLang: LanguageCode): Promise<string> {
-  if (!text || targetLang === 'id') return text;
-  const trimmed = text.trim();
-
-  // Check cache first
-  const cached = getCachedTranslation(trimmed, targetLang);
-  if (cached) return cached;
-
+async function translateSingleInternal(trimmed: string, targetLang: LanguageCode): Promise<boolean> {
   const requestKey = `${targetLang}::${trimmed}`;
-  if (inFlightRequests.has(requestKey)) {
-    return inFlightRequests.get(requestKey)!;
+  const chunks = splitTextIntoChunks(trimmed, 900);
+  const results: string[] = [];
+  let anyTranslated = false;
+
+  for (const chunk of chunks) {
+    if (!chunk.trim()) {
+      results.push(chunk);
+      continue;
+    }
+    let translatedChunk = await translateChunkViaGtx(chunk, targetLang);
+    if (!translatedChunk) {
+      translatedChunk = await translateChunkViaMyMemory(chunk, targetLang);
+    }
+    if (translatedChunk) {
+      anyTranslated = true;
+      results.push(translatedChunk);
+    } else {
+      results.push(chunk);
+    }
   }
 
-  const promise = (async () => {
-    try {
-      // 1. Try server-side translation proxy (/api/translate)
-      const res = await fetch('/api/translate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: trimmed, targetLang, sourceLang: 'id' }),
-      });
+  if (anyTranslated) {
+    const combined = results.join('');
+    failedCache.delete(requestKey);
+    saveCachedTranslation(trimmed, targetLang, combined);
+    return true;
+  }
 
-      if (res.ok) {
-        const data = await res.json();
-        if (data.translatedText && typeof data.translatedText === 'string') {
-          saveCachedTranslation(trimmed, targetLang, data.translatedText);
-          // Notify listeners of newly translated text
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('app_translation_updated', {
-              detail: { text: trimmed, lang: targetLang, translated: data.translatedText }
-            }));
-          }
-          return data.translatedText;
-        }
-      }
-    } catch (e) {
-      console.warn('Server translation fallback triggered:', e);
+  failedCache.set(requestKey, Date.now());
+  return false;
+}
+
+export async function fetchDynamicTranslation(
+  text: string,
+  targetLang: LanguageCode,
+  silent = false
+): Promise<string> {
+  if (!text || targetLang === 'id') return text;
+  const trimmed = text.trim();
+  if (!trimmed || isNonTranslatable(trimmed)) return text;
+
+  const cached = getCachedTranslation(trimmed, targetLang);
+  if (cached !== null) return cached;
+
+  const requestKey = `${targetLang}::${trimmed}`;
+  const lastFailed = failedCache.get(requestKey);
+  if (lastFailed && Date.now() - lastFailed < FAILED_RETRY_MS) {
+    return text;
+  }
+
+  const existing = inFlightRequests.get(requestKey);
+  if (existing) return existing;
+
+  const promise = runWithConcurrency(async () => {
+    const ok = await translateSingleInternal(trimmed, targetLang);
+    if (ok && !silent) {
+      scheduleTranslationNotify();
     }
-
-    // 2. Direct client fallback via MyMemory API if server is unreachable
-    try {
-      const langMap: Record<string, string> = {
-        'zh': 'zh-CN', 'id': 'id-ID', 'en': 'en-GB', 'ja': 'ja-JP',
-        'es': 'es-ES', 'ar': 'ar-SA', 'fr': 'fr-FR', 'de': 'de-DE',
-        'pt': 'pt-PT', 'ko': 'ko-KR'
-      };
-      const targetCode = langMap[targetLang] || targetLang;
-      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(trimmed)}&langpair=id|${targetCode}`;
-      const res = await fetch(url);
-      if (res.ok) {
-        const json = await res.json();
-        const translated = json?.responseData?.translatedText;
-        if (translated && typeof translated === 'string' && !translated.includes('MYMEMORY WARNING')) {
-          saveCachedTranslation(trimmed, targetLang, translated);
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('app_translation_updated', {
-              detail: { text: trimmed, lang: targetLang, translated }
-            }));
-          }
-          return translated;
-        }
-      }
-    } catch {}
-
-    return trimmed;
-  })();
+    return getCachedTranslation(trimmed, targetLang) || text;
+  });
 
   inFlightRequests.set(requestKey, promise);
   try {
-    const result = await promise;
-    return result;
+    return await promise;
   } finally {
     inFlightRequests.delete(requestKey);
   }
 }
 
+function buildLineBatches(items: string[], maxChars = 1600, maxItems = 20): { batches: string[][]; singles: string[] } {
+  const batches: string[][] = [];
+  const singles: string[] = [];
+  let current: string[] = [];
+  let currentLen = 0;
+
+  for (const item of items) {
+    // Keep multi-line or very long strings as individual requests to keep line mapping exact
+    if (item.includes('\n') || item.length > 650) {
+      singles.push(item);
+      continue;
+    }
+    const nextLen = currentLen + item.length + (current.length > 0 ? 1 : 0);
+    if (current.length >= maxItems || (current.length > 0 && nextLen > maxChars)) {
+      batches.push(current);
+      current = [item];
+      currentLen = item.length;
+    } else {
+      current.push(item);
+      currentLen = nextLen;
+    }
+  }
+  if (current.length > 0) batches.push(current);
+  return { batches, singles };
+}
+
+async function translateLineBatch(batch: string[], targetLang: LanguageCode): Promise<void> {
+  if (batch.length === 1) {
+    await runWithConcurrency(() => translateSingleInternal(batch[0], targetLang));
+    return;
+  }
+
+  const joined = batch.join('\n');
+  const translated = await runWithConcurrency(() => translateChunkViaGtx(joined, targetLang));
+
+  if (translated) {
+    const lines = translated.split(/\r?\n/);
+    if (lines.length === batch.length) {
+      for (let i = 0; i < batch.length; i++) {
+        const src = batch[i];
+        const dst = lines[i].trim();
+        if (dst) {
+          failedCache.delete(`${targetLang}::${src}`);
+          saveCachedTranslation(src, targetLang, dst);
+        }
+      }
+      return;
+    }
+  }
+
+  // Rare fallback when GTX alters line count: translate each item individually in parallel
+  await Promise.all(
+    batch.map((item) => runWithConcurrency(() => translateSingleInternal(item, targetLang)))
+  );
+}
+
+export function hasPendingTranslations(lang: LanguageCode): boolean {
+  if (lang === 'id') return false;
+  const queued = pendingQueuesByLang.get(lang);
+  if (queued && queued.size > 0) return true;
+  if (activeBatchFlushes.has(lang)) return true;
+  return false;
+}
+
+export function flushPendingTranslations(targetLang: LanguageCode): Promise<void> {
+  if (targetLang === 'id') return Promise.resolve();
+
+  const existingTimer = flushTimersByLang.get(targetLang);
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+    flushTimersByLang.delete(targetLang);
+  }
+
+  const existingFlush = activeBatchFlushes.get(targetLang);
+  if (existingFlush) return existingFlush;
+
+  const queued = pendingQueuesByLang.get(targetLang);
+  if (!queued || queued.size === 0) {
+    return Promise.resolve();
+  }
+
+  const items = Array.from(queued).filter((text) => {
+    if (getCachedTranslation(text, targetLang) !== null) return false;
+    const reqKey = `${targetLang}::${text}`;
+    const lastFailed = failedCache.get(reqKey);
+    if (lastFailed && Date.now() - lastFailed < FAILED_RETRY_MS) return false;
+    return true;
+  });
+  queued.clear();
+
+  if (items.length === 0) {
+    return Promise.resolve();
+  }
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('app_translation_batch_start', { detail: { lang: targetLang, count: items.length } }));
+  }
+
+  const flushPromise = (async () => {
+    try {
+      const { batches, singles } = buildLineBatches(items);
+      await Promise.all([
+        ...batches.map((b) => translateLineBatch(b, targetLang)),
+        ...singles.map((s) => fetchDynamicTranslation(s, targetLang, true)),
+      ]);
+    } finally {
+      activeBatchFlushes.delete(targetLang);
+
+      // Emit a single atomic update so every translated label swaps simultaneously in one frame
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('app_translation_updated'));
+      }
+
+      // If more uncached strings appeared while this batch ran, drain them too before firing done
+      const remaining = pendingQueuesByLang.get(targetLang);
+      if (remaining && remaining.size > 0) {
+        await flushPendingTranslations(targetLang);
+        return;
+      }
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('app_translation_batch_done', { detail: { lang: targetLang } }));
+      }
+      const waiters = batchWaiters.get(targetLang);
+      if (waiters) {
+        waiters.forEach((fn) => fn());
+        waiters.clear();
+      }
+    }
+  })();
+
+  activeBatchFlushes.set(targetLang, flushPromise);
+  return flushPromise;
+}
+
+export function waitForPendingTranslations(targetLang: LanguageCode, timeoutMs = 12000): Promise<void> {
+  if (targetLang === 'id') return Promise.resolve();
+  if (!hasPendingTranslations(targetLang)) return Promise.resolve();
+
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      const set = batchWaiters.get(targetLang);
+      if (set) set.delete(done);
+      resolve();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    let set = batchWaiters.get(targetLang);
+    if (!set) {
+      set = new Set();
+      batchWaiters.set(targetLang, set);
+    }
+    set.add(done);
+    void flushPendingTranslations(targetLang);
+  });
+}
+
+function enqueueDynamicTranslation(trimmed: string, targetLang: LanguageCode) {
+  let set = pendingQueuesByLang.get(targetLang);
+  if (!set) {
+    set = new Set();
+    pendingQueuesByLang.set(targetLang, set);
+  }
+  set.add(trimmed);
+
+  if (!flushTimersByLang.has(targetLang)) {
+    const timer = setTimeout(() => {
+      flushTimersByLang.delete(targetLang);
+      void flushPendingTranslations(targetLang);
+    }, 24);
+    flushTimersByLang.set(targetLang, timer);
+  }
+}
+
 /**
- * Synchronous translate helper with automatic background fetch.
- * Returns the translated text if cached/curated, or initiates background translation.
+ * Synchronous translate helper with atomic batched fetch.
+ * - Returns cached/curated translation immediately.
+ * - While an uncached string is being translated, returns '' so untranslated Indonesian
+ *   text is NEVER flashed before the target language is ready.
+ * - Only falls back to original text if translation genuinely failed (e.g. offline).
  */
 export function translateDynamicSync(text: string, targetLang: LanguageCode): string {
   if (!text || targetLang === 'id') return text;
-  const cached = getCachedTranslation(text, targetLang);
-  if (cached) return cached;
+  const trimmed = text.trim();
+  if (!trimmed || isNonTranslatable(trimmed)) return text;
 
-  // Trigger background fetch if not already in flight
-  fetchDynamicTranslation(text, targetLang);
-  return text;
+  const cached = getCachedTranslation(trimmed, targetLang);
+  if (cached !== null) {
+    const leadMatch = text.match(/^\s*/)?.[0] || '';
+    const trailMatch = text.match(/\s*$/)?.[0] || '';
+    return `${leadMatch}${cached}${trailMatch}`;
+  }
+
+  const requestKey = `${targetLang}::${trimmed}`;
+  const lastFailed = failedCache.get(requestKey);
+  if (lastFailed && Date.now() - lastFailed < FAILED_RETRY_MS) {
+    return text;
+  }
+
+  enqueueDynamicTranslation(trimmed, targetLang);
+  return '';
+}
+
+/**
+ * Translates HTML content safely by splitting around tags and only translating text segments,
+ * keeping links, bolding, line breaks, and lists intact.
+ */
+export function translateHtmlSync(html: string, targetLang: LanguageCode): string {
+  if (!html || targetLang === 'id') return html;
+  if (!html.includes('<')) return translateDynamicSync(html, targetLang);
+
+  return html.replace(/(>|^)([^<]+)(?=<|$)/g, (full, prefix: string, textSegment: string) => {
+    const trimmed = textSegment.trim();
+    if (!trimmed || isNonTranslatable(trimmed)) return full;
+    const translated = translateDynamicSync(textSegment, targetLang);
+    return `${prefix}${translated}`;
+  });
 }

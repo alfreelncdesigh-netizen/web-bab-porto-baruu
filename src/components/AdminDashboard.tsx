@@ -766,6 +766,7 @@ export default function AdminDashboard() {
                 {(() => {
                   const labels: Record<string, string> = {
                     portfolio: 'Kelola Karya (Portofolio)',
+                    video: 'Kelola Menu Video',
                     quickSearch: 'Kelola Quick Filter Q&A',
                     blog: 'Kelola Quick Filter Q&A',
                     experience: 'Kelola Pengalaman',

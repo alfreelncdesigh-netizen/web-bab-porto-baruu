@@ -68,6 +68,13 @@ export interface SiteSettingsJsonData {
     collaboratorAccounts: any[];
   };
   defaultPortfolioLayout?: 'grid-3' | 'grid-2';
+  videoPage?: {
+    heroImage?: string;
+    heroTitle1?: string;
+    heroTitle2?: string;
+    description?: string;
+    videos?: any[];
+  };
   savedAt: number;
   updatedAt: string;
   version: number;
@@ -187,6 +194,13 @@ export const DEFAULT_SITE_SETTINGS_SEED: SiteSettingsJsonData = {
     ],
   },
   defaultPortfolioLayout: 'grid-3',
+  videoPage: {
+    heroImage: '',
+    heroTitle1: 'KOLEKSI',
+    heroTitle2: 'VIDEO & KARYA VISUAL',
+    description: '',
+    videos: [],
+  },
   savedAt: Date.now(),
   updatedAt: new Date().toISOString(),
   version: 1,

@@ -50,6 +50,30 @@ export interface CollaborationConfig {
   collaboratorAccounts?: CollaboratorAccount[];
 }
 
+export type VideoAspectMode = 'auto' | '16:9' | '9:16' | '4:5' | '1:1' | '4:3' | '21:9';
+
+export interface VideoItem {
+  id: string;
+  url: string;
+  title?: string;
+  description?: string;
+  aspectRatio?: VideoAspectMode;
+  detectedWidth?: number;
+  detectedHeight?: number;
+  cropTopPx?: number;
+  cropBottomPx?: number;
+  active?: boolean;
+  addedAt?: number;
+}
+
+export interface VideoPageConfig {
+  heroImage?: string;
+  heroTitle1?: string;
+  heroTitle2?: string;
+  description?: string;
+  videos?: VideoItem[];
+}
+
 export interface SiteSettings {
   fullName: string;
   heroBadge: string;
@@ -78,11 +102,20 @@ export interface SiteSettings {
   cvSections?: CvSectionItem[];
   collaboration?: CollaborationConfig;
   defaultPortfolioLayout?: 'grid-3' | 'grid-2';
+  videoPage?: VideoPageConfig;
   savedAt?: number;
   updatedAt?: string;
   version?: number;
   _isRemoteSynced?: boolean;
 }
+
+export const defaultVideoPage: VideoPageConfig = {
+  heroImage: '',
+  heroTitle1: 'KOLEKSI',
+  heroTitle2: 'VIDEO & KARYA VISUAL',
+  description: '',
+  videos: [],
+};
 
 export const defaultPromoPosters: PromoPosterItem[] = [];
 
@@ -202,5 +235,6 @@ export const defaultSettings: SiteSettings = {
       },
     ],
   },
+  videoPage: defaultVideoPage,
   savedAt: 0,
 };

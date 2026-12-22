@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence, type Variants } from 'framer-motion';
-import { ExternalLink, X, Check, Calendar, User, Share2, Copy, Layers, ArrowRight, Search, MessageCircle, Maximize2, Minimize2, Handshake, AlertTriangle, RefreshCw, Lock, Download, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ExternalLink, X, Check, Calendar, User, Share2, Copy, Layers, ArrowRight, Search, MessageCircle, Maximize2, Minimize2, Handshake, AlertTriangle, RefreshCw, Lock, Download } from 'lucide-react';
 import { Project } from '../types/project';
 import { getStoredProjects, cleanProjects, sortProjectsByRecency, subscribeProjectsRealtime, subscribeContentBlobErrors, fetchProjectsFromBlob, getStoredSettings, subscribeSettingsRealtime } from '../lib/contentStorage';
 import { resolveImageUrl, resolveProtectedArtworkUrl, handleImageError, FALLBACK_IMAGE } from '../lib/imageResolver';
@@ -320,25 +320,45 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
     () => getFallbackDominantPalette()
   );
 
-  // State & gesture refs untuk menggeser galeri karya kanan/kiri secara mulus (60/120fps track)
-  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
-  const [isSwiping, setIsSwiping] = useState(false);
+  // Gesture refs untuk menggeser galeri karya kanan/kiri secara instan (direct DOM GPU translate3d, 0 re-render saat drag)
   const swipeStartXRef = useRef<number | null>(null);
   const swipeStartYRef = useRef<number | null>(null);
-  const swipeStartTimeRef = useRef<number>(0);
   const swipeAxisRef = useRef<'x' | 'y' | null>(null);
   const suppressClickAfterSwipeRef = useRef(false);
   const swipeOffsetRef = useRef(0);
-  const swipeRafRef = useRef<number | null>(null);
+  const swipeSamplesRef = useRef<Array<{ x: number; t: number }>>([]);
   const activePointerIdRef = useRef<number | null>(null);
   const swipeCapturedElRef = useRef<HTMLElement | null>(null);
-  const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
+  const activeTrackRef = useRef<HTMLDivElement | null>(null);
   const activeViewportWidthRef = useRef<number>(360);
+  const activeIndexRef = useRef<number>(0);
+  const totalSlidesRef = useRef<number>(1);
   const quickViewViewportRef = useRef<HTMLDivElement | null>(null);
   const lightboxViewportRef = useRef<HTMLDivElement | null>(null);
+  const quickViewTrackRef = useRef<HTMLDivElement | null>(null);
+  const lightboxTrackRef = useRef<HTMLDivElement | null>(null);
   const thumbStripRef = useRef<HTMLDivElement | null>(null);
+  const swipeBaseOffsetRef = useRef<number>(0);
 
   const [isFullscreenLightbox, setIsFullscreenLightbox] = useState(false);
+  const [slideRatios, setSlideRatios] = useState<Record<string, number>>({});
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.innerWidth < 768;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobileViewport(mq.matches);
+    sync();
+    if (mq.addEventListener) {
+      mq.addEventListener('change', sync);
+      return () => mq.removeEventListener('change', sync);
+    }
+    mq.addListener(sync);
+    return () => mq.removeListener(sync);
+  }, []);
   const [copied, setCopied] = useState(false);
   const [showSharePopup, setShowSharePopup] = useState(false);
   const [sharingProject, setSharingProject] = useState<Project | null>(null);
@@ -761,6 +781,13 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
     setActiveImageIndex(0);
     setImageFitMode('cover');
     setShowSharePopup(false);
+    setSlideRatios(() => {
+      const next: Record<string, number> = {};
+      if (projectToOpen.image && projectToOpen.imageWidth && projectToOpen.imageHeight) {
+        next[projectToOpen.image] = projectToOpen.imageWidth / projectToOpen.imageHeight;
+      }
+      return next;
+    });
 
     if (typeof window !== 'undefined') {
       try {
@@ -839,11 +866,36 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
   const activeImage = uniqueGalleryImages[activeImageIndex] || selectedProject?.image || '';
   const protectedActiveImage = resolveProtectedArtworkUrl(activeImage);
 
-  const resetSwipeState = () => {
-    if (swipeRafRef.current !== null) {
-      cancelAnimationFrame(swipeRafRef.current);
-      swipeRafRef.current = null;
-    }
+  activeIndexRef.current = activeImageIndex;
+  totalSlidesRef.current = uniqueGalleryImages.length;
+
+  const SNAP_TRANSITION = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
+
+  const getTrackViewportWidth = (trackEl: HTMLDivElement | null, fallbackEl?: HTMLDivElement | null) => {
+    const w =
+      fallbackEl?.getBoundingClientRect().width ||
+      trackEl?.parentElement?.getBoundingClientRect().width ||
+      activeViewportWidthRef.current ||
+      (typeof window !== 'undefined' ? window.innerWidth : 360) ||
+      360;
+    return Math.max(1, w);
+  };
+
+  const applyTrackTransform = (
+    trackEl: HTMLDivElement | null,
+    slideIndex: number,
+    offsetPx: number,
+    transitionCss: string,
+    explicitViewportWidth?: number
+  ) => {
+    if (!trackEl) return;
+    const viewportW = explicitViewportWidth || getTrackViewportWidth(trackEl);
+    const x = Math.round(-slideIndex * viewportW + offsetPx);
+    trackEl.style.transition = transitionCss;
+    trackEl.style.transform = `translate3d(${x}px, 0, 0)`;
+  };
+
+  const resetSwipeState = (animateSnap = false) => {
     if (swipeCapturedElRef.current && activePointerIdRef.current !== null) {
       try {
         if (swipeCapturedElRef.current.hasPointerCapture(activePointerIdRef.current)) {
@@ -851,51 +903,59 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
         }
       } catch {}
     }
+    const trackEl = activeTrackRef.current;
+    if (trackEl && animateSnap) {
+      applyTrackTransform(trackEl, activeIndexRef.current, 0, SNAP_TRANSITION, activeViewportWidthRef.current);
+    }
     swipeCapturedElRef.current = null;
     activePointerIdRef.current = null;
-    touchStartPosRef.current = null;
+    activeTrackRef.current = null;
     swipeStartXRef.current = null;
     swipeStartYRef.current = null;
     swipeAxisRef.current = null;
     swipeOffsetRef.current = 0;
-    setSwipeOffsetX(0);
-    setIsSwiping(false);
-  };
-
-  const goToPrevGalleryImage = (e?: React.MouseEvent) => {
-    e?.stopPropagation();
-    if (uniqueGalleryImages.length <= 1) return;
-    resetSwipeState();
-    setActiveImageIndex((prev) => (prev > 0 ? prev - 1 : uniqueGalleryImages.length - 1));
-  };
-
-  const goToNextGalleryImage = (e?: React.MouseEvent) => {
-    e?.stopPropagation();
-    if (uniqueGalleryImages.length <= 1) return;
-    resetSwipeState();
-    setActiveImageIndex((prev) => (prev < uniqueGalleryImages.length - 1 ? prev + 1 : 0));
+    swipeBaseOffsetRef.current = 0;
+    swipeSamplesRef.current = [];
   };
 
   const beginSwipe = (
     clientX: number,
     clientY: number,
-    viewportEl?: HTMLDivElement | null,
+    viewportEl: HTMLDivElement | null,
+    trackEl: HTMLDivElement | null,
     pointerId?: number
   ) => {
-    if (uniqueGalleryImages.length <= 1) return;
-    if (swipeRafRef.current !== null) {
-      cancelAnimationFrame(swipeRafRef.current);
-      swipeRafRef.current = null;
+    if (totalSlidesRef.current <= 1) return;
+    const viewportW = getTrackViewportWidth(trackEl, viewportEl);
+    activeViewportWidthRef.current = viewportW;
+
+    // Tangkap posisi visual aktual jika user langsung menggeser ulang saat animasi snap belum selesai (0 delay!)
+    let interruptedOffset = 0;
+    if (trackEl) {
+      try {
+        const computed = window.getComputedStyle(trackEl).transform;
+        if (computed && computed !== 'none') {
+          const matrix = new DOMMatrixReadOnly(computed);
+          const expectedX = -activeIndexRef.current * viewportW;
+          const delta = matrix.m41 - expectedX;
+          if (Number.isFinite(delta) && Math.abs(delta) > 0.5 && Math.abs(delta) < viewportW * 1.2) {
+            interruptedOffset = delta;
+          }
+        }
+      } catch {}
+      trackEl.style.transition = 'none';
+      applyTrackTransform(trackEl, activeIndexRef.current, interruptedOffset, 'none', viewportW);
     }
+
     swipeStartXRef.current = clientX;
     swipeStartYRef.current = clientY;
-    swipeStartTimeRef.current = performance.now();
-    activeViewportWidthRef.current = viewportEl?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 360) || 360;
     activePointerIdRef.current = pointerId ?? null;
+    activeTrackRef.current = trackEl;
     swipeCapturedElRef.current = null;
     swipeAxisRef.current = null;
-    swipeOffsetRef.current = 0;
-    setSwipeOffsetX(0);
+    swipeBaseOffsetRef.current = interruptedOffset;
+    swipeOffsetRef.current = interruptedOffset;
+    swipeSamplesRef.current = [{ x: clientX, t: performance.now() }];
   };
 
   const moveSwipe = (
@@ -905,7 +965,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
     pointerId?: number
   ) => {
     if (
-      uniqueGalleryImages.length <= 1 ||
+      totalSlidesRef.current <= 1 ||
       swipeStartXRef.current === null ||
       swipeStartYRef.current === null
     ) {
@@ -915,10 +975,12 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
     const dy = clientY - swipeStartYRef.current;
 
     if (!swipeAxisRef.current) {
-      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
-      if (Math.abs(dx) >= Math.abs(dy) * 0.85) {
+      if (Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
+      if (Math.abs(dx) >= Math.abs(dy) * 0.75) {
         swipeAxisRef.current = 'x';
-        setIsSwiping(true);
+        if (activeTrackRef.current) {
+          activeTrackRef.current.style.transition = 'none';
+        }
       } else {
         swipeAxisRef.current = 'y';
         return;
@@ -926,113 +988,238 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
     }
 
     if (swipeAxisRef.current === 'x') {
-      if (viewportEl && pointerId !== undefined && swipeCapturedElRef.current !== viewportEl) {
+      if (
+        viewportEl &&
+        pointerId !== undefined &&
+        swipeCapturedElRef.current !== viewportEl
+      ) {
         try {
           viewportEl.setPointerCapture(pointerId);
           swipeCapturedElRef.current = viewportEl;
         } catch {}
       }
-      const atStart = activeImageIndex === 0 && dx > 0;
-      const atEnd = activeImageIndex === uniqueGalleryImages.length - 1 && dx < 0;
-      const maxDrag = Math.max(220, activeViewportWidthRef.current * 0.95);
-      const damped = atStart || atEnd ? dx * 0.28 : dx;
+
+      const idx = activeIndexRef.current;
+      const total = totalSlidesRef.current;
+      const viewportW = activeViewportWidthRef.current || 360;
+      const rawOffset = swipeBaseOffsetRef.current + dx;
+      const atStart = idx === 0 && rawOffset > 0;
+      const atEnd = idx === total - 1 && rawOffset < 0;
+      const maxDrag = Math.max(240, viewportW);
+      const damped = atStart || atEnd ? rawOffset * 0.28 : rawOffset;
       const nextOffset = Math.max(-maxDrag, Math.min(maxDrag, damped));
       swipeOffsetRef.current = nextOffset;
 
-      if (swipeRafRef.current === null) {
-        swipeRafRef.current = requestAnimationFrame(() => {
-          swipeRafRef.current = null;
-          setSwipeOffsetX(swipeOffsetRef.current);
-        });
+      const now = performance.now();
+      const samples = swipeSamplesRef.current;
+      samples.push({ x: clientX, t: now });
+      while (samples.length > 6 && now - samples[0].t > 90) {
+        samples.shift();
       }
+
+      // Direct GPU-composited pixel transform — zero layout/calc or React re-render delay during drag!
+      applyTrackTransform(activeTrackRef.current, idx, nextOffset, 'none', viewportW);
     }
   };
 
   const endSwipe = () => {
-    if (swipeRafRef.current !== null) {
-      cancelAnimationFrame(swipeRafRef.current);
-      swipeRafRef.current = null;
-    }
     const offset = swipeOffsetRef.current;
     const axis = swipeAxisRef.current;
-    const elapsed = Math.max(16, performance.now() - swipeStartTimeRef.current);
-    const velocity = offset / elapsed; // px per ms
+    const trackEl = activeTrackRef.current;
+    const idx = activeIndexRef.current;
+    const total = totalSlidesRef.current;
     const viewportW = activeViewportWidthRef.current || 360;
-    const distanceThreshold = Math.min(64, viewportW * 0.16);
-    const velocityThreshold = 0.28;
 
-    if (axis === 'x' && Math.abs(offset) >= 8) {
+    let velocity = 0;
+    const samples = swipeSamplesRef.current;
+    if (samples.length >= 2) {
+      const first = samples[0];
+      const last = samples[samples.length - 1];
+      const dt = Math.max(10, last.t - first.t);
+      velocity = (last.x - first.x) / dt; // px/ms
+    }
+
+    const distanceThreshold = Math.min(48, viewportW * 0.13);
+    const velocityThreshold = 0.2;
+
+    if (axis === 'x' && Math.abs(offset - swipeBaseOffsetRef.current) >= 8) {
       suppressClickAfterSwipeRef.current = true;
       setTimeout(() => {
         suppressClickAfterSwipeRef.current = false;
-      }, 260);
+      }, 220);
     }
 
-    if (axis === 'x' && uniqueGalleryImages.length > 1) {
+    let nextIdx = idx;
+    if (axis === 'x' && total > 1) {
       const shouldNext =
-        (offset <= -distanceThreshold || (velocity <= -velocityThreshold && offset < -12)) &&
-        activeImageIndex < uniqueGalleryImages.length - 1;
+        (offset <= -distanceThreshold || (velocity <= -velocityThreshold && offset < -8)) &&
+        idx < total - 1;
       const shouldPrev =
-        (offset >= distanceThreshold || (velocity >= velocityThreshold && offset > 12)) &&
-        activeImageIndex > 0;
+        (offset >= distanceThreshold || (velocity >= velocityThreshold && offset > 8)) &&
+        idx > 0;
 
-      if (shouldNext) {
-        setActiveImageIndex((prev) => Math.min(prev + 1, uniqueGalleryImages.length - 1));
-      } else if (shouldPrev) {
-        setActiveImageIndex((prev) => Math.max(prev - 1, 0));
-      }
+      if (shouldNext) nextIdx = idx + 1;
+      else if (shouldPrev) nextIdx = idx - 1;
     }
 
-    resetSwipeState();
+    // Release pointer capture & reset drag state cleanly
+    if (swipeCapturedElRef.current && activePointerIdRef.current !== null) {
+      try {
+        if (swipeCapturedElRef.current.hasPointerCapture(activePointerIdRef.current)) {
+          swipeCapturedElRef.current.releasePointerCapture(activePointerIdRef.current);
+        }
+      } catch {}
+    }
+    swipeCapturedElRef.current = null;
+    activePointerIdRef.current = null;
+    activeTrackRef.current = null;
+    swipeStartXRef.current = null;
+    swipeStartYRef.current = null;
+    swipeAxisRef.current = null;
+    swipeOffsetRef.current = 0;
+    swipeBaseOffsetRef.current = 0;
+    swipeSamplesRef.current = [];
+
+    // Immediately snap track on DOM for zero-lag transition feedback
+    if (trackEl) {
+      applyTrackTransform(trackEl, nextIdx, 0, SNAP_TRANSITION, viewportW);
+    }
+    if (nextIdx !== idx) {
+      setActiveImageIndex(nextIdx);
+    }
   };
 
-  // Kunci scroll/drag sentuhan horizontal pada viewport galeri agar modal/bingkai/induk tidak ikut bergeser saat swipe
+  // Pre-decode semua gambar galeri karya yang sedang dibuka agar geser kanan/kiri tanpa blank/delay
+  useEffect(() => {
+    if (!selectedProject || uniqueGalleryImages.length <= 1) return;
+    uniqueGalleryImages.forEach((rawUrl) => {
+      const lower = rawUrl.toLowerCase();
+      if (lower.includes('.pdf') || lower.includes('.ai') || lower.includes('.eps')) return;
+      const protectedUrl = resolveProtectedArtworkUrl(rawUrl);
+      const img = new Image();
+      img.referrerPolicy = 'strict-origin-when-cross-origin';
+      img.decoding = 'sync';
+      img.src = protectedUrl;
+      if (typeof img.decode === 'function') {
+        img.decode().catch(() => {});
+      }
+      if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        const ratio = img.naturalWidth / img.naturalHeight;
+        setSlideRatios((prev) => (prev[rawUrl] === ratio ? prev : { ...prev, [rawUrl]: ratio }));
+      }
+    });
+  }, [selectedProject?.id, uniqueGalleryImages.length]);
+
+  const prevTrackContextRef = useRef<{ projectId?: string | number; lightbox: boolean }>({
+    projectId: undefined,
+    lightbox: false,
+  });
+
+  // Sinkronkan posisi pixel track saat slide berubah via thumbnail/keyboard/buka modal atau saat resize
   useEffect(() => {
     if (uniqueGalleryImages.length <= 1) return;
-    const targets = [quickViewViewportRef.current, lightboxViewportRef.current].filter(
-      (el): el is HTMLDivElement => Boolean(el)
-    );
-    if (targets.length === 0) return;
+    const prev = prevTrackContextRef.current;
+    const contextChanged =
+      prev.projectId !== selectedProject?.id || prev.lightbox !== isFullscreenLightbox;
+    prevTrackContextRef.current = {
+      projectId: selectedProject?.id,
+      lightbox: isFullscreenLightbox,
+    };
 
-    const handleNativeTouchStart = (ev: TouchEvent) => {
-      if (ev.touches.length === 1) {
-        touchStartPosRef.current = {
-          x: ev.touches[0].clientX,
-          y: ev.touches[0].clientY,
-        };
+    const syncTracks = (transitionCss: string) => {
+      if (swipeStartXRef.current !== null) return;
+      if (quickViewTrackRef.current) {
+        applyTrackTransform(
+          quickViewTrackRef.current,
+          activeImageIndex,
+          0,
+          transitionCss,
+          getTrackViewportWidth(quickViewTrackRef.current, quickViewViewportRef.current)
+        );
+      }
+      if (lightboxTrackRef.current) {
+        applyTrackTransform(
+          lightboxTrackRef.current,
+          activeImageIndex,
+          0,
+          transitionCss,
+          getTrackViewportWidth(lightboxTrackRef.current, lightboxViewportRef.current)
+        );
       }
     };
 
-    const handleNativeTouchMove = (ev: TouchEvent) => {
-      if (swipeAxisRef.current === 'y') return;
+    syncTracks(contextChanged ? 'none' : SNAP_TRANSITION);
 
-      if (swipeAxisRef.current === null && ev.touches.length === 1 && touchStartPosRef.current) {
-        const dx = ev.touches[0].clientX - touchStartPosRef.current.x;
-        const dy = ev.touches[0].clientY - touchStartPosRef.current.y;
-        if (Math.abs(dx) >= 4 && Math.abs(dx) >= Math.abs(dy) * 0.9) {
-          swipeAxisRef.current = 'x';
-          setIsSwiping(true);
-        } else if (Math.abs(dy) >= 6 && Math.abs(dy) > Math.abs(dx)) {
-          swipeAxisRef.current = 'y';
-          return;
-        }
-      }
+    const onResize = () => syncTracks('none');
+    window.addEventListener('resize', onResize, { passive: true });
+    window.addEventListener('orientationchange', onResize, { passive: true });
 
-      if (swipeAxisRef.current === 'x') {
-        if (ev.cancelable) ev.preventDefault();
-        ev.stopPropagation();
-      }
-    };
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => syncTracks('none'));
+      if (quickViewViewportRef.current) ro.observe(quickViewViewportRef.current);
+      if (lightboxViewportRef.current) ro.observe(lightboxViewportRef.current);
+    }
 
-    targets.forEach((el) => {
-      el.addEventListener('touchstart', handleNativeTouchStart, { passive: true });
-      el.addEventListener('touchmove', handleNativeTouchMove, { passive: false });
-    });
     return () => {
-      targets.forEach((el) => {
-        el.removeEventListener('touchstart', handleNativeTouchStart);
-        el.removeEventListener('touchmove', handleNativeTouchMove);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+      ro?.disconnect();
+    };
+  }, [activeImageIndex, selectedProject?.id, isFullscreenLightbox, uniqueGalleryImages.length]);
+
+  // Native touch handlers khusus mobile — tanpa konflik pointercapture & 0 React re-render selama geser
+  useEffect(() => {
+    if (uniqueGalleryImages.length <= 1) return;
+    const pairs: Array<{ viewport: HTMLDivElement | null; track: HTMLDivElement | null }> = [
+      { viewport: quickViewViewportRef.current, track: quickViewTrackRef.current },
+      { viewport: lightboxViewportRef.current, track: lightboxTrackRef.current },
+    ].filter((p) => Boolean(p.viewport && p.track));
+    if (pairs.length === 0) return;
+
+    const cleanups: Array<() => void> = [];
+
+    pairs.forEach(({ viewport, track }) => {
+      if (!viewport || !track) return;
+
+      const onTouchStart = (ev: TouchEvent) => {
+        if (ev.touches.length !== 1) return;
+        const target = ev.target as HTMLElement | null;
+        if (target?.closest('button, a')) return;
+        const t = ev.touches[0];
+        beginSwipe(t.clientX, t.clientY, viewport, track);
+      };
+
+      const onTouchMove = (ev: TouchEvent) => {
+        if (ev.touches.length !== 1 || swipeStartXRef.current === null) return;
+        const t = ev.touches[0];
+        moveSwipe(t.clientX, t.clientY);
+        if (swipeAxisRef.current === 'x') {
+          if (ev.cancelable) ev.preventDefault();
+          ev.stopPropagation();
+        }
+      };
+
+      const onTouchEnd = () => {
+        if (swipeStartXRef.current === null) return;
+        endSwipe();
+      };
+
+      viewport.addEventListener('touchstart', onTouchStart, { passive: true });
+      viewport.addEventListener('touchmove', onTouchMove, { passive: false });
+      viewport.addEventListener('touchend', onTouchEnd, { passive: true });
+      viewport.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+      cleanups.push(() => {
+        viewport.removeEventListener('touchstart', onTouchStart);
+        viewport.removeEventListener('touchmove', onTouchMove);
+        viewport.removeEventListener('touchend', onTouchEnd);
+        viewport.removeEventListener('touchcancel', onTouchEnd);
       });
+    });
+
+    return () => {
+      cleanups.forEach((fn) => fn());
     };
   }, [selectedProject?.id, isFullscreenLightbox, uniqueGalleryImages.length]);
 
@@ -1214,14 +1401,14 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
           <div className="mb-6 p-4 rounded-2xl bg-red-500/10 border border-red-500/25 text-red-700 dark:text-red-300 text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start sm:items-center gap-2.5">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
-              <span>{projectsError}</span>
+              <span>{translateDynamic(projectsError)}</span>
             </div>
             <button
               type="button"
               onClick={() => fetchProjectsFromBlob().catch(() => {})}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition-colors shrink-0 w-fit cursor-pointer"
             >
-              <RefreshCw className="w-3.5 h-3.5" /> Muat Ulang
+              <RefreshCw className="w-3.5 h-3.5" /> {translateDynamic('Muat Ulang')}
             </button>
           </div>
         )}
@@ -1315,7 +1502,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                         {project.image ? (
                           <PortfolioLazyImage 
                             src={project.image} 
-                            alt={project.title} 
+                            alt={translateDynamic(project.title)} 
                             priority={index < 2}
                             index={index}
                             width={project.imageWidth}
@@ -1329,7 +1516,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                         ) : (
                           <PortfolioLazyImage 
                             src={FALLBACK_IMAGE} 
-                            alt={project.title} 
+                            alt={translateDynamic(project.title)} 
                             priority={index < 2}
                             index={index}
                             width={800}
@@ -1351,7 +1538,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                         onClick={() => onExpandRemaining?.()}
                         className="group min-h-[44px] inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-xs font-semibold bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-900 dark:hover:bg-zinc-800 text-zinc-900 dark:text-zinc-100 border border-zinc-200/80 dark:border-zinc-800 transition-all active:scale-95 cursor-pointer"
                       >
-                        <span>Tampilkan Sisa Karya ({filteredProjects.length - displayLimit} karya lagi)</span>
+                        <span>{translateDynamic(`Tampilkan Sisa Karya (+${filteredProjects.length - displayLimit})`)}</span>
                         <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
                       </button>
                     </div>
@@ -1364,13 +1551,13 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
               searchQuery ? (
                 <div className="col-span-full py-20 text-center">
                   <p className="text-black dark:text-zinc-400 text-xs md:text-sm font-medium">
-                    Tidak ada karya yang sesuai dengan "{searchQuery}".
+                    {translateDynamic(`Tidak ada karya yang sesuai dengan "${searchQuery}".`)}
                   </p>
                   <button
                     onClick={() => setSearchQuery('')}
                     className="mt-3 px-4 py-1.5 rounded-full text-xs font-semibold bg-black text-white dark:bg-white dark:text-black hover:opacity-90 transition-all cursor-pointer"
                   >
-                    Reset Pencarian
+                    {translateDynamic('Reset Pencarian')}
                   </button>
                 </div>
               ) : loading ? (
@@ -1416,7 +1603,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
               ) : (
                 <div className="col-span-full py-16 text-center bg-zinc-50 dark:bg-[#111111] rounded-2xl border border-zinc-200/50 dark:border-zinc-800/50">
                   <p className="text-black dark:text-zinc-400 text-xs md:text-sm font-medium">
-                    {projectsError ? 'Data karya gagal dimuat dari Vercel Blob.' : 'Belum ada karya yang ditampilkan.'}
+                    {projectsError ? translateDynamic('Data karya gagal dimuat dari Vercel Blob.') : translateDynamic('Belum ada karya yang ditampilkan.')}
                   </p>
                 </div>
               )
@@ -1474,10 +1661,15 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                   - Carousel galeri jika memiliki lebih dari 1 gambar
               */}
               <div
-                className="w-full md:w-[64%] lg:w-[66%] xl:w-[68%] relative flex flex-col items-center justify-between h-auto md:h-full min-w-0 shrink-0 p-0 overflow-hidden select-none"
-                style={{ background: effectiveDominantPalette.backgroundGradient, overflowX: 'clip', overflowY: 'hidden' }}
+                className="w-full md:w-[64%] lg:w-[66%] xl:w-[68%] relative flex flex-col items-center justify-between h-auto md:h-full min-w-0 shrink-0 p-0 overflow-hidden select-none bg-transparent"
+                style={{ overflowX: 'clip', overflowY: 'hidden' }}
               >
-                {/* Efek buram 20% & pendar warna gradasi sesuai warna dominan karya (1 layer GPU-composited agar ringan di device spek rendah) */}
+                {/* Latar belakang gradasi dominan & efek buram hanya tampil di desktop (di mobile tanpa latar belakang) */}
+                <div
+                  aria-hidden="true"
+                  className="hidden md:block absolute inset-0 pointer-events-none z-0 transition-opacity duration-300"
+                  style={{ background: effectiveDominantPalette.backgroundGradient }}
+                />
                 {activeImage &&
                   !activeImage.includes('.pdf') &&
                   !activeImage.includes('.ai') &&
@@ -1487,12 +1679,12 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                       alt=""
                       aria-hidden="true"
                       decoding="async"
-                      className="absolute inset-0 w-full h-full object-cover scale-110 opacity-35 blur-[20px] transform-gpu pointer-events-none select-none z-0 transition-opacity duration-300"
+                      className="hidden md:block absolute inset-0 w-full h-full object-cover scale-110 opacity-35 blur-[20px] transform-gpu pointer-events-none select-none z-0 transition-opacity duration-300"
                     />
                   )}
                 <div
                   aria-hidden="true"
-                  className="absolute inset-0 pointer-events-none z-0 transition-opacity duration-300"
+                  className="hidden md:block absolute inset-0 pointer-events-none z-0 transition-opacity duration-300"
                   style={{
                     background: `radial-gradient(circle at 22% 24%, ${effectiveDominantPalette.glowPrimary} 0%, transparent 62%), radial-gradient(circle at 78% 76%, ${effectiveDominantPalette.glowSecondary} 0%, transparent 62%), ${effectiveDominantPalette.backgroundGradient}`,
                     opacity: 0.78,
@@ -1500,7 +1692,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                 />
                 <div
                   aria-hidden="true"
-                  className="absolute inset-0 pointer-events-none z-0 bg-black/15"
+                  className="hidden md:block absolute inset-0 pointer-events-none z-0 bg-black/15"
                 />
 
                 <div
@@ -1511,57 +1703,67 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                     <div
                       className={`group/gallery relative isolate min-w-0 min-h-0 overflow-hidden ${
                         uniqueGalleryImages.length > 1
-                          ? 'w-full h-[60dvh] sm:h-[66dvh] md:h-full rounded-none md:rounded-3xl border-0 md:border md:border-white/20 shadow-none md:shadow-2xl bg-black/15'
-                          : 'w-full h-full flex items-center justify-center'
+                          ? 'w-full h-auto md:h-full rounded-none md:rounded-3xl border-0 md:border md:border-white/20 shadow-none md:shadow-2xl bg-transparent md:bg-black/15'
+                          : 'w-full h-full flex items-center justify-center bg-transparent'
                       }`}
-                      style={uniqueGalleryImages.length > 1 ? { overflowX: 'clip', overflowY: 'hidden' } : undefined}
+                      style={
+                        uniqueGalleryImages.length > 1
+                          ? { overflowX: 'clip', overflowY: 'hidden' }
+                          : undefined
+                      }
                     >
                       {uniqueGalleryImages.length > 1 ? (
-                        /* VIEWPORT KHUSUS TERISOLASI (absolute inset-0): Terpisah total dari bingkai utama agar hanya track gambar yang bergeser */
+                        /* VIEWPORT GALERI: di mobile full rasio asli tanpa latar belakang, di desktop isolated absolute inset-0 */
                         <div
                           ref={quickViewViewportRef}
-                          className="absolute inset-0 w-full h-full min-w-0 min-h-0 overflow-hidden touch-pan-y select-none cursor-grab active:cursor-grabbing"
-                          style={{ overflowX: 'clip', overflowY: 'hidden' }}
+                          className="relative w-full h-auto md:absolute md:inset-0 md:h-full min-w-0 min-h-0 overflow-hidden touch-pan-y select-none cursor-grab active:cursor-grabbing bg-transparent"
+                          style={{
+                            overflowX: 'clip',
+                            overflowY: 'hidden',
+                            aspectRatio:
+                              isMobileViewport && slideRatios[activeImage]
+                                ? String(slideRatios[activeImage])
+                                : undefined,
+                          }}
                           onScroll={(e) => {
                             if (e.currentTarget.scrollLeft !== 0) e.currentTarget.scrollLeft = 0;
                             if (e.currentTarget.scrollTop !== 0) e.currentTarget.scrollTop = 0;
                           }}
                           onDragStart={(e) => e.preventDefault()}
                           onPointerDown={(e) => {
-                            if (e.pointerType === 'mouse' && e.button !== 0) return;
+                            if (e.pointerType !== 'mouse' || e.button !== 0) return;
                             if ((e.target as HTMLElement | null)?.closest('button, a')) return;
-                            if (e.pointerType === 'mouse') {
-                              e.preventDefault();
-                            }
+                            e.preventDefault();
                             e.stopPropagation();
                             resetCloseButtonTimer();
-                            beginSwipe(e.clientX, e.clientY, e.currentTarget, e.pointerId);
+                            beginSwipe(e.clientX, e.clientY, e.currentTarget, quickViewTrackRef.current, e.pointerId);
                           }}
                           onPointerMove={(e) => {
-                            if (activePointerIdRef.current !== e.pointerId || swipeStartXRef.current === null) return;
+                            if (e.pointerType !== 'mouse' || activePointerIdRef.current !== e.pointerId || swipeStartXRef.current === null) return;
                             e.stopPropagation();
                             moveSwipe(e.clientX, e.clientY, e.currentTarget, e.pointerId);
                           }}
                           onPointerUp={(e) => {
-                            if (activePointerIdRef.current !== e.pointerId) return;
+                            if (e.pointerType !== 'mouse' || activePointerIdRef.current !== e.pointerId) return;
                             e.stopPropagation();
                             endSwipe();
                           }}
                           onPointerCancel={(e) => {
-                            if (activePointerIdRef.current !== e.pointerId) return;
+                            if (e.pointerType !== 'mouse' || activePointerIdRef.current !== e.pointerId) return;
                             e.stopPropagation();
                             endSwipe();
                           }}
                           onLostPointerCapture={(e) => {
-                            if (activePointerIdRef.current !== e.pointerId) return;
+                            if (e.pointerType !== 'mouse' || activePointerIdRef.current !== e.pointerId) return;
                             endSwipe();
                           }}
                         >
                           <div
-                            className="flex flex-nowrap items-center w-full h-full min-w-0 will-change-transform"
+                            ref={quickViewTrackRef}
+                            className="flex flex-nowrap items-center w-full h-full min-w-0 will-change-transform touch-pan-y"
                             style={{
-                              transform: `translateX(calc(${-activeImageIndex * 100}% + ${swipeOffsetX}px))`,
-                              transition: isSwiping ? 'none' : 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)',
+                              backfaceVisibility: 'hidden',
+                              WebkitBackfaceVisibility: 'hidden',
                             }}
                           >
                             {uniqueGalleryImages.map((slideImg, slideIdx) => {
@@ -1570,16 +1772,20 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                                 slideImg.includes('.ai') ||
                                 slideImg.includes('.eps');
                               const protectedSlideSrc = resolveProtectedArtworkUrl(slideImg);
-                              const isNearActive = Math.abs(slideIdx - activeImageIndex) <= 1;
 
                               return (
                                 <div
                                   key={`${slideImg}-${slideIdx}`}
-                                  className="w-full h-full min-w-0 min-h-0 shrink-0 flex items-center justify-center p-2 sm:p-4 md:p-5 overflow-hidden"
-                                  style={{ overflowX: 'clip', overflowY: 'hidden' }}
+                                  className="w-full h-full min-w-0 min-h-0 shrink-0 flex items-center justify-center p-0 md:p-5 overflow-hidden bg-transparent"
+                                  style={{
+                                    overflowX: 'clip',
+                                    overflowY: 'hidden',
+                                    backfaceVisibility: 'hidden',
+                                    WebkitBackfaceVisibility: 'hidden',
+                                  }}
                                 >
                                   {isDoc ? (
-                                    <div className="text-center p-8 bg-black/45 backdrop-blur-md rounded-2xl border border-white/20 shadow-xl my-auto max-w-sm">
+                                    <div className="text-center p-8 bg-black/45 backdrop-blur-md rounded-2xl border border-white/20 shadow-xl my-auto max-w-sm min-h-[220px] flex flex-col items-center justify-center">
                                       <p className="text-xs md:text-sm font-semibold mb-4 text-white">
                                         File ini adalah Dokumen / Vektor ({slideImg.split('.').pop()?.toUpperCase()})
                                       </p>
@@ -1608,23 +1814,27 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                                         if (suppressClickAfterSwipeRef.current) return;
                                         setIsFullscreenLightbox(true);
                                       }}
-                                      title="Geser kanan/kiri untuk ganti gambar, atau klik untuk layar penuh"
-                                      className="relative w-full h-full min-w-0 min-h-0 flex items-center justify-center cursor-zoom-in"
+                                      title="Klik untuk layar penuh"
+                                      className="relative w-full h-full min-w-0 min-h-0 flex items-center justify-center cursor-zoom-in bg-transparent"
                                     >
                                       <img
                                         src={protectedSlideSrc}
                                         alt={`${selectedProject.title} - Slide ${slideIdx + 1}`}
                                         width={slideIdx === 0 ? selectedProject.imageWidth || undefined : undefined}
                                         height={slideIdx === 0 ? selectedProject.imageHeight || undefined : undefined}
-                                        loading={isNearActive ? 'eager' : 'lazy'}
+                                        loading="eager"
                                         fetchPriority={slideIdx === activeImageIndex ? 'high' : 'auto'}
-                                        decoding="async"
+                                        decoding="sync"
                                         referrerPolicy="strict-origin-when-cross-origin"
                                         draggable={false}
                                         onLoad={(e) => {
                                           const el = e.currentTarget;
                                           if (el.naturalWidth && el.naturalHeight) {
                                             markImageLoaded(protectedSlideSrc, el.naturalWidth, el.naturalHeight);
+                                            const ratio = el.naturalWidth / el.naturalHeight;
+                                            setSlideRatios((prev) =>
+                                              prev[slideImg] === ratio ? prev : { ...prev, [slideImg]: ratio }
+                                            );
                                           }
                                           if (slideIdx === activeImageIndex && !getCachedDominantGradient(slideImg)) {
                                             const directPalette = extractDominantGradientFromElement(el, slideImg);
@@ -1634,7 +1844,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                                           }
                                         }}
                                         onError={handleImageError}
-                                        className="w-auto h-auto max-w-full max-h-full object-contain block rounded-lg md:rounded-2xl relative z-10 bg-transparent select-none"
+                                        className="w-full h-auto max-h-full md:w-auto md:max-w-full md:max-h-full object-contain block rounded-none md:rounded-2xl relative z-10 bg-transparent select-none"
                                       />
                                       <ArtworkWatermark src={protectedSlideSrc} variant="detail" />
                                     </div>
@@ -1645,8 +1855,8 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                           </div>
                         </div>
                       ) : (
-                        /* KARYA TUNGGAL (1 Gambar) — Bingkai tetap konsisten */
-                        <div className="w-full h-full flex items-center justify-center p-0 md:p-2 overflow-hidden">
+                        /* KARYA TUNGGAL (1 Gambar) — Di mobile full lebar sesuai rasio asli tanpa latar belakang */
+                        <div className="w-full h-full flex items-center justify-center p-0 md:p-2 overflow-hidden bg-transparent">
                           {activeImage.includes('.pdf') ||
                           activeImage.includes('.ai') ||
                           activeImage.includes('.eps') ? (
@@ -1702,42 +1912,12 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                                   }
                                 }}
                                 onError={handleImageError}
-                                className="w-full md:w-auto h-auto max-w-full max-h-[75dvh] md:max-h-[82vh] object-contain block mx-auto rounded-none md:rounded-2xl relative z-10 bg-transparent select-none"
+                                className="w-full h-auto md:w-auto max-w-full md:max-h-[82vh] object-contain block mx-auto rounded-none md:rounded-2xl relative z-10 bg-transparent select-none"
                               />
                               <ArtworkWatermark src={protectedActiveImage} variant="detail" />
                             </div>
                           )}
                         </div>
-                      )}
-
-                      {/* Tombol Navigasi Panah Kiri & Kanan untuk galeri multi-gambar (Statis di dalam bingkai) */}
-                      {uniqueGalleryImages.length > 1 && (
-                        <>
-                          <button
-                            type="button"
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onTouchStart={(e) => e.stopPropagation()}
-                            onClick={goToPrevGalleryImage}
-                            className="hidden sm:flex absolute left-3 top-1/2 -translate-y-1/2 z-20 p-2.5 rounded-full bg-black/55 hover:bg-black/85 text-white border border-white/20 backdrop-blur-md shadow-lg transition-all duration-150 opacity-80 group-hover/gallery:opacity-100 hover:scale-105 active:scale-90 cursor-pointer items-center justify-center"
-                            aria-label="Gambar Sebelumnya"
-                            title="Gambar Sebelumnya (Panah Kiri)"
-                          >
-                            <ChevronLeft className="w-5 h-5" />
-                          </button>
-                          <button
-                            type="button"
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onTouchStart={(e) => e.stopPropagation()}
-                            onClick={goToNextGalleryImage}
-                            className="hidden sm:flex absolute right-3 top-1/2 -translate-y-1/2 z-20 p-2.5 rounded-full bg-black/55 hover:bg-black/85 text-white border border-white/20 backdrop-blur-md shadow-lg transition-all duration-150 opacity-80 group-hover/gallery:opacity-100 hover:scale-105 active:scale-90 cursor-pointer items-center justify-center"
-                            aria-label="Gambar Berikutnya"
-                            title="Gambar Berikutnya (Panah Kanan)"
-                          >
-                            <ChevronRight className="w-5 h-5" />
-                          </button>
-                        </>
                       )}
 
                       {/* Tombol Perbesar Layar Penuh */}
@@ -1754,13 +1934,13 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                         title="Tampilan Layar Penuh"
                       >
                         <Maximize2 className="w-3.5 h-3.5 text-black" />
-                        <span className="text-[10px] font-semibold hidden sm:inline">Layar Penuh</span>
+                        <span className="text-[10px] font-semibold hidden sm:inline">{translateDynamic('Layar Penuh')}</span>
                       </button>
 
                       {/* Indikator Posisi & Jumlah Gambar di Pojok Kanan Atas Bingkai Galeri */}
                       {uniqueGalleryImages.length > 1 && (
                         <div
-                          aria-label={`Gambar ${activeImageIndex + 1} dari ${uniqueGalleryImages.length}`}
+                          aria-label={`${activeImageIndex + 1} / ${uniqueGalleryImages.length}`}
                           className="absolute top-3 right-16 md:top-3 md:right-3 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/20 text-white text-[11px] font-semibold tabular-nums shadow-md pointer-events-none select-none"
                         >
                           <Layers className="w-3 h-3 shrink-0" />
@@ -1776,10 +1956,10 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                         onTouchStart={(e) => e.stopPropagation()}
                         onClick={(e) => handleShareProject(selectedProject, e)}
                         className="absolute bottom-3 right-3 z-20 px-3 py-2 rounded-full bg-black/85 hover:bg-black text-white border border-white/20 flex items-center gap-1.5 shadow-md cursor-pointer transition-transform duration-150 active:scale-90"
-                        title="Bagikan Karya"
+                        title={translateDynamic('Bagikan')}
                       >
                         <Share2 className="w-4 h-4 stroke-[1.8]" />
-                        <span className="text-xs font-semibold">Bagikan</span>
+                        <span className="text-xs font-semibold">{translateDynamic('Bagikan')}</span>
                       </button>
                     </div>
                   ) : (
@@ -1789,7 +1969,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
 
                 {/* Thumbnail Galeri (Jika terdapat lebih dari 1 gambar) */}
                 {uniqueGalleryImages.length > 1 && (
-                  <div className="w-full px-4 py-2.5 bg-black/25 backdrop-blur-md relative z-10 shrink-0 flex items-center justify-between gap-3">
+                  <div className="w-full px-3 sm:px-4 py-2.5 bg-zinc-100 dark:bg-zinc-900 md:bg-black/25 md:backdrop-blur-md relative z-10 shrink-0 flex items-center justify-between gap-3">
                     <div
                       ref={thumbStripRef}
                       className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -1805,10 +1985,10 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                               resetSwipeState();
                               setActiveImageIndex(idx);
                             }}
-                            className={`relative h-11 sm:h-12 w-auto shrink-0 rounded-lg overflow-hidden border-2 bg-black/30 transition-all duration-150 cursor-pointer flex items-center justify-center ${
+                            className={`relative h-11 sm:h-12 w-auto shrink-0 rounded-lg overflow-hidden border-2 bg-transparent md:bg-black/30 transition-all duration-150 cursor-pointer flex items-center justify-center ${
                               activeImageIndex === idx 
-                                ? 'border-white ring-2 ring-white/40 scale-105 opacity-100' 
-                                : 'border-white/25 opacity-70 hover:opacity-100'
+                                ? 'border-zinc-900 dark:border-white md:border-white ring-2 ring-zinc-900/20 dark:ring-white/40 md:ring-white/40 scale-105 opacity-100' 
+                                : 'border-zinc-300 dark:border-zinc-700 md:border-white/25 opacity-70 hover:opacity-100'
                             }`}
                           >
                             <img
@@ -1825,7 +2005,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                         );
                       })}
                     </div>
-                    <span className="text-[10px] text-white/85 font-semibold shrink-0 whitespace-nowrap tabular-nums">
+                    <span className="text-[10px] text-zinc-700 dark:text-zinc-200 md:text-white/85 font-semibold shrink-0 whitespace-nowrap tabular-nums">
                       {activeImageIndex + 1} / {uniqueGalleryImages.length}
                     </span>
                   </div>
@@ -1928,7 +2108,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                         rel="noopener noreferrer"
                         className="py-2.5 px-4 text-xs font-semibold rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-black hover:opacity-90 flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95"
                       >
-                        <ExternalLink size={15} /> Kunjungi Tautan
+                        <ExternalLink size={15} /> {translateDynamic('Kunjungi Tautan')}
                       </a>
                     ) : (
                       <button 
@@ -1939,7 +2119,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                             : 'bg-zinc-100 dark:bg-zinc-800 text-black dark:text-white border-zinc-200 dark:border-zinc-700 hover:bg-zinc-200 dark:hover:bg-zinc-700'
                         }`}
                       >
-                        {copied ? <><Check size={15} /> Tersalin</> : <><Copy size={15} /> Salin Tautan</>}
+                        {copied ? <><Check size={15} /> {translateDynamic('Tersalin')}</> : <><Copy size={15} /> {translateDynamic('Salin Tautan')}</>}
                       </button>
                     )}
                   </div>
@@ -1950,10 +2130,10 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                   <div className="flex items-center justify-between mb-3">
                     <h4 className="text-xs font-semibold tracking-wide text-black dark:text-white flex items-center gap-1.5">
                       <Layers size={14} className="text-zinc-500 dark:text-zinc-400" />
-                      Karya Lainnya
+                      {translateDynamic('Karya Lainnya')}
                     </h4>
                     <span className="text-[10px] font-medium px-2.5 py-0.5 rounded-md bg-zinc-100 dark:bg-[#18181b] text-zinc-600 dark:text-zinc-400 border border-zinc-200/50 dark:border-zinc-800/50">
-                      {otherProjects.length} karya
+                      {otherProjects.length}
                     </span>
                   </div>
 
@@ -2007,7 +2187,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                     className="w-full py-3 text-xs md:text-sm font-semibold transition-all flex items-center justify-center gap-2 rounded-xl bg-zinc-900 text-white border border-zinc-900 hover:bg-black dark:bg-white dark:text-black dark:border-white dark:hover:bg-zinc-200 shadow-md active:scale-95 duration-200 cursor-pointer"
                   >
                     <Share2 size={16} />
-                    <span>Bagikan Karya ke Media Sosial</span>
+                    <span>{translateDynamic('Bagikan Karya ke Media Sosial')}</span>
                   </button>
                 </div>
               </div>
@@ -2022,7 +2202,7 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
         isOpen={!!sharingProject}
         onClose={() => setSharingProject(null)}
         onLinkCopied={() => {
-          setShareToast('Tautan berhasil disalin ke clipboard!');
+          setShareToast(translateDynamic('Tautan berhasil disalin ke clipboard!'));
           setTimeout(() => setShareToast(null), 3000);
         }}
       />
@@ -2074,32 +2254,6 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                 <span>{activeImageIndex + 1} / {uniqueGalleryImages.length}</span>
               </div>
             )}
-            {uniqueGalleryImages.length > 1 && (
-              <>
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onTouchStart={(e) => e.stopPropagation()}
-                  onClick={goToPrevGalleryImage}
-                  className="fixed left-3 sm:left-6 top-1/2 -translate-y-1/2 z-[310] p-3 sm:p-3.5 rounded-full bg-black/65 hover:bg-black/90 text-white border border-white/20 backdrop-blur-md transition-transform duration-150 hover:scale-105 active:scale-95 cursor-pointer shadow-2xl"
-                  aria-label="Gambar Sebelumnya"
-                  title="Gambar Sebelumnya"
-                >
-                  <ChevronLeft className="w-6 h-6 sm:w-7 sm:h-7" />
-                </button>
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onTouchStart={(e) => e.stopPropagation()}
-                  onClick={goToNextGalleryImage}
-                  className="fixed right-3 sm:right-6 top-1/2 -translate-y-1/2 z-[310] p-3 sm:p-3.5 rounded-full bg-black/65 hover:bg-black/90 text-white border border-white/20 backdrop-blur-md transition-transform duration-150 hover:scale-105 active:scale-95 cursor-pointer shadow-2xl"
-                  aria-label="Gambar Berikutnya"
-                  title="Gambar Berikutnya"
-                >
-                  <ChevronRight className="w-6 h-6 sm:w-7 sm:h-7" />
-                </button>
-              </>
-            )}
             <div
               className="relative w-full h-full isolate overflow-hidden"
               style={{ overflowX: 'clip', overflowY: 'hidden' }}
@@ -2118,49 +2272,52 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                 onDragStart={(e) => e.preventDefault()}
                 onPointerDown={(e) => {
                   if (uniqueGalleryImages.length <= 1) return;
-                  if (e.pointerType === 'mouse' && e.button !== 0) return;
+                  if (e.pointerType !== 'mouse' || e.button !== 0) return;
                   if ((e.target as HTMLElement | null)?.closest('button, a')) return;
-                  if (e.pointerType === 'mouse') {
-                    e.preventDefault();
-                  }
+                  e.preventDefault();
                   e.stopPropagation();
-                  beginSwipe(e.clientX, e.clientY, e.currentTarget, e.pointerId);
+                  beginSwipe(e.clientX, e.clientY, e.currentTarget, lightboxTrackRef.current, e.pointerId);
                 }}
                 onPointerMove={(e) => {
-                  if (uniqueGalleryImages.length <= 1 || activePointerIdRef.current !== e.pointerId || swipeStartXRef.current === null) return;
+                  if (uniqueGalleryImages.length <= 1 || e.pointerType !== 'mouse' || activePointerIdRef.current !== e.pointerId || swipeStartXRef.current === null) return;
                   e.stopPropagation();
                   moveSwipe(e.clientX, e.clientY, e.currentTarget, e.pointerId);
                 }}
                 onPointerUp={(e) => {
-                  if (uniqueGalleryImages.length <= 1 || activePointerIdRef.current !== e.pointerId) return;
+                  if (uniqueGalleryImages.length <= 1 || e.pointerType !== 'mouse' || activePointerIdRef.current !== e.pointerId) return;
                   e.stopPropagation();
                   endSwipe();
                 }}
                 onPointerCancel={(e) => {
-                  if (uniqueGalleryImages.length <= 1 || activePointerIdRef.current !== e.pointerId) return;
+                  if (uniqueGalleryImages.length <= 1 || e.pointerType !== 'mouse' || activePointerIdRef.current !== e.pointerId) return;
                   e.stopPropagation();
                   endSwipe();
                 }}
                 onLostPointerCapture={(e) => {
-                  if (uniqueGalleryImages.length <= 1 || activePointerIdRef.current !== e.pointerId) return;
+                  if (uniqueGalleryImages.length <= 1 || e.pointerType !== 'mouse' || activePointerIdRef.current !== e.pointerId) return;
                   endSwipe();
                 }}
               >
                 <div
-                  className="flex flex-nowrap items-center w-full h-full min-w-0 will-change-transform"
+                  ref={lightboxTrackRef}
+                  className="flex flex-nowrap items-center w-full h-full min-w-0 will-change-transform touch-pan-y"
                   style={{
-                    transform: `translateX(calc(${-activeImageIndex * 100}% + ${swipeOffsetX}px))`,
-                    transition: isSwiping ? 'none' : 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    backfaceVisibility: 'hidden',
+                    WebkitBackfaceVisibility: 'hidden',
                   }}
                 >
                   {uniqueGalleryImages.map((slideImg, slideIdx) => {
                     const protectedSlideSrc = resolveProtectedArtworkUrl(slideImg);
-                    const isNearActive = Math.abs(slideIdx - activeImageIndex) <= 1;
                     return (
                       <div
                         key={`lightbox-${slideImg}-${slideIdx}`}
-                        className="w-full h-full min-w-0 min-h-0 shrink-0 flex items-center justify-center p-2 sm:p-4 overflow-hidden"
-                        style={{ overflowX: 'clip', overflowY: 'hidden' }}
+                        className="w-full h-full min-w-0 min-h-0 shrink-0 flex items-center justify-center p-0 sm:p-4 overflow-hidden"
+                        style={{
+                          overflowX: 'clip',
+                          overflowY: 'hidden',
+                          backfaceVisibility: 'hidden',
+                          WebkitBackfaceVisibility: 'hidden',
+                        }}
                         onClick={() => {
                           if (!suppressClickAfterSwipeRef.current) {
                             setIsFullscreenLightbox(false);
@@ -2174,14 +2331,14 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                         >
                           <img
                             src={protectedSlideSrc}
-                            alt={`${selectedProject?.title || 'Karya Desain'}${uniqueGalleryImages.length > 1 ? ` - Slide ${slideIdx + 1}` : ''}`}
-                            loading={isNearActive ? 'eager' : 'lazy'}
+                            alt={`${translateDynamic(selectedProject?.title || 'Karya Desain')}${uniqueGalleryImages.length > 1 ? ` - Slide ${slideIdx + 1}` : ''}`}
+                            loading="eager"
                             fetchPriority={slideIdx === activeImageIndex ? 'high' : 'auto'}
-                            decoding="async"
+                            decoding="sync"
                             referrerPolicy="strict-origin-when-cross-origin"
                             draggable={false}
                             onError={handleImageError}
-                            className="w-auto h-auto max-w-full max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-2rem)] object-contain rounded-none md:rounded-lg shadow-2xl block mx-auto select-none"
+                            className="w-full sm:w-auto h-auto max-w-full max-h-[100dvh] sm:max-h-[calc(100dvh-2rem)] object-contain rounded-none md:rounded-lg shadow-2xl block mx-auto select-none"
                           />
                           <ArtworkWatermark src={protectedSlideSrc} variant="lightbox" />
                         </div>

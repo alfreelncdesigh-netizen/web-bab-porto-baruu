@@ -262,7 +262,7 @@ export default function Experience() {
     const shareText = `${exp.header || 'Pengalaman & Prestasi'} - Alfreelnc Design: ${shareUrl}`;
     if (navigator.clipboard) {
       navigator.clipboard.writeText(shareText).then(() => {
-        setShareToast('Tautan pengalaman berhasil disalin!');
+        setShareToast(translateDynamic('Tautan pengalaman berhasil disalin!'));
         setTimeout(() => setShareToast(null), 3000);
       }).catch(() => {});
     }
@@ -383,19 +383,19 @@ export default function Experience() {
 
       {expError && (
         <div className="mb-6 p-4 rounded-2xl bg-red-500/10 border border-red-500/25 text-red-700 dark:text-red-300 text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start sm:items-center gap-2.5">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
-            <span>{expError}</span>
+            <div className="flex items-start sm:items-center gap-2.5">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
+              <span>{translateDynamic(expError)}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => fetchExperiencesFromBlob().catch(() => {})}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition-colors shrink-0 w-fit cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> {translateDynamic('Muat Ulang')}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => fetchExperiencesFromBlob().catch(() => {})}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition-colors shrink-0 w-fit cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" /> Muat Ulang
-          </button>
-        </div>
-      )}
+        )}
 
       {loading ? (
         <div className="space-y-8">
@@ -406,7 +406,7 @@ export default function Experience() {
       ) : experiences.length === 0 ? (
         <div className="py-12 text-center bg-zinc-50 dark:bg-[#111111] rounded-2xl border border-zinc-200/50 dark:border-zinc-800/50">
           <p className="text-black dark:text-zinc-400 text-xs md:text-sm font-medium">
-            {expError ? 'Data pengalaman gagal dimuat dari Vercel Blob.' : 'Belum ada riwayat pengalaman yang ditampilkan saat ini.'}
+            {expError ? translateDynamic('Data pengalaman gagal dimuat dari Vercel Blob.') : translateDynamic('Belum ada riwayat pengalaman yang ditampilkan saat ini.')}
           </p>
         </div>
       ) : (
@@ -494,11 +494,11 @@ export default function Experience() {
                           <div className="min-w-0">
                             {(exp.collaborationText || '').trim() && (
                               <span className="text-[9px] font-mono uppercase tracking-wider text-indigo-600 dark:text-indigo-400 font-bold block">
-                                {(exp.collaborationText || '').trim()}
+                                {translateDynamic((exp.collaborationText || '').trim())}
                               </span>
                             )}
                             <h4 className="text-xs font-semibold text-black dark:text-white truncate">
-                              {exp.collaborationPartner ? `Kolaborasi dengan ${exp.collaborationPartner}` : 'Pengalaman Kolaborasi Mitra'}
+                              {exp.collaborationPartner ? `${translateDynamic('Kolaborasi dengan')} ${translateDynamic(exp.collaborationPartner)}` : translateDynamic('Pengalaman Kolaborasi Mitra')}
                             </h4>
                           </div>
                         </div>
@@ -516,7 +516,7 @@ export default function Experience() {
                           className="inline-flex items-center gap-2 px-3.5 py-1.5 md:px-4 md:py-2 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-xl text-xs font-semibold text-black dark:text-white transition-all border border-zinc-200 dark:border-zinc-800 shadow-sm w-fit active:scale-95 cursor-pointer"
                         >
                           <Camera className="w-3.5 h-3.5 text-zinc-500" />
-                          <span>Lihat Detail ({expImages.length} foto)</span>
+                          <span>{translateDynamic('Detail Lengkap')} ({expImages.length})</span>
                         </button>
 
                         {/* Preview Thumbnail Strip Foto Dokumentasi pada Kartu */}
@@ -585,13 +585,13 @@ export default function Experience() {
                         {expImages.length > 1 && (
                           <div className="absolute top-2.5 right-2.5 z-10 px-2.5 py-1 rounded-full bg-black/80 text-white text-[10px] font-bold flex items-center gap-1.5 shadow-md border border-white/15">
                             <Camera className="w-3 h-3 text-white" />
-                            <span>{expImages.length} Foto</span>
+                            <span>{expImages.length}</span>
                           </div>
                         )}
                         <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors duration-200 flex items-center justify-center rounded-xl md:rounded-2xl pointer-events-none">
                           <div className="opacity-0 group-hover:opacity-100 bg-white/95 dark:bg-black/95 text-black dark:text-white px-4 py-2 rounded-full text-[11px] font-bold transition-[opacity,transform] duration-150 transform translate-y-2 group-hover:translate-y-0 shadow-md flex items-center gap-1.5 pointer-events-auto">
                             <Maximize2 className="w-3 h-3" />
-                            Buka Detail ({expImages.length} foto)
+                            {translateDynamic('Detail Lengkap')} ({expImages.length})
                           </div>
                         </div>
                       </div>
@@ -602,7 +602,7 @@ export default function Experience() {
 
                 {/* Indikator Tap di Mobile */}
                 <div className="flex md:hidden items-center justify-between pt-1.5 mt-1 text-[10px] text-zinc-400 dark:text-zinc-500">
-                  <span className="flex items-center gap-1 font-medium">Ketuk untuk lihat detail & foto lengkap</span>
+                  <span className="flex items-center gap-1 font-medium">{translateDynamic('Ketuk untuk lihat detail & foto lengkap')}</span>
                   <ArrowRight className="w-3 h-3 text-zinc-400" />
                 </div>
               </motion.div>
@@ -792,14 +792,14 @@ export default function Experience() {
                         title="Tampilan Layar Penuh"
                       >
                         <Maximize2 className="w-3.5 h-3.5 text-black" />
-                        <span className="text-[10px] font-semibold hidden sm:inline">Layar Penuh</span>
+                        <span className="text-[10px] font-semibold hidden sm:inline">{translateDynamic('Layar Penuh')}</span>
                       </button>
 
                       {/* Indikator Hitungan Foto jika > 1 */}
                       {allExpImages.length > 1 && (
                         <div className="absolute top-3 right-14 sm:right-16 z-20 px-3 py-1.5 rounded-full bg-black/80 border border-white/20 text-white text-[10px] sm:text-xs font-bold flex items-center gap-1.5 shadow-md pointer-events-none select-none">
                           <Camera className="w-3 h-3 text-white" />
-                          <span>Foto {currentPhotoIndex + 1} dari {allExpImages.length}</span>
+                          <span>{currentPhotoIndex + 1} / {allExpImages.length}</span>
                         </div>
                       )}
 
@@ -810,15 +810,15 @@ export default function Experience() {
                         onTouchStart={(e) => e.stopPropagation()}
                         onClick={(e) => handleShareExp(selectedExp, e)}
                         className="absolute bottom-3 right-3 z-20 px-3 py-2 rounded-full bg-black/85 hover:bg-black text-white border border-white/20 flex items-center gap-1.5 shadow-md cursor-pointer transition-transform duration-150 active:scale-90"
-                        title="Bagikan Pengalaman"
+                        title={translateDynamic('Bagikan')}
                       >
                         <Share2 className="w-4 h-4 stroke-[1.8]" />
-                        <span className="text-xs font-semibold">Bagikan</span>
+                        <span className="text-xs font-semibold">{translateDynamic('Bagikan')}</span>
                       </button>
                     </div>
                   ) : (
                     <div className="w-full h-48 md:h-full bg-zinc-100 dark:bg-zinc-900 flex items-center justify-center text-zinc-400 text-sm">
-                      Dokumentasi Pengalaman
+                      {translateDynamic('Dokumentasi Pengalaman')}
                     </div>
                   )}
 
@@ -869,10 +869,10 @@ export default function Experience() {
                 <div className="w-full">
                   <div className="flex items-center justify-between gap-2 mb-2">
                     <span className="text-[9px] md:text-[10px] font-bold tracking-widest uppercase border px-3 py-1 rounded-full inline-block shadow-sm text-black dark:text-zinc-300 bg-zinc-100 dark:bg-[#18181b] border-transparent dark:border-zinc-800/50 w-fit">
-                      Pengalaman & Prestasi
+                      {translateDynamic('Pengalaman & Prestasi')}
                     </span>
                     <span className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
-                      Detail Lengkap
+                      {translateDynamic('Detail Lengkap')}
                     </span>
                   </div>
 
@@ -971,10 +971,10 @@ export default function Experience() {
                       <div className="flex items-center justify-between mb-2.5">
                         <h4 className="text-xs font-bold text-black dark:text-white flex items-center gap-1.5">
                           <Camera size={14} className="text-zinc-600 dark:text-zinc-400" />
-                          Dokumentasi & Sertifikat
+                          {translateDynamic('Dokumentasi & Sertifikat')}
                         </h4>
                         <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-md bg-zinc-100 dark:bg-[#18181b] text-zinc-600 dark:text-zinc-400 border border-zinc-200/50 dark:border-zinc-800/50">
-                          {allExpImages.length} Foto
+                          {allExpImages.length}
                         </span>
                       </div>
 
@@ -1012,7 +1012,7 @@ export default function Experience() {
                               {isActive && (
                                 <div className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-indigo-600 text-[8px] font-bold text-white flex items-center gap-0.5 shadow-xs">
                                   <Check size={8} className="stroke-[3]" />
-                                  <span>Aktif</span>
+                                  <span>{translateDynamic('Aktif')}</span>
                                 </div>
                               )}
                             </button>
@@ -1030,7 +1030,7 @@ export default function Experience() {
                       rel="noopener noreferrer"
                       className="py-2.5 px-4 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95"
                     >
-                      <MessageCircle size={15} /> Hubungi & Diskusikan
+                      <MessageCircle size={15} /> {translateDynamic('Hubungi & Diskusikan')}
                     </a>
                   </div>
 
@@ -1043,10 +1043,10 @@ export default function Experience() {
                         <div className="flex items-center justify-between mb-3">
                           <h4 className="text-xs font-bold text-black dark:text-white flex items-center gap-1.5">
                             <Layers size={14} className="text-zinc-600 dark:text-zinc-400" />
-                            Pengalaman Lainnya
+                            {translateDynamic('Pengalaman Lainnya')}
                           </h4>
                           <span className="text-[10px] font-medium px-2.5 py-0.5 rounded-md bg-zinc-100 dark:bg-[#18181b] text-zinc-600 dark:text-zinc-400 border border-zinc-200/50 dark:border-zinc-800/50">
-                            {Math.min(otherList.length, 4)} riwayat
+                            {Math.min(otherList.length, 4)}
                           </span>
                         </div>
 
@@ -1060,7 +1060,7 @@ export default function Experience() {
                               {item.images && item.images[0] ? (
                                 <img
                                   src={resolveProtectedArtworkUrl(item.images[0])}
-                                  alt={item.header}
+                                  alt={translateDynamic(item.header)}
                                   className="w-12 h-12 object-cover rounded-lg shrink-0 group-hover:scale-105 transition-transform"
                                   loading="lazy"
                                   decoding="async"
@@ -1073,10 +1073,10 @@ export default function Experience() {
                               )}
                               <div className="min-w-0 flex-1">
                                 <h5 className="text-xs font-semibold text-black dark:text-white truncate group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
-                                  {item.header}
+                                  {translateDynamic(item.header)}
                                 </h5>
                                 <p className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate">
-                                  {item.subtheme || 'Dokumentasi Karir'}
+                                  {translateDynamic(item.subtheme || 'Dokumentasi Karir')}
                                 </p>
                               </div>
                             </div>
@@ -1094,7 +1094,7 @@ export default function Experience() {
                       className="w-full py-3 text-xs md:text-sm font-semibold transition-all flex items-center justify-center gap-2 rounded-xl bg-zinc-900 text-white border border-zinc-900 hover:bg-black dark:bg-white dark:text-black dark:border-white dark:hover:bg-zinc-200 shadow-md active:scale-95 duration-200 cursor-pointer"
                     >
                       <Share2 size={16} />
-                      <span>Bagikan Pengalaman ke Media Sosial</span>
+                      <span>{translateDynamic('Bagikan Pengalaman ke Media Sosial')}</span>
                     </button>
                   </div>
                 </div>
@@ -1136,7 +1136,7 @@ export default function Experience() {
               {allExpImages.length > 1 ? (
                 <div className="px-3.5 py-1.5 rounded-full bg-zinc-900/90 border border-white/20 text-white text-xs font-semibold flex items-center gap-1.5 shadow-lg pointer-events-auto">
                   <Camera className="w-3.5 h-3.5 text-white" />
-                  <span>Foto {currentPhotoIndex + 1} dari {allExpImages.length}</span>
+                  <span>{currentPhotoIndex + 1} / {allExpImages.length}</span>
                 </div>
               ) : (
                 <div />

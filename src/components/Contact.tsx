@@ -5,6 +5,7 @@ import { SiteSettings } from '../types/site';
 import { getStoredSettings, subscribeSettingsRealtime } from '../lib/contentStorage';
 import { FastInput, FastTextarea } from './FastInput';
 import { useLanguage } from '../contexts/LanguageContext';
+import { getLocaleForLanguage } from '../lib/dynamicTranslator';
 import { 
   sectionStaggerContainer, 
   sectionHeaderItem, 
@@ -17,7 +18,7 @@ const DUMMY_COMMENT_NAMES = new Set(['Rahmat Hidayat', 'Siti Nurhaliza', 'Dimas 
 const DUMMY_COMMENT_IDS = new Set(['msg_1730000101', 'msg_1730000102', 'msg_1730000103', 'msg_1730000104']);
 
 export default function Contact() {
- const { t } = useLanguage();
+ const { t, language, translateDynamic, translateAsync } = useLanguage();
  const [formData, setFormData] = useState({ name: '', email: '', message: '' });
  const [isSubmitting, setIsSubmitting] = useState(false);
  const [isSuccess, setIsSuccess] = useState(false);
@@ -37,7 +38,7 @@ export default function Contact() {
  };
 
  const formatCommentDate = (dateAdded: any): string => {
-   if (!dateAdded) return 'Baru saja';
+   if (!dateAdded) return translateDynamic('Baru saja');
    try {
      let dateObj: Date;
      if (typeof dateAdded?.toDate === 'function') {
@@ -49,12 +50,12 @@ export default function Contact() {
      } else if (typeof dateAdded === 'string' || typeof dateAdded === 'number') {
        dateObj = new Date(dateAdded);
      } else {
-       return 'Baru saja';
+       return translateDynamic('Baru saja');
      }
 
-     if (isNaN(dateObj.getTime())) return 'Baru saja';
+     if (isNaN(dateObj.getTime())) return translateDynamic('Baru saja');
 
-     return new Intl.DateTimeFormat('id-ID', {
+     return new Intl.DateTimeFormat(getLocaleForLanguage(language), {
        day: 'numeric',
        month: 'short',
        year: 'numeric',
@@ -62,7 +63,7 @@ export default function Contact() {
        minute: '2-digit'
      }).format(dateObj);
    } catch {
-     return 'Baru saja';
+     return translateDynamic('Baru saja');
    }
  };
 
@@ -181,18 +182,18 @@ export default function Contact() {
     setIsSuccess(true);
     setFormData({ name: '', email: '', message: '' });
     window.dispatchEvent(new CustomEvent('messages_updated'));
-    triggerToast(
-      'success',
-      'Pesan Berhasil Terkirim!',
-      `Terima kasih${currentName ? `, ${currentName}` : ''}. Komentar Anda telah tersimpan dan tampil di website.`
-    );
+    const [okTitle, okBody] = await Promise.all([
+      translateAsync('Pesan Berhasil Terkirim!'),
+      translateAsync(`Terima kasih${currentName ? `, ${currentName}` : ''}. Komentar Anda telah tersimpan dan tampil di website.`)
+    ]);
+    triggerToast('success', okTitle, okBody);
     setTimeout(() => setIsSuccess(false), 5000);
   } catch (error: any) {
-    triggerToast(
-      'error',
-      'Gagal Mengirim Pesan',
-      error?.message || 'Silakan coba lagi.'
-    );
+    const [errTitle, errBody] = await Promise.all([
+      translateAsync('Gagal Mengirim Pesan'),
+      translateAsync(error?.message || 'Silakan coba lagi.')
+    ]);
+    triggerToast('error', errTitle, errBody);
   } finally {
     setIsSubmitting(false);
   }
@@ -298,7 +299,7 @@ export default function Contact() {
     {/* 1. Contact Channels (WhatsApp, Instagram, Threads, Email) — Animated Icon-Matched Gradient Borders & Glow */}
     <motion.div 
      variants={childGridContainer}
-     className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5 mb-6"
+     className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4 lg:gap-5 mb-6"
     >
      {contactChannels.map((channel) => (
       <motion.div
@@ -326,20 +327,20 @@ export default function Contact() {
          href={channel.href}
          target={channel.external ? '_blank' : undefined}
          rel={channel.external ? 'noopener noreferrer' : undefined}
-         className="relative z-10 h-full w-full rounded-[calc(1rem-1.5px)] sm:rounded-[calc(1.5rem-1.5px)] px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col justify-between gap-3 text-left bg-white dark:bg-[#121214] overflow-hidden"
+         className="relative z-10 h-full w-full rounded-[calc(1rem-1.5px)] sm:rounded-[calc(1.5rem-1.5px)] px-3 py-3 sm:px-5 sm:py-4 flex flex-col justify-between gap-2.5 sm:gap-3 text-left bg-white dark:bg-[#121214] overflow-hidden"
         >
          <span
           aria-hidden="true"
           className={`pointer-events-none absolute -inset-[35%] ${channel.innerTintClass}`}
          />
-         <div className="relative z-10 flex items-center gap-3.5">
-          <div className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white dark:bg-[#0A0A0C] border flex items-center justify-center shrink-0 transition-transform duration-200 group-hover/shape:scale-105 ${channel.iconBoxClass}`}>
+         <div className="relative z-10 flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3.5">
+          <div className={`w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-white dark:bg-[#0A0A0C] border flex items-center justify-center shrink-0 transition-transform duration-200 group-hover/shape:scale-105 ${channel.iconBoxClass}`}>
            {channel.id === 'threads' ? (
             <svg
              viewBox="0 0 192 192"
              aria-label={channel.iconAlt}
              role="img"
-             className="w-5.5 h-5.5 sm:w-6 sm:h-6 text-zinc-950 dark:text-white select-none"
+             className="w-5 h-5 sm:w-6 sm:h-6 text-zinc-950 dark:text-white select-none"
             >
              <path
               fill="currentColor"
@@ -350,22 +351,22 @@ export default function Contact() {
             <img
              src={channel.iconSrc}
              alt={channel.iconAlt}
-             className="w-6 h-6 sm:w-6.5 sm:h-6.5 object-contain rounded-md select-none"
+             className="w-5.5 h-5.5 sm:w-6.5 sm:h-6.5 object-contain rounded-md select-none"
              loading="lazy"
              decoding="async"
             />
            )}
           </div>
-          <div className="min-w-0 flex-1">
-           <h3 className="text-sm sm:text-base font-bold text-zinc-950 dark:text-white tracking-tight leading-snug">
-            {channel.title}
+          <div className="min-w-0 flex-1 w-full">
+           <h3 className="text-[12.5px] sm:text-base font-bold text-zinc-950 dark:text-white tracking-tight leading-snug">
+            {translateDynamic(channel.title)}
            </h3>
           </div>
          </div>
 
-         <div className="relative z-10 pt-3 flex items-center justify-between text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-          <span>{channel.cta}</span>
-          <ArrowUpRight className="w-4 h-4 text-zinc-500 group-hover/shape:text-black dark:group-hover/shape:text-white group-hover/shape:translate-x-0.5 group-hover/shape:-translate-y-0.5 transition-transform duration-200" />
+         <div className="relative z-10 pt-2 sm:pt-3 flex items-center justify-between gap-1 text-[11px] sm:text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+          <span className="truncate">{translateDynamic(channel.cta)}</span>
+          <ArrowUpRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-zinc-500 group-hover/shape:text-black dark:group-hover/shape:text-white group-hover/shape:translate-x-0.5 group-hover/shape:-translate-y-0.5 transition-transform duration-200" />
          </div>
         </a>
        </div>
@@ -383,10 +384,10 @@ export default function Contact() {
       <div className="lg:col-span-6">
        <div className="text-left mb-5">
         <h3 className="text-base sm:text-xl font-bold text-zinc-950 dark:text-white tracking-tight leading-snug">
-         Tinggalkan Pesan &amp; Komentar
+         {translateDynamic('Tinggalkan Pesan & Komentar')}
         </h3>
         <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1.5 leading-[1.6]">
-         Sampaikan pertanyaan, kebutuhan proyek, atau komentar Anda melalui formulir di bawah.
+         {translateDynamic('Sampaikan pertanyaan, kebutuhan proyek, atau komentar Anda melalui formulir di bawah.')}
         </p>
        </div>
 
@@ -403,7 +404,7 @@ export default function Contact() {
            value={formData.name} 
            onChange={(e) => setFormData(prev => ({...prev, name: e.target.value}))} 
            className="w-full min-h-[44px] bg-white dark:bg-[#0A0A0C] border border-zinc-200 dark:border-zinc-800 rounded-xl px-4 py-2.5 text-sm focus:border-black dark:focus:border-white outline-none transition-colors text-black dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600" 
-           placeholder="Nama atau nama brand kamu" 
+           placeholder={translateDynamic('Nama atau nama brand kamu')} 
           />
          </div>
          
@@ -434,7 +435,7 @@ export default function Contact() {
           value={formData.message} 
           onChange={(e) => setFormData(prev => ({...prev, message: e.target.value}))} 
           className="w-full bg-white dark:bg-[#0A0A0C] border border-zinc-200 dark:border-zinc-800 rounded-xl px-4 py-3 text-sm focus:border-black dark:focus:border-white outline-none transition-colors text-black dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600 resize-none" 
-          placeholder="Jelaskan kebutuhan proyek, pesan, atau komentar Anda..." 
+          placeholder={translateDynamic('Jelaskan kebutuhan proyek, pesan, atau komentar Anda...')} 
          />
         </div>
         
@@ -448,7 +449,7 @@ export default function Contact() {
          }`}
         >
          {isSubmitting ? (
-          'Mengirim...'
+          translateDynamic('Mengirim...')
          ) : isSuccess ? (
           <><Check size={16} /> {t('contact.success')}</>
          ) : (
@@ -463,7 +464,7 @@ export default function Contact() {
        <div className="flex items-center justify-between gap-3 mb-4">
         <h3 className="text-base sm:text-xl font-bold text-zinc-950 dark:text-white tracking-tight flex items-center gap-2.5">
          <MessageSquare className="w-5 h-5 text-zinc-500 dark:text-zinc-400" />
-         <span>Semua Komentar &amp; Pesan</span>
+         <span>{translateDynamic('Semua Komentar & Pesan')}</span>
          <span className="text-sm text-zinc-400 dark:text-zinc-500 font-mono tabular-nums font-normal">
           ({messages.length})
          </span>
@@ -473,7 +474,7 @@ export default function Contact() {
        {loadingMessages ? (
         <div className="py-12 flex flex-col items-center justify-center gap-3 text-zinc-400 rounded-2xl bg-white/60 dark:bg-[#0A0A0C]/60">
          <div className="w-6 h-6 border-2 border-zinc-400 border-t-transparent rounded-full animate-spin" />
-         <p className="text-xs">Memuat daftar komentar...</p>
+         <p className="text-xs">{translateDynamic('Memuat daftar komentar...')}</p>
         </div>
        ) : messages.length === 0 ? (
         <div className="py-12 px-4 text-center flex flex-col items-center justify-center rounded-2xl bg-white/60 dark:bg-[#0A0A0C]/60">
@@ -481,10 +482,10 @@ export default function Contact() {
           <MessageSquare className="w-6 h-6" />
          </div>
          <p className="text-xs sm:text-sm font-semibold text-zinc-700 dark:text-zinc-300">
-          Belum ada komentar yang masuk
+          {translateDynamic('Belum ada komentar yang masuk')}
          </p>
          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-sm">
-          Jadilah yang pertama menuliskan pesan atau komentar melalui formulir di samping.
+          {translateDynamic('Jadilah yang pertama menuliskan pesan atau komentar melalui formulir di samping.')}
          </p>
         </div>
        ) : (
@@ -504,7 +505,7 @@ export default function Contact() {
               <div className="min-w-0 flex-1">
                <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-xs sm:text-sm font-bold text-zinc-950 dark:text-white truncate">
-                 {msg.name || 'Pengunjung Anonim'}
+                 {msg.name ? msg.name : translateDynamic('Pengunjung Anonim')}
                 </h4>
                 <div className="inline-flex items-center gap-1 text-zinc-400 dark:text-zinc-500 text-[11px] font-medium shrink-0 tabular-nums">
                  <Clock className="w-3 h-3 text-zinc-400 shrink-0" />
@@ -512,7 +513,7 @@ export default function Contact() {
                 </div>
                </div>
                <p className="text-xs sm:text-[13.5px] text-zinc-700 dark:text-zinc-300 leading-[1.55] mt-1 whitespace-pre-wrap break-words">
-                {msg.message}
+                {translateDynamic(msg.message || '')}
                </p>
               </div>
              </div>
@@ -531,12 +532,12 @@ export default function Contact() {
             {showAllComments ? (
              <>
               <ChevronUp className="w-4 h-4 text-zinc-600 dark:text-zinc-300" />
-              <span>Tampilkan Lebih Sedikit (3 Terbaru)</span>
+              <span>{translateDynamic('Tampilkan Lebih Sedikit (3 Terbaru)')}</span>
              </>
             ) : (
              <>
               <ChevronDown className="w-4 h-4 text-zinc-600 dark:text-zinc-300" />
-              <span>Lihat Komentar Lainnya (+{messages.length - 3} komentar)</span>
+              <span>{translateDynamic(`Lihat Komentar Lainnya (+${messages.length - 3} komentar)`)}</span>
              </>
             )}
            </button>
