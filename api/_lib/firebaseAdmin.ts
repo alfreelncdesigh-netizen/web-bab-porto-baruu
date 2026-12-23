@@ -490,7 +490,12 @@ export async function saveSecretItemToFirestore(item: SecretItemRecord): Promise
     createdAt: item.createdAt || nowIso,
     updatedAt: nowIso,
   };
-  const docToWrite = isSecretItemEncryptionEnabled() ? encryptSecretItemDoc(payload) : payload;
+  if (!isSecretItemEncryptionEnabled()) {
+    throw new Error(
+      'ADMIN_USERNAME dan ADMIN_PASSWORD_HASH wajib dikonfigurasi agar seluruh link Secret Lock terenkripsi.'
+    );
+  }
+  const docToWrite = encryptSecretItemDoc(payload);
   await db.collection(SECRET_ITEMS_COLLECTION).doc(item.id).set(docToWrite, { merge: false });
   return payload;
 }
@@ -520,7 +525,12 @@ export async function updateSecretItemInFirestore(
     createdAt: decoded.item.createdAt || nowIso,
     updatedAt: nowIso,
   };
-  const docToWrite = isSecretItemEncryptionEnabled() ? encryptSecretItemDoc(nextData) : nextData;
+  if (!isSecretItemEncryptionEnabled()) {
+    throw new Error(
+      'ADMIN_USERNAME dan ADMIN_PASSWORD_HASH wajib dikonfigurasi agar seluruh link Secret Lock terenkripsi.'
+    );
+  }
+  const docToWrite = encryptSecretItemDoc(nextData);
   await ref.set(docToWrite, { merge: false });
   return nextData;
 }
@@ -531,13 +541,21 @@ export async function reencryptSecretItems(
 ): Promise<number> {
   if (!isSecretItemEncryptionEnabled() || docIds.length === 0) return 0;
   const targetSet = new Set(docIds);
+  const toMigrate = items.filter((item) => targetSet.has(item.id));
+  if (toMigrate.length === 0) return 0;
+
   const db = getAdminFirestore();
   let migrated = 0;
-  for (const item of items) {
-    if (!targetSet.has(item.id)) continue;
-    const encryptedDoc = encryptSecretItemDoc(item);
-    await db.collection(SECRET_ITEMS_COLLECTION).doc(item.id).set(encryptedDoc, { merge: false });
-    migrated += 1;
+  const BATCH_SIZE = 200;
+  for (let i = 0; i < toMigrate.length; i += BATCH_SIZE) {
+    const chunk = toMigrate.slice(i, i + BATCH_SIZE);
+    const batch = db.batch();
+    for (const item of chunk) {
+      const encryptedDoc = encryptSecretItemDoc(item);
+      batch.set(db.collection(SECRET_ITEMS_COLLECTION).doc(item.id), encryptedDoc, { merge: false });
+      migrated += 1;
+    }
+    await batch.commit();
   }
   return migrated;
 }

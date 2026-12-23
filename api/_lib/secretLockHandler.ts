@@ -1150,17 +1150,22 @@ export default async function secretLockHandler(req: ApiRequest, res: ServerResp
       if (method === 'GET' && !itemId) {
         try {
           const meta = await listSecretItemsWithMetaFromFirestore(500);
-          // Best-effort transparent encryption upgrade (plaintext/v1/previous credentials -> current v2 key)
+          // Await transparent encryption upgrade (plaintext/v1/previous credentials -> current v2 key)
+          // so Vercel serverless functions finish re-encrypting before terminating.
+          let reencryptedCount = 0;
           if (meta.reencryptDocIds.length > 0 && meta.encryptedAtRest) {
-            reencryptPlaintextSecretItems(meta.items, meta.reencryptDocIds).catch((err) => {
+            try {
+              reencryptedCount = await reencryptPlaintextSecretItems(meta.items, meta.reencryptDocIds);
+            } catch (err) {
               logSafeApiError('SECRET_LOCK AUTO REENCRYPT', err);
-            });
+            }
           }
           sendSecretJson(res, 200, {
             ok: true,
             items: meta.items,
             encryptedAtRest: meta.encryptedAtRest,
             encryptionVersion: meta.encryptionVersion,
+            reencryptedCount,
             undecryptableCount: meta.undecryptableCount,
             expiresAt: active.session.expiresAt,
           });
