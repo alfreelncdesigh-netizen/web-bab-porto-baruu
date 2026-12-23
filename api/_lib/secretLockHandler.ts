@@ -143,13 +143,56 @@ function sendSecretJson(res: ServerResponse, statusCode: number, data: unknown):
 
 function handleFirestorePermissionError(err: any, res: ServerResponse, fallbackMsg: string): void {
   const msg = String(err?.message || err || '');
-  const code = String(err?.code || '');
+  const code = String(err?.code ?? '');
   if (code === '7' || msg.includes('PERMISSION_DENIED') || msg.includes('403')) {
     sendSecretJson(res, 503, {
       ok: false,
       code: 'FIRESTORE_PERMISSION_DENIED',
       error:
-        'Akses Firestore backend ditolak (PERMISSION_DENIED). Pastikan akun layanan preview sudah diberi role roles/datastore.user di IAM proyek Firebase Anda.',
+        'Akses Firestore backend ditolak (PERMISSION_DENIED). Pastikan akun layanan preview sudah diberi role roles/datastore.user di IAM proyek Firebase Anda, atau pasang FIREBASE_SERVICE_ACCOUNT valid di Vercel.',
+    });
+    return;
+  }
+  if (
+    code === '16' ||
+    msg.includes('UNAUTHENTICATED') ||
+    msg.includes('Could not load the default credentials') ||
+    msg.includes('FIREBASE_SERVICE_ACCOUNT') ||
+    msg.includes('FIREBASE_PROJECT_ID') ||
+    msg.includes('invalid_grant')
+  ) {
+    sendSecretJson(res, 503, {
+      ok: false,
+      code: 'FIRESTORE_AUTH_ERROR',
+      error:
+        'Kredensial backend Firestore belum valid atau belum dikonfigurasi. Periksa environment variable FIREBASE_SERVICE_ACCOUNT (JSON/base64 JSON lengkap) dan FIRESTORE_DATABASE_ID di server lalu redeploy.',
+    });
+    return;
+  }
+  if (code === '5' || msg.includes('NOT_FOUND') || msg.toLowerCase().includes('database does not exist')) {
+    sendSecretJson(res, 503, {
+      ok: false,
+      code: 'FIRESTORE_DB_NOT_FOUND',
+      error:
+        'Database Firestore tidak ditemukan. Pastikan FIRESTORE_DATABASE_ID cocok dengan ID database di Firebase Console (ai-studio-portofoliodesain-16b96d08-efff-4e76-af75-1c33dc5adab7).',
+    });
+    return;
+  }
+  if (code === '8' || msg.includes('RESOURCE_EXHAUSTED') || msg.toLowerCase().includes('quota exceeded')) {
+    sendSecretJson(res, 429, {
+      ok: false,
+      code: 'FIRESTORE_QUOTA_EXCEEDED',
+      error:
+        'Kuota harian Firestore sudah habis. Kuota akan direset otomatis keesokan harinya (tengah malam waktu Pacific).',
+    });
+    return;
+  }
+  if (code === '9' || msg.includes('FAILED_PRECONDITION')) {
+    sendSecretJson(res, 503, {
+      ok: false,
+      code: 'FIRESTORE_PRECONDITION_FAILED',
+      error:
+        'Query Firestore memerlukan indeks atau kondisi database belum siap. Coba muat ulang beberapa saat lagi.',
     });
     return;
   }

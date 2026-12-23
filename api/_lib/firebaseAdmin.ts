@@ -431,11 +431,24 @@ export async function listSecretItemsWithMetaFromFirestore(maxItems = 500): Prom
   encryptionVersion: 0 | 1 | 2;
 }> {
   const db = getAdminFirestore();
-  const snap = await db
-    .collection(SECRET_ITEMS_COLLECTION)
-    .orderBy('createdAt', 'desc')
-    .limit(Math.max(1, Math.min(500, maxItems)))
-    .get();
+  const limitNum = Math.max(1, Math.min(500, maxItems));
+  let snap;
+  try {
+    snap = await db
+      .collection(SECRET_ITEMS_COLLECTION)
+      .orderBy('createdAt', 'desc')
+      .limit(limitNum)
+      .get();
+  } catch (err: any) {
+    const code = String(err?.code ?? '');
+    const msg = String(err?.message || err || '');
+    if (code === '9' || msg.includes('FAILED_PRECONDITION') || msg.toLowerCase().includes('index')) {
+      console.warn('[SECRET_LOCK:ITEMS] Fallback query tanpa orderBy karena indeks belum siap.');
+      snap = await db.collection(SECRET_ITEMS_COLLECTION).limit(limitNum).get();
+    } else {
+      throw err;
+    }
+  }
 
   const items: SecretItemRecord[] = [];
   const reencryptDocIds: string[] = [];
@@ -455,6 +468,8 @@ export async function listSecretItemsWithMetaFromFirestore(maxItems = 500): Prom
       }
     }
   });
+
+  items.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 
   if (undecryptableCount > 0) {
     console.warn(

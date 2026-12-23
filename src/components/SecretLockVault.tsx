@@ -3061,6 +3061,8 @@ export default function SecretLockVault({
   const [refreshingCommentsId, setRefreshingCommentsId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<{ message: string; code?: string } | null>(null);
+  const [isRetryingLoad, setIsRetryingLoad] = useState<boolean>(false);
   const [activeItem, setActiveItem] = useState<SecretVaultItem | null>(null);
   const [lightboxSlideIndex, setLightboxSlideIndex] = useState<number>(0);
   const [globalMuted, setGlobalMuted] = useState<boolean>(true);
@@ -3487,6 +3489,7 @@ export default function SecretLockVault({
         if (!active) return;
         if (remoteItems.ok === true) {
           setItems(remoteItems.items);
+          setLoadError(null);
           setEncryptedAtRest(Boolean(remoteItems.encryptedAtRest));
           setFailedVideoIds(new Set(remoteItems.items.filter((it) => it.videoFailed).map((it) => it.id)));
           setStage('unlocked');
@@ -3498,6 +3501,7 @@ export default function SecretLockVault({
           return;
         }
         setItems([]);
+        setLoadError({ message: fail.error, code: fail.code });
         showToast(fail.error, 'err');
         setStage('unlocked');
         return;
@@ -3533,6 +3537,32 @@ export default function SecretLockVault({
       setStatusCheckFailed(true);
     }
   };
+
+  const handleRetryLoadItems = useCallback(async () => {
+    if (publicMode || isRetryingLoad) return;
+    setIsRetryingLoad(true);
+    try {
+      const remoteItems = await fetchSecretItems();
+      if (remoteItems.ok === true) {
+        setItems(remoteItems.items);
+        setLoadError(null);
+        setEncryptedAtRest(Boolean(remoteItems.encryptedAtRest));
+        setFailedVideoIds(new Set(remoteItems.items.filter((it) => it.videoFailed).map((it) => it.id)));
+        showToast('Data Secret Lock berhasil dimuat.', 'ok');
+      } else {
+        const fail = remoteItems as Extract<typeof remoteItems, { ok: false }>;
+        if (fail.status === 401) {
+          showToast('Sesi berakhir. Silakan login kembali.', 'err');
+          onExit();
+          return;
+        }
+        setLoadError({ message: fail.error, code: fail.code });
+        showToast(fail.error, 'err');
+      }
+    } finally {
+      setIsRetryingLoad(false);
+    }
+  }, [publicMode, isRetryingLoad, onExit, showToast]);
 
   // Check clock offset once against same-origin server Date header on 2FA screens
   useEffect(() => {
@@ -3762,12 +3792,14 @@ export default function SecretLockVault({
       const remoteItems = await fetchSecretItems();
       if (remoteItems.ok === true) {
         setItems(remoteItems.items);
+        setLoadError(null);
         setEncryptedAtRest(Boolean(remoteItems.encryptedAtRest));
         setFailedVideoIds(new Set(remoteItems.items.filter((it) => it.videoFailed).map((it) => it.id)));
       } else {
         const fail = remoteItems as Extract<typeof remoteItems, { ok: false }>;
         setItems([]);
         setFailedVideoIds(new Set());
+        setLoadError({ message: fail.error || 'Gagal memuat data dari Firestore.', code: fail.code });
         showToast(fail.error || 'Gagal memuat data dari Firestore.', 'err');
       }
 
@@ -4916,7 +4948,45 @@ export default function SecretLockVault({
 
       {/* Clean Edge-to-Edge Masonry Gallery */}
       <main className="max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 pt-3 pb-12">
-        {activeFeedItems.length === 0 ? (
+        {!publicMode && loadError && items.length === 0 ? (
+          <div className="py-20 sm:py-28 px-4 flex flex-col items-center text-center max-w-lg mx-auto">
+            <div className="w-12 h-12 mb-4 rounded-full bg-rose-500/15 flex items-center justify-center text-rose-300">
+              <AlertCircle size={24} strokeWidth={1.75} />
+            </div>
+            <h2 className="text-base sm:text-lg font-semibold text-white">
+              Gagal membaca isi Secret Lock di Firestore
+            </h2>
+            <p className="text-sm text-zinc-400 mt-2 leading-relaxed">
+              {loadError.message}
+            </p>
+            {loadError.code === 'FIRESTORE_PERMISSION_DENIED' && (
+              <div className="mt-4 w-full text-left rounded-2xl bg-zinc-900/75 border border-white/[0.08] p-4 text-xs sm:text-[13px] text-zinc-300 space-y-2 leading-relaxed">
+                <p className="font-semibold text-white">Langkah cepat:</p>
+                <p>1. Jika di <strong>AI Studio Preview</strong> (proyek milik Anda): beri role <code className="text-emerald-300 font-mono">roles/datastore.user</code> pada akun layanan preview di IAM Firebase Console.</p>
+                <p>2. Jika di <strong>Vercel</strong>: pastikan <code className="text-emerald-300 font-mono">FIREBASE_SERVICE_ACCOUNT</code> (JSON/base64 JSON) dan <code className="text-emerald-300 font-mono">FIRESTORE_DATABASE_ID</code> sudah diisi lalu Redeploy.</p>
+              </div>
+            )}
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => void handleRetryLoadItems()}
+                disabled={isRetryingLoad}
+                className="inline-flex items-center gap-2 bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 active:scale-95 h-11 px-5 rounded-full text-sm font-semibold transition-all cursor-pointer"
+              >
+                <RefreshCw size={16} strokeWidth={2.1} className={isRetryingLoad ? 'animate-spin' : ''} />
+                <span>{isRetryingLoad ? 'Memuat ulang...' : 'Coba lagi'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="inline-flex items-center gap-2 bg-white/[0.08] hover:bg-white/[0.14] text-zinc-200 active:scale-95 h-11 px-5 rounded-full text-sm font-medium transition-all cursor-pointer"
+              >
+                <LogOut size={16} strokeWidth={1.9} />
+                <span>Logout</span>
+              </button>
+            </div>
+          </div>
+        ) : activeFeedItems.length === 0 ? (
           <div className="py-24 sm:py-32 text-center px-6 flex flex-col items-center">
             <div className="w-12 h-12 mb-4 rounded-full bg-white/[0.05] flex items-center justify-center text-zinc-400">
               {mediaTypeFilter === 'video' ? (
