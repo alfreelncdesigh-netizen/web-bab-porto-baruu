@@ -153,6 +153,25 @@
         "updatedAt": { "type": "string", "maxLength": 100 }
       },
       "required": ["question", "answer", "category"]
+    },
+    "SecretItem": {
+      "title": "SecretItem",
+      "description": "Backend-only Secret Lock item accessed exclusively via Firebase Admin SDK after full session verification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "imageUrl": { "type": "string", "maxLength": 4000 },
+        "sourceUrl": { "type": "string", "maxLength": 4000 },
+        "platform": { "type": "string", "maxLength": 40 },
+        "accountName": { "type": "string", "maxLength": 150 },
+        "hostname": { "type": "string", "maxLength": 200 },
+        "title": { "type": "string", "maxLength": 300 },
+        "caption": { "type": "string", "maxLength": 10000 },
+        "category": { "type": "string", "maxLength": 100 },
+        "note": { "type": "string", "maxLength": 10000 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "createdAt"]
     }
   },
   "firestore": {
@@ -203,6 +222,10 @@
     "uploadedMedia": {
       "schema": { "$ref": "#/entities/UploadedMedia" },
       "description": "Stores permanently preserved uploaded media files and dataUrls."
+    },
+    "secret_items": {
+      "schema": { "$ref": "#/entities/SecretItem" },
+      "description": "Backend-only Secret Lock items (client read/write denied via firestore.rules)."
     }
   }
 }

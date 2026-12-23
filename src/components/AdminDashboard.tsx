@@ -1,6 +1,6 @@
 import { signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth, db } from '../lib/firebase';
-import { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Menu, X, Lock, LogOut, Image as ImageIcon, FileText, Settings, 
@@ -42,13 +42,11 @@ import {
   publishAdminAiReport,
 } from '../lib/aiAssistantClient';
 import {
-  verifySecretGate,
-  deriveSessionMaterial,
+  loginSecretLock,
+  fetchSecretLockStatus,
   destroyStoredVault,
   clearSecretVaultMediaCache,
 } from '../lib/secretVault';
-
-const SecretLockVault = lazy(() => import('./SecretLockVault'));
 
 type AdminUploadFolder = 'works' | 'experiences' | 'blogs' | 'promos' | 'about' | 'cv' | 'settings';
 
@@ -73,7 +71,6 @@ export default function AdminDashboard() {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [loginMode, setLoginMode] = useState<'credentials' | 'google'>('credentials');
   const [activeAdminName, setActiveAdminName] = useState('albian');
-  const [secretVaultMaterial, setSecretVaultMaterial] = useState<string | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isAiPanelOpen, setIsAiPanelOpen] = useState(false);
   const [aiUnreadCount, setAiUnreadCount] = useState(0);
@@ -210,7 +207,6 @@ export default function AdminDashboard() {
         setUsernameInput('');
         setWebPassword('');
         setShowPassword(false);
-        setSecretVaultMaterial(null);
         setIsLoggingIn(false);
         setError('Semua link, konten, dan cache Secret Lock telah dihapus.');
       }
@@ -225,16 +221,41 @@ export default function AdminDashboard() {
     setError('');
 
     try {
-      // 0. Isolated Secret Lock gate (SHA-256 check, never stored in browser/Google/Firestore)
-      const isSecretMatch = await verifySecretGate(cleanUser, cleanPass);
-      if (isSecretMatch) {
-        const material = await deriveSessionMaterial(cleanUser, cleanPass);
+      // 0. Server-verified Secret Lock login (ADMIN_USERNAME & ADMIN_PASSWORD_HASH from Secrets -> VAULT_PATH redirect)
+      const secretLogin = await loginSecretLock(cleanUser, cleanPass);
+      if (secretLogin.ok && secretLogin.redirectPath) {
+        const sessionCheck = await fetchSecretLockStatus();
+        if (!sessionCheck || sessionCheck.stage === 'none') {
+          setWebPassword('');
+          setIsLoggingIn(false);
+          setError(
+            'Kredensial benar, tetapi cookie sesi tidak tersimpan oleh browser (umumnya terjadi di dalam iframe preview karena SameSite=Strict). Buka URL aplikasi langsung di tab browser baru lalu login kembali.'
+          );
+          return;
+        }
         setUsernameInput('');
         setWebPassword('');
         setShowPassword(false);
         setError('');
         setIsLoggingIn(false);
-        setSecretVaultMaterial(material);
+        if (typeof window !== 'undefined') {
+          (window as any).__SECRET_LOCK_VIEW__ = true;
+          try {
+            window.history.pushState({ view: 'secret-lock' }, '', secretLogin.redirectPath);
+          } catch {}
+          window.dispatchEvent(new CustomEvent('forceChangeView', { detail: { view: 'secret-lock' } }));
+        }
+        return;
+      }
+      if (secretLogin.status === 429 || secretLogin.status === 403) {
+        setWebPassword('');
+        setIsLoggingIn(false);
+        setError(
+          secretLogin.error ||
+            (secretLogin.status === 403
+              ? 'Permintaan lintas domain ditolak. Buka aplikasi langsung di tab browser baru lalu coba lagi.'
+              : 'Terlalu banyak percobaan salah. Dikunci sementara selama 15 menit.')
+        );
         return;
       }
 
@@ -415,6 +436,10 @@ export default function AdminDashboard() {
         }
       }
 
+      if ((secretLogin.status === 401 || secretLogin.status === 503) && secretLogin.error) {
+        setError(secretLogin.error);
+        return;
+      }
       setError('Username atau kata sandi tidak sesuai. Silakan masukkan kredensial yang valid.');
     } catch (err: any) {
       console.error("Login verification error:", err);
@@ -585,23 +610,6 @@ export default function AdminDashboard() {
       <div className="min-h-screen flex items-center justify-center text-zinc-500 font-mono text-xs font-bold tracking-widest uppercase">
         Memverifikasi Hak Akses...
       </div>
-    );
-  }
-
-  if (secretVaultMaterial) {
-    return (
-      <Suspense
-        fallback={
-          <div className="fixed inset-0 z-[200000] bg-zinc-950 text-zinc-400 flex items-center justify-center font-mono text-xs tracking-widest uppercase">
-            Memuat...
-          </div>
-        }
-      >
-        <SecretLockVault
-          sessionMaterial={secretVaultMaterial}
-          onExit={() => setSecretVaultMaterial(null)}
-        />
-      </Suspense>
     );
   }
 

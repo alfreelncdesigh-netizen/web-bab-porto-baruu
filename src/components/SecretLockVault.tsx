@@ -46,9 +46,12 @@ import {
   Heart,
   Link2,
   ArrowLeft,
+  LogOut,
+  History,
 } from 'lucide-react';
 import Hls from 'hls.js';
 import {
+  type LegacyVaultMeta,
   type SecretVaultItem,
   type SocialPlatform,
   type VaultCommentItem,
@@ -57,15 +60,18 @@ import {
   buildSocialProxyUrl,
   buildSocialVideoProxyUrl,
   cacheSingleVaultMediaUrl,
-  clearPendingTotpSecret,
+  clearAllSecretItems,
   compressUploadedImageFile,
   computeTotpRemainingSeconds,
-  decryptVaultPayload,
+  createSecretItem,
   deleteLocalVideoFile,
+  deleteSecretItem,
   destroyStoredVault,
   downloadVaultMediaItem,
   extractSocialPostMedia,
-  fetchBackendEncryptedVault,
+  fetchLegacyVaultMeta,
+  fetchSecretItems,
+  fetchSecretLockStatus,
   getCachedMediaObjectUrl,
   getLocalVideoObjectUrl,
   getTotpClockOffsetMs,
@@ -78,18 +84,15 @@ import {
   isSafeRasterDataUrl,
   isSocialCdnNeedingProxy,
   isSocialCdnProxyEligible,
-  isVaultBackendMigrated,
-  isVaultLocalDirty,
-  loadEncryptedVault,
-  mergeVaultItems,
+  logoutSecretLock,
   parseSocialSourceUrl,
+  regenerateSecretLockBackupCodes,
+  restoreLegacyVault,
   revokeAllVaultObjectUrls,
   sanitizeExternalUrl,
-  saveBackendEncryptedVault,
-  saveEncryptedVault,
   saveLocalVideoFile,
-  setVaultBackendMigrated,
-  setVaultLocalDirty,
+  updateSecretItem,
+  verifySecretLockOtp,
   warmSecretVaultMediaCache,
 } from '../lib/secretVault';
 import {
@@ -109,9 +112,40 @@ interface SecretLockVaultProps {
 const PLATFORM_LABELS: Record<SocialPlatform, string> = {
   instagram: 'Instagram',
   threads: 'Threads',
-  x: 'Twitter/X',
+  x: 'X',
   website: 'Website',
 };
+
+const PLATFORM_ORDER: readonly SocialPlatform[] = ['instagram', 'x', 'threads', 'website'] as const;
+
+function PlatformMarkIcon({ platform, size = 14 }: { platform: SocialPlatform; size?: number }) {
+  if (platform === 'instagram') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="18" height="18" rx="5" />
+        <circle cx="12" cy="12" r="4" />
+        <circle cx="17.5" cy="6.5" r="0.9" fill="currentColor" stroke="none" />
+      </svg>
+    );
+  }
+  if (platform === 'x') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+      </svg>
+    );
+  }
+  if (platform === 'threads') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M19 12c0 4.418-3.134 8-7 8s-7-3.582-7-8 3.134-8 7-8c3.1 0 5.6 1.7 6.5 4.2" />
+        <path d="M15.5 11.5c0 2.2-1.4 3.8-3.5 3.8-1.7 0-2.9-.9-2.9-2.2 0-1.4 1.3-2.3 3.3-2.3 1.4 0 2.7.5 3.6 1.4.8.8 1.2 1.8 1.2 3 0 .8-.2 1.6-.6 2.2" />
+        <path d="M9.6 9.1c.6-.7 1.6-1.1 2.8-1.1 1.9 0 3.1 1.1 3.1 3.5" />
+      </svg>
+    );
+  }
+  return <Link2 size={size} strokeWidth={1.85} aria-hidden="true" />;
+}
 
 function getInitialMediaSrc(
   rawUrl: string,
@@ -2371,15 +2405,25 @@ const VaultMasonryCard = memo(function VaultMasonryCard({
 });
 
 export default function SecretLockVault({
-  sessionMaterial = '',
   onExit,
   publicMode = false,
 }: SecretLockVaultProps) {
   const [stage, setStage] = useState<'loading' | 'setup_2fa' | 'verify_2fa' | 'unlocked'>(
     publicMode ? 'unlocked' : 'loading'
   );
-  const [totpSecret, setTotpSecret] = useState<string>('');
   const [items, setItems] = useState<SecretVaultItem[]>([]);
+  const [freshBackupCodes, setFreshBackupCodes] = useState<string[] | null>(null);
+  const [isGeneratingBackupCodes, setIsGeneratingBackupCodes] = useState<boolean>(false);
+  const [copiedBackupAll, setCopiedBackupAll] = useState<boolean>(false);
+  const [legacyVaultMeta, setLegacyVaultMeta] = useState<LegacyVaultMeta | null>(null);
+  const [showLegacyRestoreModal, setShowLegacyRestoreModal] = useState<boolean>(false);
+  const [legacyPassphrase, setLegacyPassphrase] = useState<string>('');
+  const [legacyOldUsername, setLegacyOldUsername] = useState<string>('');
+  const [legacyRestoreError, setLegacyRestoreError] = useState<string>('');
+  const [isRestoringLegacy, setIsRestoringLegacy] = useState<boolean>(false);
+  const [legacyWarning, setLegacyWarning] = useState<string>('');
+  const [encryptedAtRest, setEncryptedAtRest] = useState<boolean>(false);
+  const legacyCheckedRef = useRef<boolean>(false);
   const [codeInput, setCodeInput] = useState<string>('');
   const [authError, setAuthError] = useState<string>('');
   const [isVerifying, setIsVerifying] = useState<boolean>(false);
@@ -2399,6 +2443,7 @@ export default function SecretLockVault({
 
   // Gallery & Fullscreen Feed UI states
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [platformFilter, setPlatformFilter] = useState<'all' | SocialPlatform>('all');
   const [mediaTypeFilter, setMediaTypeFilter] = useState<'all' | 'video' | 'image' | 'failed'>('all');
   const [failedVideoIds, setFailedVideoIds] = useState<Set<string>>(() => new Set());
   const [refreshingCommentsId, setRefreshingCommentsId] = useState<string | null>(null);
@@ -2459,9 +2504,51 @@ export default function SecretLockVault({
     }, 3200);
   }, []);
 
+  const handleLogout = useCallback(async () => {
+    vaultTokenRef.current = null;
+    if (!publicMode) {
+      await logoutSecretLock();
+    }
+    setItems([]);
+    setActiveItem(null);
+    setFreshBackupCodes(null);
+    revokeAllVaultObjectUrls();
+    onExit();
+  }, [publicMode, onExit]);
+
+  const handleGenerateBackupCodes = useCallback(async () => {
+    if (isGeneratingBackupCodes || publicMode) return;
+    setIsGeneratingBackupCodes(true);
+    try {
+      const res = await regenerateSecretLockBackupCodes();
+      if (res.ok === true) {
+        setFreshBackupCodes(res.codes);
+        setRemainingBackupCodes(res.remainingCount);
+        setCopiedBackupAll(false);
+        showToast(
+          res.persistedToFirestore
+            ? '8 kode cadangan baru dibuat dan disimpan dalam hash.'
+            : '8 kode cadangan baru dibuat (simpan sekarang).',
+          res.persistedToFirestore ? 'ok' : 'warn'
+        );
+      } else {
+        const fail = res as Extract<typeof res, { ok: false }>;
+        if (fail.status === 401) {
+          showToast('Sesi berakhir. Silakan login kembali.', 'err');
+          void handleLogout();
+          return;
+        }
+        showToast(fail.error || 'Gagal membuat kode cadangan.', 'err');
+      }
+    } finally {
+      setIsGeneratingBackupCodes(false);
+    }
+  }, [isGeneratingBackupCodes, publicMode, showToast, handleLogout]);
+
   const persistItems = useCallback(
     async (nextItems: SecretVaultItem[]) => {
       const updatedAt = new Date().toISOString();
+      const prevItems = itemsRef.current;
       setItems(nextItems);
 
       // Public "Video" menu uses completely separate storage (localStorage + /api/public-videos)
@@ -2484,50 +2571,59 @@ export default function SecretLockVault({
         return;
       }
 
-      const payload = {
-        version: 1 as const,
-        totpSecret: totpSecret || 'server-managed',
-        items: nextItems,
-        updatedAt,
-      };
+      // Secret Lock mode: persist strictly via backend Admin SDK to Firestore `secret_items`
+      const prevById = new Map(prevItems.map((it) => [it.id, it]));
+      const nextById = new Map(nextItems.map((it) => [it.id, it]));
 
-      // Always keep an encrypted local copy in sync
-      await saveEncryptedVault(sessionMaterial, payload);
-
-      // Automatically lock & persist to backend whenever Secret Lock session is unlocked
-      const token = vaultTokenRef.current;
-      if (token) {
-        const res = await saveBackendEncryptedVault(token, sessionMaterial, payload);
-        if (res.ok === true) {
-          setVaultBackendMigrated(true);
-          setVaultLocalDirty(false);
-          if (res.strippedInlineImages > 0) {
-            showToast(
-              'Link & metadata tersimpan aman di backend. Gambar unggahan besar hanya disimpan lokal.',
-              'warn'
-            );
-          } else if (!res.persistedToCloud) {
-            setVaultLocalDirty(true);
-            showToast(
-              'Tersimpan di server sementara. Sinkronisasi cloud akan dicoba ulang saat login berikutnya.',
-              'warn'
-            );
+      for (const item of nextItems) {
+        const prev = prevById.get(item.id);
+        if (!prev) {
+          const res = await createSecretItem(item);
+          if (res.ok === false) {
+            const fail = res as Extract<typeof res, { ok: false }>;
+            setItems(prevItems);
+            if (fail.status === 401) {
+              showToast('Sesi berakhir. Silakan login kembali.', 'err');
+              void handleLogout();
+              return;
+            }
+            showToast(fail.error, 'err');
+            throw new Error(fail.error);
           }
-        } else {
-          const fail = res as Extract<typeof res, { ok: false }>;
-          setVaultLocalDirty(true);
-          if (fail.code === 'VAULT_LOCKED' || fail.statusCode === 401) {
-            vaultTokenRef.current = null;
-            showToast('Sesi Secret Lock kedaluwarsa. Masuk ulang untuk menyinkronkan ke server.', 'err');
-          } else {
-            showToast(fail.error || 'Gagal menyinkronkan ke backend.', 'err');
+        } else if (JSON.stringify(prev) !== JSON.stringify(item)) {
+          const res = await updateSecretItem(item);
+          if (res.ok === false) {
+            const fail = res as Extract<typeof res, { ok: false }>;
+            setItems(prevItems);
+            if (fail.status === 401) {
+              showToast('Sesi berakhir. Silakan login kembali.', 'err');
+              void handleLogout();
+              return;
+            }
+            showToast(fail.error, 'err');
+            throw new Error(fail.error);
           }
         }
-      } else {
-        setVaultLocalDirty(true);
+      }
+
+      for (const prevItem of prevItems) {
+        if (!nextById.has(prevItem.id)) {
+          const res = await deleteSecretItem(prevItem.id);
+          if (res.ok === false) {
+            const fail = res as Extract<typeof res, { ok: false }>;
+            setItems(prevItems);
+            if (fail.status === 401) {
+              showToast('Sesi berakhir. Silakan login kembali.', 'err');
+              void handleLogout();
+              return;
+            }
+            showToast(fail.error, 'err');
+            throw new Error(fail.error);
+          }
+        }
       }
     },
-    [publicMode, sessionMaterial, totpSecret, showToast]
+    [publicMode, showToast, handleLogout]
   );
 
   // Refresh an existing vault item's media if legacy or expired CDN link
@@ -2702,74 +2798,14 @@ export default function SecretLockVault({
     };
   }, [publicMode]);
 
-  // Auto-exit Secret Lock to the website's Contact view (#contact) after 1 minute away ONLY when unlocked.
-  // Public "Video" menu stays open without auto-exit.
-  useEffect(() => {
-    if (publicMode || stage !== 'unlocked') return;
-
-    const clearLeaveTimer = () => {
-      if (leaveExitTimerRef.current) {
-        window.clearTimeout(leaveExitTimerRef.current);
-        leaveExitTimerRef.current = null;
-      }
-    };
-
-    const triggerExitToContact = () => {
-      clearLeaveTimer();
-      vaultTokenRef.current = null;
-      revokeAllVaultObjectUrls();
-      onExit();
-      try {
-        window.history.replaceState(null, '', '#contact');
-      } catch {}
-      window.dispatchEvent(new CustomEvent('forceChangeView', { detail: { view: 'contact' } }));
-    };
-
-    const scheduleExit = () => {
-      if (isFilePickerOpenRef.current || leaveExitTimerRef.current) return;
-      leaveExitTimerRef.current = window.setTimeout(triggerExitToContact, 60_000);
-    };
-
-    const onVisibilityChange = () => {
-      if (document.hidden) {
-        scheduleExit();
-      } else {
-        clearLeaveTimer();
-      }
-    };
-
-    const onWindowBlur = () => {
-      scheduleExit();
-    };
-
-    const onWindowFocus = () => {
-      isFilePickerOpenRef.current = false;
-      if (!document.hidden) {
-        clearLeaveTimer();
-      }
-    };
-
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('blur', onWindowBlur);
-    window.addEventListener('focus', onWindowFocus);
-
-    return () => {
-      clearLeaveTimer();
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('blur', onWindowBlur);
-      window.removeEventListener('focus', onWindowFocus);
-    };
-  }, [publicMode, stage, onExit]);
-
-  // Auto-lock after 10 minutes of inactivity when unlocked (Secret Lock only)
+  // Auto-logout after 30 minutes of inactivity when unlocked (matches HttpOnly session cookie TTL)
   useEffect(() => {
     if (publicMode || stage !== 'unlocked') return;
     const resetTimer = () => {
       if (inactivityRef.current) window.clearTimeout(inactivityRef.current);
       inactivityRef.current = window.setTimeout(() => {
-        vaultTokenRef.current = null;
-        onExit();
-      }, 10 * 60 * 1000);
+        void handleLogout();
+      }, 30 * 60 * 1000);
     };
     resetTimer();
     const events = ['mousemove', 'keydown', 'click', 'touchstart', 'scroll'];
@@ -2778,33 +2814,15 @@ export default function SecretLockVault({
       if (inactivityRef.current) window.clearTimeout(inactivityRef.current);
       events.forEach((ev) => window.removeEventListener(ev, resetTimer));
     };
-  }, [publicMode, stage, onExit]);
+  }, [publicMode, stage, handleLogout]);
 
-  const checkServerOtpStatus = useCallback(async (retryOnce = false) => {
-    const fetchOnce = async () => {
-      try {
-        const r = await fetch('/api/otp/status', { cache: 'no-store' });
-        if (!r.ok) return null;
-        const ct = r.headers.get('content-type') || '';
-        if (!ct.includes('application/json')) return null;
-        const data = await r.json();
-        return data && typeof data.configured === 'boolean' ? data : null;
-      } catch {
-        return null;
-      }
-    };
-
-    let statusResp = await fetchOnce();
-    if (!statusResp && retryOnce) {
-      await new Promise((resolve) => window.setTimeout(resolve, 600));
-      statusResp = await fetchOnce();
-    }
-    return statusResp;
+  const checkServerOtpStatus = useCallback(async () => {
+    return await fetchSecretLockStatus();
   }, []);
 
   // Load items on mount:
-  // - In publicMode ("Video" menu): read separate localStorage + /api/public-videos directly (no OTP/password!).
-  // - In Secret Lock mode: load encrypted local vault and check fixed server TOTP_SECRET status.
+  // - In publicMode ("Video" menu): read separate localStorage + /api/public-videos directly (no OTP/password).
+  // - In Secret Lock mode: verify server session cookie via /api/secret-lock/status (no localStorage/client Firestore).
   useEffect(() => {
     let active = true;
     if (publicMode) {
@@ -2821,7 +2839,6 @@ export default function SecretLockVault({
             setFailedVideoIds(new Set(remote.items.filter((it) => it.videoFailed).map((it) => it.id)));
             saveLocalPublicVideos(remote.items, remote.updatedAt);
           } else if (localItems.length > 0) {
-            // Migrate any browser-local public Video items up to the isolated backend doc
             void saveBackendPublicVideos(localItems);
           }
         }
@@ -2833,54 +2850,65 @@ export default function SecretLockVault({
     }
 
     (async () => {
-      const [existing, statusResp] = await Promise.all([
-        loadEncryptedVault(sessionMaterial),
-        checkServerOtpStatus(true),
-      ]);
+      const statusResp = await fetchSecretLockStatus();
       if (!active) return;
 
-      if (existing) {
-        setItems(existing.items);
-        setFailedVideoIds(new Set(existing.items.filter((it) => it.videoFailed).map((it) => it.id)));
-        setTotpSecret('server-managed');
-      } else {
-        setItems([]);
-        setTotpSecret('server-managed');
+      if (!statusResp || statusResp.stage === 'none') {
+        onExit();
+        return;
       }
 
-      if (statusResp) {
-        setStatusCheckFailed(false);
-        setServerOtpConfigured(statusResp.configured);
-        setSecretInvalidFormat(Boolean(statusResp.secretPresentButInvalid));
-        setSecretIsSixDigits(Boolean(statusResp.accidentalSixDigitCode));
-        setRemainingBackupCodes(Number(statusResp.remainingBackupCodes || 0));
-        if (typeof statusResp.serverTimeMs === 'number') {
-          setClockOffsetMs(statusResp.serverTimeMs - Date.now());
-        }
-        setAuthError('');
-      } else {
-        // Keep input usable so user can still submit directly to /api/otp/verify
-        setStatusCheckFailed(true);
-        setServerOtpConfigured(true);
-        setAuthError('');
+      setStatusCheckFailed(false);
+      setServerOtpConfigured(Boolean(statusResp.otpConfigured));
+      setSecretInvalidFormat(false);
+      setSecretIsSixDigits(false);
+      setRemainingBackupCodes(Number(statusResp.remainingBackupCodes || 0));
+      if (typeof statusResp.serverTimeMs === 'number') {
+        setClockOffsetMs(statusResp.serverTimeMs - Date.now());
       }
+
+      if (statusResp.stage === 'full') {
+        const remoteItems = await fetchSecretItems();
+        if (!active) return;
+        if (remoteItems.ok === true) {
+          setItems(remoteItems.items);
+          setEncryptedAtRest(Boolean(remoteItems.encryptedAtRest));
+          setFailedVideoIds(new Set(remoteItems.items.filter((it) => it.videoFailed).map((it) => it.id)));
+          setStage('unlocked');
+          return;
+        }
+        const fail = remoteItems as Extract<typeof remoteItems, { ok: false }>;
+        if (fail.status === 401) {
+          onExit();
+          return;
+        }
+        setItems([]);
+        showToast(fail.error, 'err');
+        setStage('unlocked');
+        return;
+      }
+
+      setItems([]);
+      setAuthError('');
       setStage('verify_2fa');
     })();
     return () => {
       active = false;
     };
-  }, [publicMode, sessionMaterial, checkServerOtpStatus]);
+  }, [publicMode, onExit, showToast]);
 
   const handleRecheckStatus = async () => {
     if (isRecheckingStatus) return;
     setIsRecheckingStatus(true);
-    const statusResp = await checkServerOtpStatus(false);
+    const statusResp = await checkServerOtpStatus();
     setIsRecheckingStatus(false);
     if (statusResp) {
+      if (statusResp.stage === 'none') {
+        onExit();
+        return;
+      }
       setStatusCheckFailed(false);
-      setServerOtpConfigured(statusResp.configured);
-      setSecretInvalidFormat(Boolean(statusResp.secretPresentButInvalid));
-      setSecretIsSixDigits(Boolean(statusResp.accidentalSixDigitCode));
+      setServerOtpConfigured(Boolean(statusResp.otpConfigured));
       setRemainingBackupCodes(Number(statusResp.remainingBackupCodes || 0));
       if (typeof statusResp.serverTimeMs === 'number') {
         setClockOffsetMs(statusResp.serverTimeMs - Date.now());
@@ -2927,6 +2955,106 @@ export default function SecretLockVault({
     void warmSecretVaultMediaCache(items, controller.signal);
     return () => controller.abort();
   }, [stage, items]);
+
+  // Legacy vault recovery is intentionally not auto-triggered on unlock so empty vaults load cleanly.
+  useEffect(() => {
+    if (publicMode || stage !== 'unlocked' || legacyCheckedRef.current) return;
+    legacyCheckedRef.current = true;
+  }, [publicMode, stage]);
+
+  const handleLegacyRestoreLatest = useCallback(async () => {
+    if (isRestoringLegacy) return;
+    setIsRestoringLegacy(true);
+    setLegacyRestoreError('');
+    try {
+      const clean = legacyPassphrase.trim();
+      const cleanUser = legacyOldUsername.trim();
+      const res = await restoreLegacyVault({
+        ...(clean ? { passphrase: clean } : {}),
+        ...(cleanUser ? { oldUsername: cleanUser } : {}),
+        autoTryServerKeys: true,
+        useLatestCredentials: true,
+        includeLocalBlob: true,
+      });
+      if (res.ok === true) {
+        setItems(res.items);
+        if (typeof res.encryptedWithNewHash === 'boolean') {
+          setEncryptedAtRest(res.encryptedWithNewHash);
+        }
+        setFailedVideoIds(new Set(res.items.filter((it) => it.videoFailed).map((it) => it.id)));
+        setLegacyPassphrase('');
+        setLegacyOldUsername('');
+        setShowLegacyRestoreModal(false);
+        if (res.warning) {
+          setLegacyWarning(res.warning);
+          showToast(`Berhasil memulihkan ${res.recoveredCount} link (cek izin IAM Firestore).`, 'warn');
+        } else {
+          setLegacyWarning('');
+          showToast(
+            `Berhasil memulihkan ${res.recoveredCount} link lama${res.encryptedWithNewHash ? ' & dienkripsi dengan sandi hash baru!' : '!'}`,
+            'ok'
+          );
+        }
+      } else {
+        const fail = res as Extract<typeof res, { ok: false }>;
+        setLegacyRestoreError(
+          fail.error || 'Username, sandi, dan hash terbaru di server tidak cocok dengan arsip lama.'
+        );
+      }
+    } finally {
+      setIsRestoringLegacy(false);
+    }
+  }, [isRestoringLegacy, legacyPassphrase, legacyOldUsername, showToast]);
+
+  const handleLegacyRestoreSubmit = useCallback(
+    async (e: FormEvent) => {
+      e.preventDefault();
+      if (isRestoringLegacy) return;
+      const clean = legacyPassphrase.trim();
+      const cleanUser = legacyOldUsername.trim();
+      if (!clean) {
+        await handleLegacyRestoreLatest();
+        return;
+      }
+      setIsRestoringLegacy(true);
+      setLegacyRestoreError('');
+      try {
+        const res = await restoreLegacyVault({
+          passphrase: clean,
+          ...(cleanUser ? { oldUsername: cleanUser } : {}),
+          autoTryServerKeys: true,
+          useLatestCredentials: true,
+          includeLocalBlob: true,
+        });
+        if (res.ok === true) {
+          setItems(res.items);
+          if (typeof res.encryptedWithNewHash === 'boolean') {
+            setEncryptedAtRest(res.encryptedWithNewHash);
+          }
+          setFailedVideoIds(new Set(res.items.filter((it) => it.videoFailed).map((it) => it.id)));
+          setLegacyPassphrase('');
+          setLegacyOldUsername('');
+          setShowLegacyRestoreModal(false);
+          if (res.warning) {
+            setLegacyWarning(res.warning);
+            showToast(`Berhasil memulihkan ${res.recoveredCount} link (cek izin IAM Firestore).`, 'warn');
+          } else {
+            setLegacyWarning('');
+            showToast(
+              `Berhasil memulihkan ${res.recoveredCount} link lama${res.encryptedWithNewHash ? ' & dienkripsi dengan sandi hash baru!' : '!'}`,
+              'ok'
+            );
+          }
+        } else {
+          const fail = res as Extract<typeof res, { ok: false }>;
+          setLegacyRestoreError(fail.error || 'Kata sandi atau kunci dekripsi tidak cocok.');
+        }
+      } finally {
+        setIsRestoringLegacy(false);
+      }
+    },
+    [isRestoringLegacy, legacyPassphrase, legacyOldUsername, handleLegacyRestoreLatest, showToast]
+  );
 
   // Upgrade legacy items that only stored a social post page URL
   useEffect(() => {
@@ -2985,131 +3113,55 @@ export default function SecretLockVault({
     setIsVerifying(true);
     setAuthError('');
     try {
-      const resp = await fetch('/api/otp/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          code: sanitizedPayload,
-          mode: authMode,
-          clientTimeMs: Date.now(),
-        }),
-        cache: 'no-store',
-      });
-      const data = await resp.json().catch(() => null);
+      const data = await verifySecretLockOtp(authMode, sanitizedPayload, Date.now());
 
-      if (typeof data?.serverTimeMs === 'number') {
+      if (typeof data.serverTimeMs === 'number') {
         setClockOffsetMs(data.serverTimeMs - Date.now());
       }
 
-      if (!resp.ok || !data?.ok) {
-        if (data?.code === 'SECRET_NOT_CONFIGURED') {
+      if (!data.ok) {
+        if (data.status === 404) {
+          onExit();
+          return;
+        }
+        if (data.code === 'SECRET_NOT_CONFIGURED') {
           setStatusCheckFailed(false);
           setServerOtpConfigured(false);
           setAuthError('');
           return;
         }
-        if (data?.code === 'RATE_LIMITED' && typeof data?.retryAfterSec === 'number') {
+        if (data.code === 'RATE_LIMITED' && typeof data.retryAfterSec === 'number') {
           setLockoutUntil(Date.now() + data.retryAfterSec * 1000);
-          setAuthError(data.error || `Terlalu banyak percobaan. Tunggu ${data.retryAfterSec} detik.`);
+          setAuthError(data.error || `Terlalu banyak percobaan. Tunggu ${Math.ceil(data.retryAfterSec / 60)} menit.`);
           return;
         }
         const nextFails = failedAttempts + 1;
         setFailedAttempts(nextFails);
         setCodeInput('');
         otpInputRef.current?.focus();
-        setAuthError(data?.error || 'kode salah');
+        setAuthError(data.error || 'Kode salah');
         return;
       }
 
-      // Store short-lived vault access Bearer token strictly in React memory (never localStorage/sessionStorage)
-      const issuedVaultToken = typeof data.vaultToken === 'string' && data.vaultToken ? data.vaultToken : null;
-      vaultTokenRef.current = issuedVaultToken;
-
-      const localVault = await loadEncryptedVault(sessionMaterial);
-      const localItems = localVault?.items || [];
-      let resolvedItems = localItems;
-
-      if (issuedVaultToken) {
-        const remoteResp = await fetchBackendEncryptedVault(issuedVaultToken);
-        if (remoteResp.ok === true) {
-          const remoteDecrypted = remoteResp.envelope
-            ? await decryptVaultPayload(sessionMaterial, remoteResp.envelope)
-            : null;
-          const remoteItems = remoteDecrypted?.items || null;
-          const alreadyMigrated = isVaultBackendMigrated();
-          const hasDirtyLocal = isVaultLocalDirty();
-
-          if (remoteItems !== null) {
-            if (hasDirtyLocal) {
-              // Offline edit/delete occurred locally before re-login: prefer local and push upstream
-              resolvedItems = localItems;
-              const pushed = await saveBackendEncryptedVault(issuedVaultToken, sessionMaterial, {
-                version: 1,
-                totpSecret: 'server-managed',
-                items: resolvedItems,
-                updatedAt: new Date().toISOString(),
-              });
-              if (pushed.ok === true && pushed.persistedToCloud) {
-                setVaultLocalDirty(false);
-              }
-            } else if (!alreadyMigrated && localItems.length > 0) {
-              // First-time migration on this browser: union-merge so zero pre-existing links are lost
-              resolvedItems = mergeVaultItems(remoteItems, localItems);
-              if (resolvedItems.length !== remoteItems.length) {
-                const pushed = await saveBackendEncryptedVault(issuedVaultToken, sessionMaterial, {
-                  version: 1,
-                  totpSecret: 'server-managed',
-                  items: resolvedItems,
-                  updatedAt: new Date().toISOString(),
-                });
-                if (pushed.ok === true && pushed.persistedToCloud) {
-                  setVaultLocalDirty(false);
-                }
-              }
-            } else {
-              // Backend is authoritative — preserves deletions & changes across devices/accounts
-              resolvedItems = remoteItems;
-            }
-            setVaultBackendMigrated(true);
-          } else if (localItems.length > 0) {
-            // Backend is empty while this browser already has saved links: auto-migrate up to backend
-            resolvedItems = localItems;
-            const pushed = await saveBackendEncryptedVault(issuedVaultToken, sessionMaterial, {
-              version: 1,
-              totpSecret: 'server-managed',
-              items: resolvedItems,
-              updatedAt: new Date().toISOString(),
-            });
-            if (pushed.ok === true && pushed.persistedToCloud) {
-              setVaultBackendMigrated(true);
-              setVaultLocalDirty(false);
-              showToast(`${resolvedItems.length} link berhasil diamankan otomatis ke backend.`, 'ok');
-            } else {
-              setVaultLocalDirty(true);
-            }
-          } else {
-            setVaultBackendMigrated(true);
-            setVaultLocalDirty(false);
-          }
-        } else {
-          showToast('Tidak dapat memuat sinkronisasi backend. Menampilkan cache lokal sementara.', 'warn');
-        }
+      // Full HttpOnly session cookie is now set by server; load items strictly from Firestore via Admin SDK
+      const remoteItems = await fetchSecretItems();
+      if (remoteItems.ok === true) {
+        setItems(remoteItems.items);
+        setEncryptedAtRest(Boolean(remoteItems.encryptedAtRest));
+        setFailedVideoIds(new Set(remoteItems.items.filter((it) => it.videoFailed).map((it) => it.id)));
+      } else {
+        const fail = remoteItems as Extract<typeof remoteItems, { ok: false }>;
+        setItems([]);
+        setFailedVideoIds(new Set());
+        showToast(fail.error || 'Gagal memuat data dari Firestore.', 'err');
       }
-
-      setItems(resolvedItems);
-      setFailedVideoIds(new Set(resolvedItems.filter((it) => it.videoFailed).map((it) => it.id)));
-      await saveEncryptedVault(sessionMaterial, {
-        version: 1,
-        totpSecret: 'server-managed',
-        items: resolvedItems,
-        updatedAt: new Date().toISOString(),
-      });
-      clearPendingTotpSecret();
 
       if (data.method === 'backup') {
         const left = typeof data.remainingBackupCodes === 'number' ? data.remainingBackupCodes : 0;
         setRemainingBackupCodes(left);
         showToast(`Masuk dengan kode cadangan. Tersisa ${left} kode cadangan.`, 'warn');
+      } else if (typeof data.remainingBackupCodes === 'number') {
+        setRemainingBackupCodes(data.remainingBackupCodes);
       }
 
       setCodeInput('');
@@ -3528,9 +3580,11 @@ export default function SecretLockVault({
     try {
       await persistItems(nextItems);
       setIsAddOpen(false);
-    } catch {
+    } catch (err: any) {
       setFormError(
-        'Penyimpanan lokal penuh. Coba kurangi jumlah gambar yang diunggah secara manual atau hapus beberapa item lama.'
+        publicMode
+          ? 'Penyimpanan lokal penuh. Coba kurangi jumlah gambar yang diunggah secara manual atau hapus beberapa item lama.'
+          : err?.message || 'Gagal menyimpan item ke Firestore backend.'
       );
     }
   };
@@ -3546,12 +3600,18 @@ export default function SecretLockVault({
     }
     const nextItems = items.filter((it) => it.id !== id);
     if (activeItem?.id === id) setActiveItem(null);
-    await persistItems(nextItems);
+    await persistItems(nextItems).catch(() => {});
   };
 
-  const handleResetVault = () => {
+  const handleResetVault = async () => {
     vaultTokenRef.current = null;
-    destroyStoredVault();
+    if (!publicMode) {
+      await clearAllSecretItems();
+      destroyStoredVault();
+      await logoutSecretLock();
+    } else {
+      destroyStoredVault();
+    }
     setItems([]);
     setConfirmReset(false);
     onExit();
@@ -3566,7 +3626,7 @@ export default function SecretLockVault({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [items]);
 
-  const filteredItems = useMemo(() => {
+  const categoryAndSearchItems = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return items.filter((it) => {
       if (categoryFilter !== 'all' && (it.category || '').trim() !== categoryFilter) {
@@ -3584,6 +3644,25 @@ export default function SecretLockVault({
       );
     });
   }, [items, categoryFilter, searchTerm]);
+
+  const platformCounts = useMemo(() => {
+    const counts: Record<'all' | SocialPlatform, number> = {
+      all: categoryAndSearchItems.length,
+      instagram: 0,
+      x: 0,
+      threads: 0,
+      website: 0,
+    };
+    for (const it of categoryAndSearchItems) {
+      counts[it.platform] = (counts[it.platform] || 0) + 1;
+    }
+    return counts;
+  }, [categoryAndSearchItems]);
+
+  const filteredItems = useMemo(() => {
+    if (publicMode || platformFilter === 'all') return categoryAndSearchItems;
+    return categoryAndSearchItems.filter((it) => it.platform === platformFilter);
+  }, [publicMode, platformFilter, categoryAndSearchItems]);
 
   // Separate playable videos, images, and unplayable/failed videos automatically
   const { videoDisplayItems, imageDisplayItems, failedDisplayItems } = useMemo(() => {
@@ -3630,12 +3709,32 @@ export default function SecretLockVault({
     return { videoDisplayItems: videos, imageDisplayItems: images, failedDisplayItems: failed };
   }, [filteredItems, failedVideoIds]);
 
+  const groupedByPlatform = useMemo(() => {
+    const baseFeed =
+      mediaTypeFilter === 'video'
+        ? videoDisplayItems
+        : mediaTypeFilter === 'image'
+        ? imageDisplayItems
+        : mediaTypeFilter === 'failed'
+        ? failedDisplayItems
+        : [...videoDisplayItems, ...imageDisplayItems, ...failedDisplayItems];
+
+    return PLATFORM_ORDER.map((platform) => ({
+      platform,
+      label: PLATFORM_LABELS[platform],
+      items: baseFeed.filter((it) => it.platform === platform),
+    })).filter((group) => group.items.length > 0);
+  }, [mediaTypeFilter, videoDisplayItems, imageDisplayItems, failedDisplayItems]);
+
   const activeFeedItems = useMemo(() => {
+    if (!publicMode && platformFilter === 'all') {
+      return groupedByPlatform.flatMap((g) => g.items);
+    }
     if (mediaTypeFilter === 'video') return videoDisplayItems;
     if (mediaTypeFilter === 'image') return imageDisplayItems;
     if (mediaTypeFilter === 'failed') return failedDisplayItems;
     return [...videoDisplayItems, ...imageDisplayItems, ...failedDisplayItems];
-  }, [mediaTypeFilter, videoDisplayItems, imageDisplayItems, failedDisplayItems]);
+  }, [publicMode, platformFilter, groupedByPlatform, mediaTypeFilter, videoDisplayItems, imageDisplayItems, failedDisplayItems]);
 
   const handleOpenCard = useCallback((item: SecretVaultItem, slideIdx: number) => {
     setLightboxSlideIndex(slideIdx);
@@ -3697,11 +3796,12 @@ export default function SecretLockVault({
             </div>
             <button
               type="button"
-              onClick={onExit}
+              onClick={() => void handleLogout()}
               className="w-8 h-8 rounded-full flex items-center justify-center text-[#71767b] hover:text-[#e7e9ea] hover:bg-white/[0.08] transition-colors cursor-pointer"
-              aria-label="Kunci & Keluar"
+              aria-label="Logout"
+              title="Logout"
             >
-              <X size={17} strokeWidth={1.75} />
+              <LogOut size={16} strokeWidth={1.75} />
             </button>
           </div>
 
@@ -3891,10 +3991,10 @@ export default function SecretLockVault({
 
             <button
               type="button"
-              onClick={onExit}
+              onClick={() => void handleLogout()}
               className="w-full py-1.5 text-xs font-medium text-[#71767b] hover:text-[#e7e9ea] transition-colors cursor-pointer"
             >
-              Kembali
+              Logout
             </button>
           </form>
         </motion.div>
@@ -3931,6 +4031,15 @@ export default function SecretLockVault({
             <span className="hidden sm:inline text-xs text-[#71767b] tabular-nums">
               · {items.length}
             </span>
+            {!publicMode && encryptedAtRest && (
+              <span
+                title="Data Secret Lock terenkripsi AES-256-GCM (v2) menggunakan kombinasi username & kata sandi terbaru di backend"
+                className="hidden md:inline-flex items-center gap-1 ml-1 text-[10px] font-medium text-emerald-400/90 border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 rounded-full"
+              >
+                <ShieldCheck size={11} strokeWidth={2} />
+                <span>Terenkripsi</span>
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
@@ -3950,23 +4059,48 @@ export default function SecretLockVault({
             )}
             {!publicMode && (
               <>
+                {legacyVaultMeta && (legacyVaultMeta.hasLegacyVault || legacyVaultMeta.hasLocalBlob) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLegacyRestoreError('');
+                      setShowLegacyRestoreModal(true);
+                    }}
+                    className="w-9 h-9 rounded-full hover:bg-white/10 text-[#71767b] hover:text-[#e7e9ea] flex items-center justify-center transition-colors cursor-pointer"
+                    title="Pulihkan Arsip Link Lama"
+                    aria-label="Pulihkan Arsip Link Lama"
+                  >
+                    <History size={16} strokeWidth={1.75} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleGenerateBackupCodes()}
+                  disabled={isGeneratingBackupCodes}
+                  className="w-9 h-9 rounded-full hover:bg-white/10 text-[#71767b] hover:text-[#e7e9ea] flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
+                  title="Buat 8 Kode Cadangan"
+                  aria-label="Buat 8 Kode Cadangan"
+                >
+                  <KeyRound size={16} strokeWidth={1.75} />
+                </button>
                 <button
                   type="button"
                   onClick={() => setConfirmReset(true)}
                   className="w-9 h-9 rounded-full hover:bg-[#f91880]/10 text-[#71767b] hover:text-[#f91880] flex items-center justify-center transition-colors cursor-pointer"
-                  title="Reset Vault & 2FA"
-                  aria-label="Reset Vault & 2FA"
+                  title="Hapus Semua Data Vault"
+                  aria-label="Hapus Semua Data Vault"
                 >
-                  <RotateCcw size={17} strokeWidth={1.75} />
+                  <RotateCcw size={16} strokeWidth={1.75} />
                 </button>
                 <button
                   type="button"
-                  onClick={onExit}
-                  className="w-9 h-9 rounded-full hover:bg-white/10 text-[#e7e9ea] flex items-center justify-center transition-colors cursor-pointer"
-                  title="Kunci & Keluar"
-                  aria-label="Kunci & Keluar"
+                  onClick={() => void handleLogout()}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-[#2f3336] hover:bg-white/10 text-[#e7e9ea] text-xs font-semibold transition-colors cursor-pointer"
+                  title="Logout"
+                  aria-label="Logout"
                 >
-                  <Lock size={17} strokeWidth={1.75} />
+                  <LogOut size={14} strokeWidth={1.75} />
+                  <span className="hidden sm:inline">Logout</span>
                 </button>
               </>
             )}
@@ -4069,6 +4203,41 @@ export default function SecretLockVault({
             </div>
           </div>
 
+          {/* Platform Separation Tabs (Secret Lock mode: Instagram, X, Threads, Website) */}
+          {!publicMode && (
+            <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pb-0.5">
+              {(
+                [
+                  { id: 'all' as const, label: 'Semua Platform', count: platformCounts.all },
+                  { id: 'instagram' as const, label: 'Instagram', count: platformCounts.instagram },
+                  { id: 'x' as const, label: 'X', count: platformCounts.x },
+                  { id: 'threads' as const, label: 'Threads', count: platformCounts.threads },
+                  { id: 'website' as const, label: 'Website', count: platformCounts.website },
+                ] as const
+              ).map((pt) => {
+                const active = platformFilter === pt.id;
+                return (
+                  <button
+                    key={pt.id}
+                    type="button"
+                    onClick={() => setPlatformFilter(pt.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#e7e9ea] text-black border-[#e7e9ea] font-bold'
+                        : 'bg-[#0a0a0a] text-[#a1a7ad] border-[#2f3336] hover:text-[#e7e9ea] hover:border-[#4b5156]'
+                    }`}
+                  >
+                    {pt.id !== 'all' && <PlatformMarkIcon platform={pt.id} size={12} />}
+                    <span>{pt.label}</span>
+                    <span className={`tabular-nums text-[11px] ${active ? 'text-black/70' : 'text-[#71767b]'}`}>
+                      {pt.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {availableCategories.length > 0 && (
             <div className="flex items-center gap-4 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pb-1">
               <button
@@ -4120,15 +4289,62 @@ export default function SecretLockVault({
                 : 'Tempel link dari Instagram, Threads, atau X — atau unggah media manual.'}
             </p>
             {items.length === 0 && (
-              <button
-                type="button"
-                onClick={() => openAddModal('')}
-                className="inline-flex items-center gap-1.5 bg-[#e7e9ea] text-black hover:bg-white px-4 py-2 rounded-full text-xs font-bold transition-colors cursor-pointer"
-              >
-                <Plus size={14} strokeWidth={2} />
-                <span>Tambah Media Pertama</span>
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => openAddModal('')}
+                  className="inline-flex items-center gap-1.5 bg-[#e7e9ea] text-black hover:bg-white px-4 py-2 rounded-full text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <Plus size={14} strokeWidth={2} />
+                  <span>Tambah Media Pertama</span>
+                </button>
+              </div>
             )}
+          </div>
+        ) : !publicMode && platformFilter === 'all' ? (
+          <div className="space-y-10">
+            {groupedByPlatform.map((group) => (
+              <section key={`plat-${group.platform}`} className="space-y-3">
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#2f3336]">
+                  <div className="flex items-center gap-2 text-[#e7e9ea]">
+                    <PlatformMarkIcon platform={group.platform} size={15} />
+                    <h2 className="text-xs font-bold tracking-wide uppercase">{group.label}</h2>
+                    <span className="text-xs text-[#71767b] tabular-nums">{group.items.length}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPlatformFilter(group.platform)}
+                    className="text-[11px] text-[#71767b] hover:text-[#1d9bf0] transition-colors cursor-pointer"
+                  >
+                    Lihat semua
+                  </button>
+                </div>
+                <div className="columns-2 sm:columns-3 lg:columns-4 gap-3 sm:gap-4 space-y-4">
+                  {group.items.map((item) => {
+                    const isFailed = Boolean(item.videoFailed || failedVideoIds.has(item.id));
+                    const hasVideo = getVaultItemMedia(item).some((m) => m.type === 'video');
+                    return (
+                      <VaultMasonryCard
+                        key={`plat-${group.platform}-${item.id}-${hasVideo ? 'v' : 'i'}`}
+                        item={item}
+                        originalItem={items.find((orig) => orig.id === item.id) || item}
+                        cardKey={`plat-card-${group.platform}-${item.id}-${hasVideo ? 'v' : 'i'}`}
+                        isPostActive={!isFailed && !activeItem && !isAddOpen}
+                        isMuted={globalMuted}
+                        autoplayInView={hasVideo && !isFailed}
+                        downloadingKey={downloadingKey}
+                        downloadedKey={downloadedKey}
+                        onOpen={handleOpenCard}
+                        onToggleMute={handleToggleGlobalMute}
+                        onDownloadSlide={handleCardDownload}
+                        onExpiredOrBroken={handleCardExpired}
+                        onPlaybackFailed={handleMarkVideoFailed}
+                      />
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
           </div>
         ) : (
           <div className="space-y-9">
@@ -4540,9 +4756,9 @@ export default function SecretLockVault({
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-sm bg-zinc-900 border border-zinc-800 rounded-3xl p-6 space-y-4"
             >
-              <h3 className="text-base font-bold text-white">Reset Vault & Kunci 2FA?</h3>
+              <h3 className="text-base font-bold text-white">Hapus Semua Data Secret Lock?</h3>
               <p className="text-xs text-zinc-400 leading-relaxed">
-                Seluruh item tersimpan di perangkat ini dan kunci autentikasi 2FA saat ini akan dihapus permanen.
+                Seluruh item yang tersimpan di koleksi secret_items akan dihapus permanen dan sesi Anda akan ditutup.
               </p>
               <div className="flex items-center justify-end gap-2">
                 <button
@@ -4554,12 +4770,221 @@ export default function SecretLockVault({
                 </button>
                 <button
                   type="button"
-                  onClick={handleResetVault}
+                  onClick={() => void handleResetVault()}
                   className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer"
                 >
-                  Hapus & Reset
+                  Hapus & Logout
                 </button>
               </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* One-time 8 Backup Codes Modal */}
+      <AnimatePresence>
+        {freshBackupCodes && (
+          <div
+            onClick={() => setFreshBackupCodes(null)}
+            className="fixed inset-0 z-[200025] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-[#0b0b0c] border border-[#2f3336] rounded-2xl p-6 space-y-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-[15px] font-bold text-[#e7e9ea]">8 Kode Cadangan Sekali Pakai</h3>
+                  <p className="text-xs text-[#71767b] mt-1">
+                    Simpan di tempat aman. Kode hanya ditampilkan sekali dan disimpan dalam bentuk hash di server.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFreshBackupCodes(null)}
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#71767b] hover:text-[#e7e9ea] hover:bg-white/10 cursor-pointer"
+                  aria-label="Tutup"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                {freshBackupCodes.map((code) => (
+                  <div
+                    key={code}
+                    className="px-3 py-2 rounded-xl bg-black border border-[#2f3336] font-mono text-xs font-bold tracking-wider text-center text-[#e7e9ea] select-all"
+                  >
+                    {code}
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(freshBackupCodes.join('\n')).then(() => {
+                      setCopiedBackupAll(true);
+                      window.setTimeout(() => setCopiedBackupAll(false), 2000);
+                    });
+                  }}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-full bg-[#e7e9ea] text-black hover:bg-white text-xs font-bold cursor-pointer"
+                >
+                  {copiedBackupAll ? <Check size={14} /> : <Copy size={14} />}
+                  <span>{copiedBackupAll ? 'Tersalin' : 'Salin Semua'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const blob = new Blob(
+                      [`Kode Cadangan Secret Lock (sekali pakai)\n\n${freshBackupCodes.join('\n')}\n`],
+                      { type: 'text/plain;charset=utf-8' }
+                    );
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'secret-lock-backup-codes.txt';
+                    a.click();
+                    window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+                  }}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-full border border-[#2f3336] hover:bg-white/10 text-[#e7e9ea] text-xs font-semibold cursor-pointer"
+                >
+                  <Download size={14} />
+                  <span>Unduh .txt</span>
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Legacy Warning Notice (when recovered items need Firestore IAM to persist) */}
+      {legacyWarning && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[200010] w-[92%] max-w-xl bg-amber-950/95 border border-amber-500/40 text-amber-100 rounded-2xl px-4 py-3 text-xs leading-relaxed shadow-xl flex items-start gap-2.5">
+          <AlertCircle size={15} className="shrink-0 mt-0.5 text-amber-300" />
+          <div className="flex-1">{legacyWarning}</div>
+          <button
+            type="button"
+            onClick={() => setLegacyWarning('')}
+            className="text-amber-300/80 hover:text-white cursor-pointer"
+            aria-label="Tutup"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* Legacy Encrypted Vault Restore Modal */}
+      <AnimatePresence>
+        {showLegacyRestoreModal && (
+          <div className="fixed inset-0 z-[200025] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              className="w-full max-w-md bg-[#0b0b0c] border border-[#2f3336] rounded-2xl p-6 space-y-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-full border border-[#2f3336] flex items-center justify-center text-[#e7e9ea]">
+                    <History size={16} strokeWidth={1.75} />
+                  </div>
+                  <div>
+                    <h3 className="text-[15px] font-bold text-[#e7e9ea]">
+                      Pulihkan Link Secret Lock Lama
+                    </h3>
+                    <p className="text-xs text-[#71767b]">
+                      Arsip lama terenkripsi aman
+                      {legacyVaultMeta?.rev ? ` · revisi ${legacyVaultMeta.rev}` : ''}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowLegacyRestoreModal(false)}
+                  className="w-8 h-8 rounded-full hover:bg-white/10 text-[#71767b] hover:text-[#e7e9ea] flex items-center justify-center cursor-pointer"
+                  aria-label="Tutup"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <p className="text-xs text-[#a1a7ad] leading-relaxed">
+                Sistem akan langsung memakai <strong className="text-[#e7e9ea]">username &amp; hash Secret Lock terbaru</strong> di server (plus sandi yang Anda isi di bawah bila ada).
+                Catatan jujur: jika arsip lama (<strong className="text-[#e7e9ea]">AES-256-GCM</strong>) dulu dibuat dengan kunci berbeda, secara kriptografi hanya kunci asli tersebut yang bisa membukanya.
+              </p>
+
+              <button
+                type="button"
+                disabled={isRestoringLegacy}
+                onClick={() => void handleLegacyRestoreLatest()}
+                className="w-full h-10 rounded-full bg-[#1d9bf0] hover:bg-[#1a8cd8] disabled:opacity-40 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                {isRestoringLegacy ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <KeyRound size={14} strokeWidth={2} />
+                )}
+                <span>
+                  {isRestoringLegacy
+                    ? 'Menguji Kredensial Terbaru...'
+                    : 'Pulihkan dengan Username & Hash Terbaru'}
+                </span>
+              </button>
+
+              <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider text-[#555]">
+                <span className="flex-1 h-px bg-[#2f3336]" />
+                <span>atau gabungkan dengan sandi</span>
+                <span className="flex-1 h-px bg-[#2f3336]" />
+              </div>
+
+              <form onSubmit={(e) => void handleLegacyRestoreSubmit(e)} autoComplete="off" className="space-y-3">
+                <input
+                  type="text"
+                  value={legacyOldUsername}
+                  onChange={(e) => setLegacyOldUsername(e.target.value)}
+                  placeholder="Username lama / terbaru (opsional)"
+                  autoComplete="off"
+                  className="w-full bg-black border border-[#2f3336] focus:border-[#e7e9ea] rounded-xl px-3.5 py-2.5 text-sm text-[#e7e9ea] placeholder:text-[#555] outline-none"
+                />
+                <input
+                  type="password"
+                  value={legacyPassphrase}
+                  onChange={(e) => setLegacyPassphrase(e.target.value)}
+                  placeholder="Sandi Secret Lock terbaru atau lama"
+                  autoComplete="new-password"
+                  className="w-full bg-black border border-[#2f3336] focus:border-[#e7e9ea] rounded-xl px-3.5 py-2.5 text-sm text-[#e7e9ea] placeholder:text-[#555] outline-none"
+                />
+
+                {legacyRestoreError && (
+                  <div className="flex items-start gap-2 text-xs text-red-300 bg-red-950/40 border border-red-900/50 px-3.5 py-2.5 rounded-xl">
+                    <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                    <span>{legacyRestoreError}</span>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowLegacyRestoreModal(false)}
+                    className="flex-1 h-9 rounded-full border border-[#2f3336] hover:bg-white/10 text-[#e7e9ea] text-xs font-semibold cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isRestoringLegacy}
+                    className="flex-1 h-9 rounded-full bg-[#e7e9ea] text-black hover:bg-white disabled:opacity-40 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {isRestoringLegacy && <Loader2 size={14} className="animate-spin" />}
+                    <span>{isRestoringLegacy ? 'Memulihkan...' : 'Pulihkan Sekarang'}</span>
+                  </button>
+                </div>
+              </form>
             </motion.div>
           </div>
         )}

@@ -133,6 +133,14 @@ service cloud.firestore {
       allow read: if true;
     }
 
+    // 13b. Koleksi rahasia Secret Lock: hanya backend Admin SDK yang boleh mengakses
+    match /secret_items/{itemId} {
+      allow read, write: if false;
+    }
+    match /secret_lock_meta/{docId} {
+      allow read, write: if false;
+    }
+
     // 14. Global safety net default-deny untuk path tak terdaftar
     match /{document=**} {
       allow read, write: if false;

@@ -65,17 +65,8 @@ const VAULT_MEDIA_CACHE_NAME = 'secret-lock-media-v1';
 const MAX_CACHED_MEDIA_ENTRIES = 120;
 const MAX_CACHE_FILE_BYTES = 30 * 1024 * 1024; // 30 MB per media file
 export const SECRET_LOCK_TOTP_ACCOUNT = 'alfreelnc.desigh@gmail.com';
-const GATE_SALT = 'sl_v1_9a4f7c2e8b1d';
-const EXPECTED_U_HASH = 'd56878b72514edcee3eddcc5cd5ad3c94f23a1177002e7a30f1e1fb031832ed2';
-const EXPECTED_P_HASH = '6a9189a36394a96894b3d42c6ec8f2695136d95ea884e585895f4a3c467aee1d';
 const PBKDF2_ITERATIONS = 120_000;
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-
-function toHex(buf: ArrayBuffer): string {
-  return Array.from(new Uint8Array(buf))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
 
 function timingSafeEqualHex(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
@@ -99,31 +90,429 @@ function base64ToBytes(b64: string): Uint8Array {
   return bytes;
 }
 
-async function sha256Hex(input: string): Promise<string> {
-  const encoded = new TextEncoder().encode(input);
-  const digest = await crypto.subtle.digest('SHA-256', encoded);
-  return toHex(digest);
+// ---------- Server-Verified Secret Lock Session & Firestore API Helpers ----------
+
+const SECRET_LOCK_HEADERS = {
+  'Content-Type': 'application/json',
+  Accept: 'application/json',
+  'X-Requested-With': 'SecretLock',
+} as const;
+
+export interface SecretLockStatusResponse {
+  ok: boolean;
+  stage: 'none' | 'stage1' | 'full';
+  otpConfigured: boolean;
+  serverTimeMs?: number;
+  username?: string;
+  expiresAt?: number;
+  vaultPath?: string | null;
+  remainingBackupCodes?: number;
 }
 
-/** Verify the special Secret Lock entry credential without storing plaintext credentials in code. */
-export async function verifySecretGate(rawUser: string, rawPass: string): Promise<boolean> {
-  const u = rawUser.trim().toLowerCase();
-  const p = rawPass.trim();
-  if (!u || !p) return false;
+export async function loginSecretLock(username: string, password: string): Promise<{
+  ok: boolean;
+  status: number;
+  stage?: 'stage1' | 'full';
+  redirectPath?: string;
+  expiresAt?: number;
+  otpConfigured?: boolean;
+  code?: string;
+  error?: string;
+  retryAfterSec?: number;
+}> {
   try {
-    const [uHash, pHash] = await Promise.all([
-      sha256Hex(`${GATE_SALT}:u:${u}`),
-      sha256Hex(`${GATE_SALT}:p:${p}`),
-    ]);
-    return timingSafeEqualHex(uHash, EXPECTED_U_HASH) && timingSafeEqualHex(pHash, EXPECTED_P_HASH);
+    const resp = await fetch('/api/secret-lock/login', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: SECRET_LOCK_HEADERS,
+      body: JSON.stringify({ username, password }),
+      cache: 'no-store',
+    });
+    const data = await resp.json().catch(() => ({}));
+    return {
+      ok: Boolean(resp.ok && data?.ok),
+      status: resp.status,
+      stage: data?.stage,
+      redirectPath: typeof data?.redirectPath === 'string' ? data.redirectPath : undefined,
+      expiresAt: typeof data?.expiresAt === 'number' ? data.expiresAt : undefined,
+      otpConfigured: Boolean(data?.otpConfigured),
+      code: data?.code,
+      error: typeof data?.error === 'string' ? data.error : undefined,
+      retryAfterSec: typeof data?.retryAfterSec === 'number' ? data.retryAfterSec : undefined,
+    };
+  } catch {
+    return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server.' };
+  }
+}
+
+export async function fetchSecretLockStatus(): Promise<SecretLockStatusResponse | null> {
+  try {
+    const resp = await fetch('/api/secret-lock/status', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json().catch(() => null);
+    if (!data || typeof data.stage !== 'string') return null;
+    return data as SecretLockStatusResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function verifySecretLockOtp(
+  mode: 'totp' | 'backup',
+  code: string,
+  clientTimeMs = Date.now()
+): Promise<{
+  ok: boolean;
+  status: number;
+  stage?: 'full';
+  method?: string;
+  expiresAt?: number;
+  remainingBackupCodes?: number;
+  serverTimeMs?: number;
+  code?: string;
+  error?: string;
+  retryAfterSec?: number;
+}> {
+  try {
+    const resp = await fetch('/api/secret-lock/verify-otp', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: SECRET_LOCK_HEADERS,
+      body: JSON.stringify({ mode, code, clientTimeMs }),
+      cache: 'no-store',
+    });
+    const data = await resp.json().catch(() => ({}));
+    return {
+      ok: Boolean(resp.ok && data?.ok),
+      status: resp.status,
+      stage: data?.stage,
+      method: data?.method,
+      expiresAt: typeof data?.expiresAt === 'number' ? data.expiresAt : undefined,
+      remainingBackupCodes:
+        typeof data?.remainingBackupCodes === 'number' ? data.remainingBackupCodes : undefined,
+      serverTimeMs: typeof data?.serverTimeMs === 'number' ? data.serverTimeMs : undefined,
+      code: data?.code,
+      error: typeof data?.error === 'string' ? data.error : undefined,
+      retryAfterSec: typeof data?.retryAfterSec === 'number' ? data.retryAfterSec : undefined,
+    };
+  } catch {
+    return { ok: false, status: 0, error: 'Gagal menghubungi server verifikasi OTP.' };
+  }
+}
+
+export async function logoutSecretLock(): Promise<void> {
+  try {
+    await fetch('/api/secret-lock/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: SECRET_LOCK_HEADERS,
+      cache: 'no-store',
+    });
+  } catch {}
+}
+
+export async function regenerateSecretLockBackupCodes(): Promise<
+  | { ok: true; codes: string[]; remainingCount: number; persistedToFirestore: boolean }
+  | { ok: false; status: number; error: string }
+> {
+  try {
+    const resp = await fetch('/api/secret-lock/backup-codes', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: SECRET_LOCK_HEADERS,
+      cache: 'no-store',
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data?.ok || !Array.isArray(data.codes)) {
+      return {
+        ok: false,
+        status: resp.status,
+        error: data?.error || 'Gagal membuat kode cadangan baru.',
+      };
+    }
+    return {
+      ok: true,
+      codes: data.codes,
+      remainingCount: typeof data.remainingCount === 'number' ? data.remainingCount : data.codes.length,
+      persistedToFirestore: Boolean(data.persistedToFirestore),
+    };
+  } catch {
+    return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server.' };
+  }
+}
+
+export async function fetchSecretItems(): Promise<
+  | {
+      ok: true;
+      items: SecretVaultItem[];
+      encryptedAtRest?: boolean;
+      undecryptableCount?: number;
+      expiresAt?: number;
+    }
+  | { ok: false; status: number; code?: string; error: string }
+> {
+  try {
+    const resp = await fetch('/api/secret-lock/items', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data?.ok) {
+      return {
+        ok: false,
+        status: resp.status,
+        code: data?.code,
+        error: data?.error || 'Gagal memuat data Secret Lock.',
+      };
+    }
+    return {
+      ok: true,
+      items: Array.isArray(data.items) ? (data.items as SecretVaultItem[]) : [],
+      encryptedAtRest: typeof data.encryptedAtRest === 'boolean' ? data.encryptedAtRest : undefined,
+      undecryptableCount: typeof data.undecryptableCount === 'number' ? data.undecryptableCount : undefined,
+      expiresAt: typeof data.expiresAt === 'number' ? data.expiresAt : undefined,
+    };
+  } catch {
+    return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server.' };
+  }
+}
+
+export interface LegacyVaultMeta {
+  hasLegacyVault: boolean;
+  hasLocalBlob: boolean;
+  updatedAt: string | null;
+  rev: number;
+}
+
+export function hasLocalLegacyBlob(): boolean {
+  try {
+    return Boolean(
+      typeof window !== 'undefined' &&
+        (window.localStorage.getItem(VAULT_STORAGE_KEY) ||
+          window.localStorage.getItem(VAULT_LINKS_STORAGE_KEY))
+    );
   } catch {
     return false;
   }
 }
 
-/** Derive a deterministic passphrase token held ONLY in React memory during an active unlock flow. */
-export async function deriveSessionMaterial(rawUser: string, rawPass: string): Promise<string> {
-  return sha256Hex(`${GATE_SALT}:vault:${rawUser.trim().toLowerCase()}:${rawPass.trim()}`);
+function readLocalLegacyEnvelopeByKey(key: string): EncryptedEnvelope | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as EncryptedEnvelope;
+    if (parsed && parsed.v === 1 && parsed.s && parsed.iv && parsed.ct) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchLegacyVaultMeta(): Promise<LegacyVaultMeta> {
+  const localBlob = hasLocalLegacyBlob();
+  try {
+    const resp = await fetch('/api/secret-lock/legacy-vault', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      return { hasLegacyVault: false, hasLocalBlob: localBlob, updatedAt: null, rev: 0 };
+    }
+    return {
+      hasLegacyVault: Boolean(data.hasLegacyVault),
+      hasLocalBlob: localBlob,
+      updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : null,
+      rev: typeof data.rev === 'number' ? data.rev : 0,
+    };
+  } catch {
+    return { hasLegacyVault: false, hasLocalBlob: localBlob, updatedAt: null, rev: 0 };
+  }
+}
+
+export async function restoreLegacyVault(options: {
+  passphrase?: string;
+  oldUsername?: string;
+  autoTryServerKeys?: boolean;
+  useLatestCredentials?: boolean;
+  includeLocalBlob?: boolean;
+}): Promise<
+  | {
+      ok: true;
+      items: SecretVaultItem[];
+      recoveredCount: number;
+      savedToFirestoreCount: number;
+      persistedToFirestore: boolean;
+      encryptedWithNewHash?: boolean;
+      warning?: string;
+    }
+  | {
+      ok: false;
+      status: number;
+      code?: string;
+      error: string;
+    }
+> {
+  try {
+    const localEnvelope =
+      options.includeLocalBlob !== false ? readLocalLegacyEnvelopeByKey(VAULT_STORAGE_KEY) : null;
+    const localLinksEnvelope =
+      options.includeLocalBlob !== false
+        ? readLocalLegacyEnvelopeByKey(VAULT_LINKS_STORAGE_KEY)
+        : null;
+    const resp = await fetch('/api/secret-lock/legacy-vault/restore', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: SECRET_LOCK_HEADERS,
+      body: JSON.stringify({
+        ...(options.passphrase ? { passphrase: options.passphrase } : {}),
+        ...(options.oldUsername ? { oldUsername: options.oldUsername } : {}),
+        ...(options.autoTryServerKeys ? { autoTryServerKeys: true } : {}),
+        ...(options.useLatestCredentials ? { useLatestCredentials: true } : {}),
+        ...(localEnvelope ? { localEnvelope } : {}),
+        ...(localLinksEnvelope ? { localLinksEnvelope } : {}),
+      }),
+      cache: 'no-store',
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data?.ok) {
+      return {
+        ok: false,
+        status: resp.status,
+        code: data?.code,
+        error: data?.error || 'Gagal memulihkan arsip Secret Lock lama.',
+      };
+    }
+    return {
+      ok: true,
+      items: Array.isArray(data.items) ? (data.items as SecretVaultItem[]) : [],
+      recoveredCount: Number(data.recoveredCount || 0),
+      savedToFirestoreCount: Number(data.savedToFirestoreCount || 0),
+      persistedToFirestore: Boolean(data.persistedToFirestore),
+      encryptedWithNewHash: typeof data.encryptedWithNewHash === 'boolean' ? data.encryptedWithNewHash : undefined,
+      warning: typeof data.warning === 'string' ? data.warning : undefined,
+    };
+  } catch {
+    return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server.' };
+  }
+}
+
+export async function createSecretItem(item: SecretVaultItem): Promise<
+  | { ok: true; item: SecretVaultItem }
+  | { ok: false; status: number; code?: string; error: string }
+> {
+  try {
+    const resp = await fetch('/api/secret-lock/items', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: SECRET_LOCK_HEADERS,
+      body: JSON.stringify({ item }),
+      cache: 'no-store',
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data?.ok || !data.item) {
+      return {
+        ok: false,
+        status: resp.status,
+        code: data?.code,
+        error: data?.error || 'Gagal menyimpan item Secret Lock.',
+      };
+    }
+    return { ok: true, item: data.item as SecretVaultItem };
+  } catch {
+    return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server.' };
+  }
+}
+
+export async function updateSecretItem(item: SecretVaultItem): Promise<
+  | { ok: true; item: SecretVaultItem }
+  | { ok: false; status: number; code?: string; error: string }
+> {
+  try {
+    const resp = await fetch(`/api/secret-lock/items/${encodeURIComponent(item.id)}`, {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: SECRET_LOCK_HEADERS,
+      body: JSON.stringify({ item }),
+      cache: 'no-store',
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data?.ok || !data.item) {
+      return {
+        ok: false,
+        status: resp.status,
+        code: data?.code,
+        error: data?.error || 'Gagal memperbarui item Secret Lock.',
+      };
+    }
+    return { ok: true, item: data.item as SecretVaultItem };
+  } catch {
+    return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server.' };
+  }
+}
+
+export async function deleteSecretItem(id: string): Promise<
+  | { ok: true }
+  | { ok: false; status: number; code?: string; error: string }
+> {
+  try {
+    const resp = await fetch(`/api/secret-lock/items/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: SECRET_LOCK_HEADERS,
+      cache: 'no-store',
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data?.ok) {
+      return {
+        ok: false,
+        status: resp.status,
+        code: data?.code,
+        error: data?.error || 'Gagal menghapus item Secret Lock.',
+      };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server.' };
+  }
+}
+
+export async function clearAllSecretItems(): Promise<
+  | { ok: true; deletedCount: number }
+  | { ok: false; status: number; code?: string; error: string }
+> {
+  try {
+    const resp = await fetch('/api/secret-lock/items', {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: SECRET_LOCK_HEADERS,
+      cache: 'no-store',
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data?.ok) {
+      return {
+        ok: false,
+        status: resp.status,
+        code: data?.code,
+        error: data?.error || 'Gagal menghapus seluruh data Secret Lock.',
+      };
+    }
+    return { ok: true, deletedCount: Number(data.deletedCount || 0) };
+  } catch {
+    return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server.' };
+  }
 }
 
 async function deriveAesKey(material: string, saltBytes: Uint8Array): Promise<CryptoKey> {

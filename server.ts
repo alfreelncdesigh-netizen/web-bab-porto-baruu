@@ -6,7 +6,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
-import { put } from '@vercel/blob';
+import { put } from './api/_lib/vercelBlobStub';
 import statsHandler from './api/stats';
 import portfolioHandler from './api/portfolio';
 import experienceHandler from './api/experience';
@@ -17,6 +17,13 @@ import quickFilterHandler from './api/quick-filter';
 import mediaCacheHandler from './api/media-cache';
 import ogImageHandler from './api/og-image';
 import extractHandler from './api/extract';
+import secretLockHandler from './api/secret-lock';
+import {
+  applySecretLockSecurityHeaders,
+  getValidSecretLockSession,
+  isVaultRequestPath,
+  logAdminSecretStatus,
+} from './api/_lib/secretLockAuth';
 import {
   applyHotlinkProtectionHeaders,
   evaluateHotlinkRequest,
@@ -1162,13 +1169,23 @@ app.all('/api/stats', (req: Request, res: Response): void => {
 });
 
 app.all('/api/otp', (req: Request, res: Response): void => {
+  applySecretLockSecurityHeaders(res);
   req.query = { ...(req.query || {}), resource: 'otp', action: String(req.query?.action || 'status') };
   void statsHandler(req as any, res);
 });
 
 app.all('/api/otp/:action', (req: Request, res: Response): void => {
+  applySecretLockSecurityHeaders(res);
   req.query = { ...(req.query || {}), resource: 'otp', action: req.params.action };
   void statsHandler(req as any, res);
+});
+
+app.all('/api/secret-lock', (req: Request, res: Response): void => {
+  void secretLockHandler(req as any, res);
+});
+
+app.all('/api/secret-lock/*', (req: Request, res: Response): void => {
+  void secretLockHandler(req as any, res);
 });
 
 app.all('/api/portfolio', (req: Request, res: Response): void => {
@@ -2439,6 +2456,39 @@ async function startServer() {
     } catch {}
   });
 
+  // Gate secret VAULT_PATH strictly: return HTTP 404 without valid stage1 or full session cookie.
+  app.use((req: Request, res: Response, next: NextFunction): void => {
+    const cleanPath = req.path.split('?')[0].replace(/\/+$/, '') || '/';
+    if (cleanPath === '/setup-otp' || cleanPath === '/setup-password-hash') {
+      applySecretLockSecurityHeaders(res);
+    }
+    if (isVaultRequestPath(cleanPath)) {
+      applySecretLockSecurityHeaders(res);
+      const active = getValidSecretLockSession(req, res, { allowTouch: true });
+      if (!active) {
+        res.status(404).type('text/plain; charset=utf-8').send('Not Found');
+        return;
+      }
+      (req as any).__isSecretLockView = true;
+    }
+    next();
+  });
+
+  const finalizeHtmlForRoute = (html: string, req: Request, res: Response): string => {
+    if ((req as any).__isSecretLockView) {
+      applySecretLockSecurityHeaders(res);
+      const injection =
+        '<meta name="robots" content="noindex, nofollow, noarchive" />' +
+        '<script>window.__SECRET_LOCK_VIEW__=true;</script>';
+      return html.includes('</head>') ? html.replace('</head>', `${injection}</head>`) : `${injection}${html}`;
+    }
+    const cleanRoute = req.path.replace(/\/+$/, '');
+    if (cleanRoute === '/setup-otp' || cleanRoute === '/setup-password-hash') {
+      applySecretLockSecurityHeaders(res);
+    }
+    return html;
+  };
+
   if (!isProd) {
     const { createServer } = await import('vite');
     const disableHmr =
@@ -2478,7 +2528,8 @@ async function startServer() {
             ''
           );
         }
-        const finalHtml = await injectDynamicMeta(viteTemplate, req);
+        const metaHtml = await injectDynamicMeta(viteTemplate, req);
+        const finalHtml = finalizeHtmlForRoute(metaHtml, req, res);
         res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).send(finalHtml);
       } catch (e: any) {
         vite.ssrFixStacktrace(e);
@@ -2506,7 +2557,8 @@ async function startServer() {
       if (indexPath) {
         try {
           const rawTemplate = fs.readFileSync(indexPath, 'utf-8');
-          const finalHtml = await injectDynamicMeta(rawTemplate, req);
+          const metaHtml = await injectDynamicMeta(rawTemplate, req);
+          const finalHtml = finalizeHtmlForRoute(metaHtml, req, res);
           res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).send(finalHtml);
         } catch {
           res.sendFile(indexPath);
@@ -2519,6 +2571,7 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on http://0.0.0.0:${PORT} (isProd: ${isProd})`);
+    logAdminSecretStatus('STARTUP');
   });
 
   const shutdown = () => {

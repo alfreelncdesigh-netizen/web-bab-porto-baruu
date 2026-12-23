@@ -22,6 +22,7 @@ import GoogleFontsPage from './components/GoogleFontsPage';
 import CreativeHubPage from './components/CreativeHubPage';
 import PrivacyPolicyPage from './components/PrivacyPolicyPage';
 import SetupOtpPage from './components/SetupOtpPage';
+import SetupPasswordHashPage from './components/SetupPasswordHashPage';
 const SecretLockVault = lazy(() => import('./components/SecretLockVault'));
 import { GlobalScreenshotWatermark } from './components/ArtworkWatermark';
 import CookieBanner from './components/CookieBanner';
@@ -290,13 +291,25 @@ const isVideoLocation = (): boolean => {
   return cleanPath === '/video' || cleanPath === '/videos' || cleanHash === 'video' || cleanHash === 'videos';
 };
 
+const isSetupPasswordHashLocation = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  const cleanPath = window.location.pathname.replace(/\/+$/, '');
+  const cleanHash = window.location.hash.replace('#', '').trim();
+  return cleanPath === '/setup-password-hash' || cleanHash === 'setup-password-hash';
+};
+
+const isSecretLockLocation = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  return (window as any).__SECRET_LOCK_VIEW__ === true;
+};
+
 export default function App() {
-  const [view, setView] = useState<'home' | 'about' | 'portfolio' | 'video' | 'store' | 'contact' | 'blog' | 'insight' | 'admin' | 'cv' | 'stats' | 'experience' | 'pantone' | 'pinterest' | 'cosmos' | 'fonts' | 'creative-hub' | 'privacy-policy' | 'setup-otp'>(() =>
-    isSetupOtpLocation() ? 'setup-otp' : isPrivacyPolicyLocation() ? 'privacy-policy' : isVideoLocation() ? 'video' : 'home'
+  const [view, setView] = useState<'home' | 'about' | 'portfolio' | 'video' | 'secret-lock' | 'store' | 'contact' | 'blog' | 'insight' | 'admin' | 'cv' | 'stats' | 'experience' | 'pantone' | 'pinterest' | 'cosmos' | 'fonts' | 'creative-hub' | 'privacy-policy' | 'setup-otp' | 'setup-password-hash'>(() =>
+    isSecretLockLocation() ? 'secret-lock' : isSetupPasswordHashLocation() ? 'setup-password-hash' : isSetupOtpLocation() ? 'setup-otp' : isPrivacyPolicyLocation() ? 'privacy-policy' : isVideoLocation() ? 'video' : 'home'
   );
-  const [isAppLoading, setIsAppLoading] = useState<boolean>(() => !isPrivacyPolicyLocation() && !isSetupOtpLocation() && !isVideoLocation());
-  const [showIntro, setShowIntro] = useState<boolean>(() => !isPrivacyPolicyLocation() && !isSetupOtpLocation() && !isVideoLocation());
-  const [introThreeSecondsElapsed, setIntroThreeSecondsElapsed] = useState<boolean>(() => isPrivacyPolicyLocation() || isSetupOtpLocation() || isVideoLocation());
+  const [isAppLoading, setIsAppLoading] = useState<boolean>(() => !isSecretLockLocation() && !isSetupPasswordHashLocation() && !isPrivacyPolicyLocation() && !isSetupOtpLocation() && !isVideoLocation());
+  const [showIntro, setShowIntro] = useState<boolean>(() => !isSecretLockLocation() && !isSetupPasswordHashLocation() && !isPrivacyPolicyLocation() && !isSetupOtpLocation() && !isVideoLocation());
+  const [introThreeSecondsElapsed, setIntroThreeSecondsElapsed] = useState<boolean>(() => isSecretLockLocation() || isSetupPasswordHashLocation() || isPrivacyPolicyLocation() || isSetupOtpLocation() || isVideoLocation());
   const [awaitingCookieConsent, setAwaitingCookieConsent] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return !getStoredCookieConsent();
@@ -416,6 +429,20 @@ export default function App() {
   // Deep-linking hash, /privacy-policy & /setup-otp pathname support
   useEffect(() => {
     const syncRoute = (e?: Event) => {
+      if (isSecretLockLocation() && e?.type !== 'popstate') {
+        setIsSecondHalfLoaded(true);
+        setShowIntro(false);
+        setIsAppLoading(false);
+        setView('secret-lock');
+        return;
+      }
+      if (isSetupPasswordHashLocation()) {
+        setIsSecondHalfLoaded(true);
+        setShowIntro(false);
+        setIsAppLoading(false);
+        setView('setup-password-hash');
+        return;
+      }
       if (isSetupOtpLocation()) {
         setIsSecondHalfLoaded(true);
         setShowIntro(false);
@@ -831,15 +858,15 @@ export default function App() {
       >
         <RightEdgeScrollGlow />
         <GlobalScreenshotWatermark />
-        {view !== 'setup-otp' && view !== 'video' && <Header currentView={view} setView={handleSetView} />}
-        {view !== 'video' && <BackToTop />}
-        {!isLockedInAdmin && view !== 'setup-otp' && view !== 'video' && (
+        {view !== 'setup-otp' && view !== 'setup-password-hash' && view !== 'video' && view !== 'secret-lock' && <Header currentView={view} setView={handleSetView} />}
+        {view !== 'video' && view !== 'secret-lock' && view !== 'setup-password-hash' && <BackToTop />}
+        {!isLockedInAdmin && view !== 'setup-otp' && view !== 'setup-password-hash' && view !== 'video' && view !== 'secret-lock' && (
           <PromoPosterWidget currentView={view} onNavigateToStore={() => handleSetView('store')} />
         )}
         
         <main
           className={`relative ${
-            view === 'setup-otp' || view === 'video'
+            view === 'setup-otp' || view === 'setup-password-hash' || view === 'video' || view === 'secret-lock'
               ? ''
               : view === 'creative-hub'
               ? 'pt-[70px] sm:pt-[78px] md:pt-[84px]'
@@ -848,7 +875,7 @@ export default function App() {
               : ''
           }`}
         >
-          {view !== 'home' && view !== 'admin' && view !== 'creative-hub' && view !== 'setup-otp' && view !== 'video' && (
+          {view !== 'home' && view !== 'admin' && view !== 'creative-hub' && view !== 'setup-otp' && view !== 'setup-password-hash' && view !== 'video' && view !== 'secret-lock' && (
             <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-8 md:px-10 lg:px-14 xl:px-18 pt-1 sm:pt-2 pb-2">
               <BackHomeButton onClick={() => handleSetView('home')} />
             </div>
@@ -961,8 +988,8 @@ export default function App() {
               </motion.div>
             )}
 
-            {view === 'video' && (
-              <motion.div key="video" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}>
+            {view === 'secret-lock' && (
+              <motion.div key="secret-lock" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}>
                 <Suspense
                   fallback={
                     <div className="fixed inset-0 z-[200000] bg-black flex items-center justify-center">
@@ -970,7 +997,16 @@ export default function App() {
                     </div>
                   }
                 >
-                  <SecretLockVault publicMode onExit={() => handleSetView('home')} />
+                  <SecretLockVault
+                    onExit={() => {
+                      if (typeof window !== 'undefined') {
+                        (window as any).__SECRET_LOCK_VIEW__ = false;
+                        window.history.replaceState({ view: 'home' }, '', '/');
+                      }
+                      setView('home');
+                      window.scrollTo(0, 0);
+                    }}
+                  />
                 </Suspense>
               </motion.div>
             )}
@@ -1135,6 +1171,18 @@ export default function App() {
               </motion.div>
             )}
 
+            {view === 'setup-password-hash' && (
+              <motion.div
+                key="setup-password-hash"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}
+              >
+                <SetupPasswordHashPage onBackHome={() => handleSetView('home')} />
+              </motion.div>
+            )}
+
             {view === 'admin' && (
               <motion.div
                 key="admin"
@@ -1149,7 +1197,7 @@ export default function App() {
           </AnimatePresence>
         </main>
         
-        {!isLockedInAdmin && view !== 'video' && <Footer />}
+        {!isLockedInAdmin && view !== 'video' && view !== 'secret-lock' && view !== 'setup-password-hash' && <Footer />}
         <OfflineIndicator />
       </div>
       </LanguageProvider>

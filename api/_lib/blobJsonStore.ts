@@ -11,7 +11,7 @@ import {
   BlobAccessError,
   BlobStoreNotFoundError,
   BlobStoreSuspendedError,
-} from '@vercel/blob';
+} from './vercelBlobStub.js';
 import {
   createInitialStatsSeed,
   type StatsData,

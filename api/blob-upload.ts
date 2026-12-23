@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import path from 'path';
-import { put } from '@vercel/blob';
+import { put } from './_lib/vercelBlobStub.js';
 import {
   BlobStoreError,
   getBlobSdkAuthOptions,
