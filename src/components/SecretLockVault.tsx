@@ -48,6 +48,9 @@ import {
   ArrowLeft,
   LogOut,
   History,
+  MoreHorizontal,
+  ClipboardPaste,
+  LayoutGrid,
 } from 'lucide-react';
 import Hls from 'hls.js';
 import {
@@ -819,10 +822,10 @@ const VaultSlideMedia = ({
             onClick={(e) => e.stopPropagation()}
             aria-label={isXSource ? 'Buka di X' : 'Buka sumber asli'}
             title={isXSource ? 'Buka langsung di X' : 'Buka langsung di sumber asli'}
-            className="absolute bottom-2.5 right-2.5 z-20 inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-black/75 hover:bg-white text-white hover:text-black border border-white/15 transition-colors duration-150 text-[11px] font-medium"
+            className="absolute bottom-3 right-3 z-20 inline-flex items-center gap-1.5 h-10 px-3.5 rounded-2xl bg-black/70 hover:bg-white text-white hover:text-zinc-950 backdrop-blur-md border border-white/15 transition-all duration-150 active:scale-95 text-xs font-semibold"
           >
-            <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
-            <span className="hidden sm:inline">{isXSource ? 'X' : 'Sumber'}</span>
+            <ExternalLink className="w-4 h-4 shrink-0" strokeWidth={1.85} />
+            <span>{isXSource ? 'Buka X' : 'Sumber'}</span>
           </a>
         )}
       </div>
@@ -883,10 +886,10 @@ const VaultSlideMedia = ({
             </div>
           )}
 
-          {/* Subtle centered X-style play badge */}
+          {/* Modern centered frosted play badge */}
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <div className="w-11 h-11 rounded-full bg-black/65 border border-white/25 flex items-center justify-center text-white shadow-lg transition-transform duration-200 group-hover:scale-105">
-              <Play className="w-5 h-5 translate-x-[1px] fill-white" strokeWidth={1.75} />
+            <div className="w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-black/55 backdrop-blur-md border border-white/25 flex items-center justify-center text-white shadow-2xl transition-transform duration-200 ease-out group-hover:scale-105">
+              <Play className="w-6 h-6 translate-x-[1.5px] fill-white" strokeWidth={1.75} />
             </div>
           </div>
 
@@ -900,14 +903,14 @@ const VaultSlideMedia = ({
               disabled={isDownloading}
               aria-label="Unduh video"
               title="Unduh video"
-              className="absolute top-2.5 left-2.5 z-20 w-8 h-8 rounded-full bg-black/75 hover:bg-black/95 disabled:opacity-60 text-white flex items-center justify-center cursor-pointer sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+              className="absolute top-3 left-3 z-20 w-10 h-10 rounded-2xl bg-black/60 hover:bg-white hover:text-zinc-950 backdrop-blur-md border border-white/15 disabled:opacity-60 text-white flex items-center justify-center cursor-pointer sm:opacity-0 sm:group-hover:opacity-100 transition-all duration-150 active:scale-95"
             >
               {isDownloading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                <Loader2 className="w-[18px] h-[18px] animate-spin" strokeWidth={1.85} />
               ) : isDownloaded ? (
-                <Check className="w-3.5 h-3.5 text-[#00ba7c]" strokeWidth={1.75} />
+                <Check className="w-[18px] h-[18px] text-emerald-400" strokeWidth={2.1} />
               ) : (
-                <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <Download className="w-[18px] h-[18px]" strokeWidth={1.85} />
               )}
             </button>
           )}
@@ -1135,7 +1138,7 @@ const VaultSlideMedia = ({
                   scheduleHideControls();
                 }}
                 onTouchMove={(e) => e.stopPropagation()}
-                className={`absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3 sm:px-4 pt-10 pb-2 transition-opacity duration-200 ${
+                className={`absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1.5 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3.5 sm:px-5 pt-12 pb-3 transition-opacity duration-200 ${
                   showBar ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
                 }`}
               >
@@ -1157,12 +1160,12 @@ const VaultSlideMedia = ({
                       if (!isScrubbingRef.current) setHoverRatio(null);
                     }}
                     onKeyDown={handleSeekKeyDown}
-                    className="group/scrub relative w-full h-6 flex items-center cursor-pointer touch-none select-none outline-none focus-visible:ring-1 focus-visible:ring-[#1d9bf0] rounded-full"
+                    className="group/scrub relative w-full h-9 flex items-center cursor-pointer touch-none select-none outline-none focus-visible:ring-2 focus-visible:ring-white/60 rounded-full"
                   >
                     {previewTime !== null && previewRatio !== null && (
                       <div
-                        style={{ left: `${Math.max(6, Math.min(94, previewRatio * 100))}%` }}
-                        className={`pointer-events-none absolute -top-6 -translate-x-1/2 px-2 py-0.5 rounded bg-black/90 text-[11px] font-medium text-white tabular-nums whitespace-nowrap transition-opacity duration-100 ${
+                        style={{ left: `${Math.max(8, Math.min(92, previewRatio * 100))}%` }}
+                        className={`pointer-events-none absolute -top-7 -translate-x-1/2 px-2.5 py-1 rounded-lg bg-zinc-900/95 border border-white/10 text-xs font-semibold text-white tabular-nums whitespace-nowrap transition-opacity duration-100 ${
                           isScrubbing ? 'opacity-100' : 'opacity-0 group-hover/scrub:opacity-100'
                         }`}
                       >
@@ -1171,58 +1174,58 @@ const VaultSlideMedia = ({
                     )}
                     <div
                       className={`relative w-full rounded-full bg-white/25 overflow-hidden transition-[height] duration-100 ${
-                        isScrubbing ? 'h-[5px]' : 'h-[3px] group-hover/scrub:h-[5px]'
+                        isScrubbing ? 'h-1.5' : 'h-1 group-hover/scrub:h-1.5'
                       }`}
                     >
                       <div
                         style={{ width: `${bufferedPct}%` }}
-                        className="absolute inset-y-0 left-0 bg-white/45 rounded-full"
+                        className="absolute inset-y-0 left-0 bg-white/40 rounded-full"
                       />
                       <div
                         style={{ width: `${progressPct}%` }}
-                        className="absolute inset-y-0 left-0 bg-[#1d9bf0] rounded-full"
+                        className="absolute inset-y-0 left-0 bg-white rounded-full"
                       />
                     </div>
                     <div
                       style={{ left: `${progressPct}%` }}
-                      className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow transition-transform duration-100 ${
-                        isScrubbing ? 'w-3.5 h-3.5 scale-100' : 'w-3 h-3 scale-90 group-hover/scrub:scale-110'
+                      className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-lg transition-transform duration-100 ${
+                        isScrubbing ? 'w-4 h-4 scale-110' : 'w-3.5 h-3.5 scale-95 group-hover/scrub:scale-110'
                       }`}
                     />
                   </div>
                 )}
 
-                <div className="flex items-center justify-between gap-2 pb-0.5">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <button
                       type="button"
                       onClick={togglePlayPause}
                       aria-label={isPlaying ? 'Jeda video' : 'Putar video'}
                       title={isPlaying ? 'Jeda video' : 'Putar video'}
-                      className="shrink-0 w-9 h-9 rounded-full hover:bg-white/15 text-white flex items-center justify-center cursor-pointer transition-colors"
+                      className="shrink-0 w-11 h-11 rounded-2xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition-all active:scale-95"
                     >
                       {isPlaying ? (
-                        <Pause className="w-[18px] h-[18px] fill-white" strokeWidth={1.75} />
+                        <Pause className="w-5 h-5 fill-white" strokeWidth={1.75} />
                       ) : (
-                        <Play className="w-[18px] h-[18px] translate-x-[1px] fill-white" strokeWidth={1.75} />
+                        <Play className="w-5 h-5 translate-x-[1px] fill-white" strokeWidth={1.75} />
                       )}
                     </button>
 
                     {hasDuration && (
-                      <span className="shrink-0 text-[12px] text-white/95 font-medium tabular-nums leading-none whitespace-nowrap">
+                      <span className="shrink-0 text-[13px] text-white/95 font-medium tabular-nums leading-none whitespace-nowrap pl-1">
                         {formatVideoTime(displayTime)}
-                        <span className="text-white/60"> / {formatVideoTime(duration)}</span>
+                        <span className="text-white/55"> / {formatVideoTime(duration)}</span>
                       </span>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={cyclePlaybackRate}
                       aria-label="Kecepatan putar"
                       title="Ganti kecepatan putar"
-                      className="h-8 px-2.5 rounded-full hover:bg-white/15 text-[12px] font-semibold text-white tabular-nums cursor-pointer transition-colors"
+                      className="h-10 px-3 rounded-2xl bg-white/10 hover:bg-white/20 text-[13px] font-semibold text-white tabular-nums cursor-pointer transition-all active:scale-95"
                     >
                       {playbackRate}x
                     </button>
@@ -1237,12 +1240,12 @@ const VaultSlideMedia = ({
                         }}
                         aria-label={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
                         title={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
-                        className="w-9 h-9 rounded-full hover:bg-white/15 text-white flex items-center justify-center cursor-pointer transition-colors"
+                        className="w-11 h-11 rounded-2xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition-all active:scale-95"
                       >
                         {isMuted ? (
-                          <VolumeX className="w-[18px] h-[18px]" strokeWidth={1.75} />
+                          <VolumeX className="w-5 h-5" strokeWidth={1.85} />
                         ) : (
-                          <Volume2 className="w-[18px] h-[18px]" strokeWidth={1.75} />
+                          <Volume2 className="w-5 h-5" strokeWidth={1.85} />
                         )}
                       </button>
                     )}
@@ -1257,9 +1260,9 @@ const VaultSlideMedia = ({
                         }}
                         aria-label="Layar penuh"
                         title="Layar penuh"
-                        className="w-9 h-9 rounded-full hover:bg-white/15 text-white flex items-center justify-center cursor-pointer transition-colors"
+                        className="w-11 h-11 rounded-2xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition-all active:scale-95"
                       >
-                        <Maximize2 className="w-[17px] h-[17px]" strokeWidth={1.75} />
+                        <Maximize2 className="w-[19px] h-[19px]" strokeWidth={1.85} />
                       </button>
                     )}
                   </div>
@@ -1274,19 +1277,19 @@ const VaultSlideMedia = ({
               onPointerDown={(e) => e.stopPropagation()}
               onPointerMove={(e) => e.stopPropagation()}
               onPointerUp={(e) => e.stopPropagation()}
-              className="absolute inset-x-0 bottom-0 z-20 flex items-center bg-gradient-to-t from-black/80 to-transparent rounded-b-2xl px-2 pb-2 pt-7 gap-2"
+              className="absolute inset-x-0 bottom-0 z-20 flex items-center bg-gradient-to-t from-black/85 to-transparent rounded-b-2xl px-2.5 pb-2.5 pt-8 gap-2.5"
             >
               <button
                 type="button"
                 onClick={togglePlayPause}
                 aria-label={isPlaying ? 'Jeda video' : 'Putar video'}
                 title={isPlaying ? 'Jeda video' : 'Putar video'}
-                className="shrink-0 w-7 h-7 rounded-full bg-black/75 hover:bg-black/95 text-white flex items-center justify-center cursor-pointer transition-colors"
+                className="shrink-0 w-9 h-9 rounded-xl bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer transition-all active:scale-95"
               >
                 {isPlaying ? (
-                  <Pause className="w-3.5 h-3.5" strokeWidth={2} />
+                  <Pause className="w-4 h-4 fill-white" strokeWidth={1.85} />
                 ) : (
-                  <Play className="w-3.5 h-3.5 translate-x-[1px]" strokeWidth={2} />
+                  <Play className="w-4 h-4 translate-x-[1px] fill-white" strokeWidth={1.85} />
                 )}
               </button>
               {hasDuration && (
@@ -1307,22 +1310,22 @@ const VaultSlideMedia = ({
                     if (!isScrubbingRef.current) setHoverRatio(null);
                   }}
                   onKeyDown={handleSeekKeyDown}
-                  className="group/scrub relative flex-1 h-7 flex items-center cursor-pointer touch-none select-none outline-none rounded-full"
+                  className="group/scrub relative flex-1 h-8 flex items-center cursor-pointer touch-none select-none outline-none rounded-full"
                 >
-                  <div className="relative w-full h-[3px] rounded-full bg-white/25 overflow-hidden">
+                  <div className="relative w-full h-1 rounded-full bg-white/25 overflow-hidden">
                     <div
                       style={{ width: `${bufferedPct}%` }}
                       className="absolute inset-y-0 left-0 bg-white/40 rounded-full"
                     />
                     <div
                       style={{ width: `${progressPct}%` }}
-                      className="absolute inset-y-0 left-0 bg-[#1d9bf0] rounded-full"
+                      className="absolute inset-y-0 left-0 bg-white rounded-full"
                     />
                   </div>
                 </div>
               )}
               {hasDuration && (
-                <span className="shrink-0 text-[10px] text-white/90 font-medium tabular-nums leading-none whitespace-nowrap">
+                <span className="shrink-0 text-[11px] text-white/90 font-medium tabular-nums leading-none whitespace-nowrap">
                   {formatVideoTime(displayTime)}/{formatVideoTime(duration)}
                 </span>
               )}
@@ -1330,7 +1333,7 @@ const VaultSlideMedia = ({
           );
         })()}
         {!interactiveVideo && loaded && (
-          <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-150">
+          <div className="absolute top-3 left-3 z-20 flex items-center gap-2 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-150">
             {onToggleMute && (
               <button
                 type="button"
@@ -1340,12 +1343,12 @@ const VaultSlideMedia = ({
                 }}
                 aria-label={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
                 title={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
-                className="w-7 h-7 rounded-full bg-black/75 hover:bg-black/95 text-white flex items-center justify-center cursor-pointer transition-colors"
+                className="w-10 h-10 rounded-2xl bg-black/60 hover:bg-black/90 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer transition-all active:scale-95"
               >
                 {isMuted ? (
-                  <VolumeX className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <VolumeX className="w-[18px] h-[18px]" strokeWidth={1.85} />
                 ) : (
-                  <Volume2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <Volume2 className="w-[18px] h-[18px]" strokeWidth={1.85} />
                 )}
               </button>
             )}
@@ -1358,9 +1361,9 @@ const VaultSlideMedia = ({
                 }}
                 aria-label="Layar penuh"
                 title="Layar penuh"
-                className="w-7 h-7 rounded-full bg-black/75 hover:bg-black/95 text-white flex items-center justify-center cursor-pointer transition-colors"
+                className="w-10 h-10 rounded-2xl bg-black/60 hover:bg-black/90 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer transition-all active:scale-95"
               >
-                <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <Maximize2 className="w-[18px] h-[18px]" strokeWidth={1.85} />
               </button>
             )}
             {onDownload && (
@@ -1373,14 +1376,14 @@ const VaultSlideMedia = ({
                 disabled={isDownloading}
                 aria-label="Unduh video"
                 title="Unduh video"
-                className="w-7 h-7 rounded-full bg-black/75 hover:bg-black/95 disabled:opacity-60 text-white flex items-center justify-center cursor-pointer transition-colors"
+                className="w-10 h-10 rounded-2xl bg-black/60 hover:bg-white hover:text-zinc-950 backdrop-blur-md border border-white/15 disabled:opacity-60 text-white flex items-center justify-center cursor-pointer transition-all active:scale-95"
               >
                 {isDownloading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                  <Loader2 className="w-[18px] h-[18px] animate-spin" strokeWidth={1.85} />
                 ) : isDownloaded ? (
-                  <Check className="w-3.5 h-3.5 text-[#00ba7c]" strokeWidth={1.75} />
+                  <Check className="w-[18px] h-[18px] text-emerald-400" strokeWidth={2.1} />
                 ) : (
-                  <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <Download className="w-[18px] h-[18px]" strokeWidth={1.85} />
                 )}
               </button>
             )}
@@ -1431,14 +1434,14 @@ const VaultSlideMedia = ({
           disabled={isDownloading}
           aria-label="Unduh gambar"
           title="Unduh gambar"
-          className="absolute top-2.5 left-2.5 z-20 w-7 h-7 rounded-full bg-black/65 hover:bg-black/90 disabled:opacity-60 text-white flex items-center justify-center backdrop-blur-sm cursor-pointer sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+          className="absolute top-3 left-3 z-20 w-10 h-10 rounded-2xl bg-black/60 hover:bg-white hover:text-zinc-950 backdrop-blur-md border border-white/15 disabled:opacity-60 text-white flex items-center justify-center cursor-pointer sm:opacity-0 sm:group-hover:opacity-100 transition-all duration-150 active:scale-95"
         >
           {isDownloading ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            <Loader2 className="w-[18px] h-[18px] animate-spin" strokeWidth={1.85} />
           ) : isDownloaded ? (
-            <Check className="w-3.5 h-3.5 text-emerald-400" />
+            <Check className="w-[18px] h-[18px] text-emerald-400" strokeWidth={2.1} />
           ) : (
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-[18px] h-[18px]" strokeWidth={1.85} />
           )}
         </button>
       )}
@@ -1796,9 +1799,9 @@ const VaultMediaCarousel = ({
                   }}
                   title="Hapus slide ini"
                   aria-label="Hapus slide ini"
-                  className="absolute top-2.5 left-2.5 z-20 p-1.5 rounded-full bg-black/70 hover:bg-red-600 text-white transition-colors cursor-pointer"
+                  className="absolute top-3 left-3 z-20 w-10 h-10 rounded-2xl bg-black/65 hover:bg-rose-600 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-all active:scale-95 cursor-pointer"
                 >
-                  <Trash2 size={12} />
+                  <Trash2 size={17} strokeWidth={1.85} />
                 </button>
               )}
             </div>
@@ -1809,12 +1812,12 @@ const VaultMediaCarousel = ({
         {media.length > 1 && (
           <div
             aria-label={`${currentIndex + 1}/${media.length}`}
-            className={`absolute z-20 rounded-full bg-black/65 backdrop-blur-md text-white font-medium tabular-nums pointer-events-none select-none ${
+            className={`absolute z-20 rounded-xl bg-black/60 backdrop-blur-md border border-white/10 text-white font-semibold tabular-nums pointer-events-none select-none ${
               compact
-                ? 'top-2.5 right-2.5 px-2 py-0.5 text-[10px]'
+                ? 'top-3 right-3 px-2.5 py-1 text-[11px]'
                 : reserveCloseSpace
-                ? 'top-3 right-14 px-2.5 py-0.5 text-[11px]'
-                : 'top-3 right-3 px-2.5 py-0.5 text-[11px]'
+                ? 'top-3.5 right-16 px-3 py-1 text-xs'
+                : 'top-3.5 right-3.5 px-3 py-1 text-xs'
             }`}
           >
             {currentIndex + 1}/{media.length}
@@ -1828,28 +1831,28 @@ const VaultMediaCarousel = ({
               type="button"
               onClick={goPrev}
               aria-label="Media sebelumnya"
-              className={`absolute left-2 top-1/2 -translate-y-1/2 z-20 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center transition-all cursor-pointer active:scale-90 ${
-                compact ? 'w-7 h-7 hidden sm:flex sm:opacity-0 sm:group-hover:opacity-100' : 'w-9 h-9'
+              className={`absolute left-3 top-1/2 -translate-y-1/2 z-20 rounded-full bg-black/55 hover:bg-black/85 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-all cursor-pointer active:scale-90 ${
+                compact ? 'w-10 h-10 hidden sm:flex sm:opacity-0 sm:group-hover:opacity-100' : 'w-12 h-12'
               }`}
             >
-              <ChevronLeft className={compact ? 'w-4 h-4' : 'w-5 h-5'} />
+              <ChevronLeft className={compact ? 'w-5 h-5' : 'w-6 h-6'} strokeWidth={2} />
             </button>
             <button
               type="button"
               onClick={goNext}
               aria-label="Media berikutnya"
-              className={`absolute right-2 top-1/2 -translate-y-1/2 z-20 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center transition-all cursor-pointer active:scale-90 ${
-                compact ? 'w-7 h-7 hidden sm:flex sm:opacity-0 sm:group-hover:opacity-100' : 'w-9 h-9'
+              className={`absolute right-3 top-1/2 -translate-y-1/2 z-20 rounded-full bg-black/55 hover:bg-black/85 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-all cursor-pointer active:scale-90 ${
+                compact ? 'w-10 h-10 hidden sm:flex sm:opacity-0 sm:group-hover:opacity-100' : 'w-12 h-12'
               }`}
             >
-              <ChevronRight className={compact ? 'w-4 h-4' : 'w-5 h-5'} />
+              <ChevronRight className={compact ? 'w-5 h-5' : 'w-6 h-6'} strokeWidth={2} />
             </button>
           </>
         )}
 
         {/* Pagination dots indicator */}
         {media.length > 1 && (
-          <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/50 max-w-[85%] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/50 backdrop-blur-md max-w-[85%] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {media.map((_, idx) => (
               <button
                 key={idx}
@@ -1862,9 +1865,9 @@ const VaultMediaCarousel = ({
                 className={`rounded-full shrink-0 transition-all cursor-pointer ${
                   idx === currentIndex
                     ? compact
-                      ? 'w-1.5 h-1.5 bg-white scale-110'
-                      : 'w-2 h-2 bg-white'
-                    : 'w-1.5 h-1.5 bg-white/35 hover:bg-white/75'
+                      ? 'w-4 h-1.5 bg-white'
+                      : 'w-5 h-2 bg-white'
+                    : 'w-1.5 h-1.5 bg-white/40 hover:bg-white/75'
                 }`}
               />
             ))}
@@ -1874,10 +1877,10 @@ const VaultMediaCarousel = ({
 
       {/* Optional thumbnail strip in lightbox/preview for fast multi-slide jumping */}
       {showThumbStrip && media.length > 1 && (
-        <div className="w-full pt-2.5 shrink-0">
+        <div className="w-full pt-3 shrink-0">
           <div
             ref={thumbStripRef}
-            className="flex items-center justify-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="flex items-center justify-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             {media.map((m, idx) => {
               const isSelected = idx === currentIndex;
@@ -1891,7 +1894,7 @@ const VaultMediaCarousel = ({
                     setIndex(idx);
                   }}
                   aria-label={`Pilih slide ${idx + 1}`}
-                  className={`relative w-11 h-11 sm:w-12 sm:h-12 rounded-xl overflow-hidden shrink-0 transition-all cursor-pointer ${
+                  className={`relative w-14 h-14 sm:w-16 sm:h-16 rounded-2xl overflow-hidden shrink-0 transition-all cursor-pointer ${
                     isSelected
                       ? 'ring-2 ring-white opacity-100 scale-105'
                       : 'opacity-45 hover:opacity-85'
@@ -1899,7 +1902,7 @@ const VaultMediaCarousel = ({
                 >
                   {m.type === 'video' && !m.poster ? (
                     <div className="w-full h-full bg-zinc-900 flex items-center justify-center text-white">
-                      <Play className="w-3.5 h-3.5 fill-white" />
+                      <Play className="w-4 h-4 fill-white" />
                     </div>
                   ) : (
                     <img
@@ -1938,20 +1941,20 @@ const TwoStepLinkButtons = ({
   const isArmed = armedId === itemId;
 
   return (
-    <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+    <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
       <button
         type="button"
         onClick={() => (isArmed ? onDisarm() : onArm(itemId))}
-        className={`inline-flex items-center justify-center gap-1 h-8 px-2.5 text-[11px] rounded-full font-medium transition-colors cursor-pointer ${
+        className={`inline-flex items-center justify-center gap-1.5 h-11 px-4 text-xs sm:text-sm rounded-2xl font-medium transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0 ${
           isArmed
-            ? 'bg-[#00ba7c]/15 text-[#00ba7c]'
-            : 'text-[#71767b] hover:text-[#1d9bf0] hover:bg-[#1d9bf0]/10'
+            ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+            : 'bg-white/[0.06] text-zinc-300 hover:text-white hover:bg-white/[0.12] border border-white/[0.08]'
         }`}
         aria-pressed={isArmed}
         title="Langkah 1: Aktifkan akses link"
       >
-        <Lock size={13} strokeWidth={1.75} />
-        <span className="hidden sm:inline">{isArmed ? 'Siap' : 'Buka'}</span>
+        <Lock size={16} strokeWidth={1.85} />
+        <span>{isArmed ? 'Siap' : 'Buka'}</span>
       </button>
 
       {isArmed ? (
@@ -1963,21 +1966,21 @@ const TwoStepLinkButtons = ({
           onClick={() => {
             window.setTimeout(() => onDisarm(), 120);
           }}
-          className="inline-flex items-center justify-center gap-1 h-8 px-3 text-[11px] rounded-full bg-[#e7e9ea] text-black hover:bg-white font-semibold transition-colors"
+          className="inline-flex items-center justify-center gap-1.5 h-11 px-4 text-xs sm:text-sm rounded-2xl bg-white text-zinc-950 hover:bg-zinc-200 font-semibold transition-all active:scale-95 whitespace-nowrap shrink-0"
           title="Langkah 2: Buka postingan asli di tab baru"
         >
           <span>Masuk</span>
-          <ExternalLink size={12} strokeWidth={1.75} />
+          <ExternalLink size={16} strokeWidth={2} />
         </a>
       ) : (
         <button
           type="button"
           disabled
-          className="inline-flex items-center justify-center w-8 h-8 rounded-full text-zinc-600 cursor-not-allowed"
+          className="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-white/[0.03] border border-white/[0.06] text-zinc-600 cursor-not-allowed shrink-0"
           title="Klik tombol Buka terlebih dahulu untuk membuka link"
           aria-label="Link terkunci"
         >
-          <ExternalLink size={15} strokeWidth={1.75} />
+          <ExternalLink size={18} strokeWidth={1.85} />
         </button>
       )}
     </div>
@@ -2086,15 +2089,15 @@ const VaultCommentsDrawer = ({
   const remaining = filtered.length - shown.length;
 
   return (
-    <div className="flex flex-col h-full bg-black text-[#e7e9ea]">
-      <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[#2f3336] shrink-0">
+    <div className="flex flex-col h-full bg-[#0d0d10] text-zinc-100">
+      <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-white/[0.08] shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-[15px] font-bold tracking-tight">Balasan</span>
+          <span className="text-base font-semibold tracking-tight">Balasan</span>
           {comments.length > 0 && (
-            <span className="text-[13px] text-[#71767b] tabular-nums">{comments.length}</span>
+            <span className="text-sm text-zinc-500 tabular-nums">· {comments.length}</span>
           )}
         </div>
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {onRefreshComments && (
             <button
               type="button"
@@ -2102,9 +2105,9 @@ const VaultCommentsDrawer = ({
               disabled={isRefreshing}
               aria-label="Muat ulang balasan"
               title="Muat ulang balasan"
-              className="w-9 h-9 rounded-full hover:bg-white/10 text-[#71767b] hover:text-[#1d9bf0] disabled:opacity-50 flex items-center justify-center transition-colors cursor-pointer"
+              className="w-11 h-11 rounded-2xl bg-white/[0.05] hover:bg-white/[0.1] text-zinc-300 hover:text-white disabled:opacity-50 flex items-center justify-center transition-all active:scale-95 cursor-pointer"
             >
-              <RefreshCw size={15} strokeWidth={1.75} className={isRefreshing ? 'animate-spin' : ''} />
+              <RefreshCw size={18} strokeWidth={1.85} className={isRefreshing ? 'animate-spin' : ''} />
             </button>
           )}
           {onClose && (
@@ -2113,24 +2116,24 @@ const VaultCommentsDrawer = ({
               onClick={onClose}
               aria-label="Tutup panel balasan"
               title="Tutup balasan"
-              className="w-9 h-9 rounded-full hover:bg-white/10 text-[#71767b] hover:text-[#e7e9ea] flex items-center justify-center transition-colors cursor-pointer"
+              className="w-11 h-11 rounded-2xl bg-white/[0.05] hover:bg-white/[0.1] text-zinc-300 hover:text-white flex items-center justify-center transition-all active:scale-95 cursor-pointer"
             >
-              <X size={17} strokeWidth={1.75} />
+              <X size={20} strokeWidth={1.85} />
             </button>
           )}
         </div>
       </div>
 
       {comments.length > 6 && (
-        <div className="px-4 py-2.5 border-b border-[#2f3336]/70 shrink-0">
+        <div className="px-5 py-3 border-b border-white/[0.06] shrink-0">
           <div className="relative">
-            <Search size={14} strokeWidth={1.75} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#71767b]" />
+            <Search size={18} strokeWidth={1.85} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Cari balasan atau akun..."
-              className="w-full bg-[#16181c] border border-transparent focus:border-[#1d9bf0] rounded-full pl-8 pr-3 py-1.5 text-[12px] text-[#e7e9ea] placeholder-[#71767b] outline-none transition-colors"
+              className="w-full h-11 bg-white/[0.05] border border-white/[0.08] focus:border-white/30 rounded-2xl pl-11 pr-4 text-base sm:text-sm text-zinc-100 placeholder-zinc-500 outline-none transition-colors"
             />
           </div>
         </div>
@@ -2138,22 +2141,24 @@ const VaultCommentsDrawer = ({
 
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:thin] scrollbar-thumb-zinc-800">
         {isRefreshing && comments.length === 0 ? (
-          <div className="divide-y divide-[#2f3336]/60">
+          <div className="divide-y divide-white/[0.06]">
             {[0, 1, 2, 3].map((sk) => (
-              <div key={sk} className="flex gap-3 p-4 animate-pulse">
-                <div className="w-9 h-9 rounded-full bg-zinc-900 shrink-0" />
-                <div className="flex-1 space-y-2 pt-1">
-                  <div className="h-3 w-1/3 rounded bg-zinc-900" />
-                  <div className="h-3 w-11/12 rounded bg-zinc-900" />
-                  <div className="h-3 w-2/3 rounded bg-zinc-900" />
+              <div key={sk} className="flex gap-3.5 p-5 animate-pulse">
+                <div className="w-10 h-10 rounded-full bg-zinc-800/80 shrink-0" />
+                <div className="flex-1 space-y-2.5 pt-1">
+                  <div className="h-3.5 w-1/3 rounded-lg bg-zinc-800/80" />
+                  <div className="h-3.5 w-11/12 rounded-lg bg-zinc-800/70" />
+                  <div className="h-3.5 w-2/3 rounded-lg bg-zinc-800/60" />
                 </div>
               </div>
             ))}
           </div>
         ) : filtered.length === 0 ? (
-          <div className="py-12 px-5 text-center space-y-2">
-            <MessageCircle size={20} strokeWidth={1.5} className="mx-auto text-[#71767b]" />
-            <p className="text-[13px] text-[#71767b]">
+          <div className="py-14 px-6 text-center space-y-3">
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-white/[0.05] border border-white/[0.08] flex items-center justify-center text-zinc-400">
+              <MessageCircle size={22} strokeWidth={1.65} />
+            </div>
+            <p className="text-sm text-zinc-400 max-w-xs mx-auto leading-relaxed">
               {query.trim()
                 ? 'Tidak ada balasan yang cocok dengan pencarian.'
                 : 'Belum ada komentar publik yang berhasil dimuat dari postingan ini.'}
@@ -2163,9 +2168,9 @@ const VaultCommentsDrawer = ({
                 type="button"
                 onClick={onRefreshComments}
                 disabled={isRefreshing}
-                className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#2f3336] hover:bg-white/10 text-xs font-semibold text-[#e7e9ea] transition-colors cursor-pointer disabled:opacity-50"
+                className="mt-2 inline-flex items-center gap-2 h-11 px-5 rounded-2xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-sm font-medium text-white transition-all active:scale-95 cursor-pointer disabled:opacity-50"
               >
-                <RefreshCw size={13} className={isRefreshing ? 'animate-spin' : ''} />
+                <RefreshCw size={16} className={isRefreshing ? 'animate-spin' : ''} />
                 <span>Coba ambil lagi</span>
               </button>
             )}
@@ -2179,8 +2184,8 @@ const VaultCommentsDrawer = ({
               const avatarKey = comment.avatarUrl || '';
               const showAvatar = Boolean(avatarKey && !brokenAvatars.has(avatarKey));
               return (
-                <div key={comment.id || `${comment.author}-${cIdx}`} className="flex gap-3 px-4 py-3.5 hover:bg-white/[0.02] transition-colors">
-                  <div className="w-9 h-9 rounded-full bg-zinc-900 border border-[#2f3336]/80 shrink-0 overflow-hidden flex items-center justify-center text-[12px] font-semibold text-zinc-300">
+                <div key={comment.id || `${comment.author}-${cIdx}`} className="flex gap-3.5 px-5 py-4 hover:bg-white/[0.02] transition-colors">
+                  <div className="w-10 h-10 rounded-full bg-zinc-800 border border-white/[0.08] shrink-0 overflow-hidden flex items-center justify-center text-xs font-semibold text-zinc-200">
                     {showAvatar ? (
                       <img
                         src={
@@ -2206,28 +2211,28 @@ const VaultCommentsDrawer = ({
                       initials
                     )}
                   </div>
-                  <div className="flex-1 min-w-0 space-y-1">
+                  <div className="flex-1 min-w-0 space-y-1.5">
                     <div className="flex items-center gap-1.5 flex-wrap leading-tight">
-                      <span className="text-[13px] font-bold text-[#e7e9ea] truncate max-w-[180px]">
+                      <span className="text-[14px] font-semibold text-zinc-100 truncate max-w-[190px]">
                         {comment.author}
                       </span>
                       {comment.handle && comment.handle !== comment.author && (
-                        <span className="text-[12px] text-[#71767b] truncate max-w-[140px]">
+                        <span className="text-[13px] text-zinc-500 truncate max-w-[140px]">
                           {comment.handle}
                         </span>
                       )}
                       {timeLabel && (
-                        <span className="text-[12px] text-[#71767b] tabular-nums">· {timeLabel}</span>
+                        <span className="text-[12px] text-zinc-500 tabular-nums">· {timeLabel}</span>
                       )}
                     </div>
                     {comment.text && (
-                      <p className="text-[13px] text-[#e7e9ea] leading-relaxed whitespace-pre-line break-words">
+                      <p className="text-[14px] text-zinc-200 leading-relaxed whitespace-pre-line break-words">
                         {comment.text}
                       </p>
                     )}
                     {imgs.length > 0 && (
                       <div
-                        className={`grid gap-1.5 pt-1.5 ${
+                        className={`grid gap-2 pt-1.5 ${
                           imgs.length === 1 ? 'grid-cols-1 max-w-xs' : 'grid-cols-2 max-w-sm'
                         }`}
                       >
@@ -2242,8 +2247,8 @@ const VaultCommentsDrawer = ({
                       </div>
                     )}
                     {typeof comment.likesCount === 'number' && comment.likesCount > 0 && (
-                      <div className="inline-flex items-center gap-1 text-[11px] text-[#71767b] pt-1 tabular-nums">
-                        <Heart size={12} strokeWidth={1.75} />
+                      <div className="inline-flex items-center gap-1.5 text-xs text-zinc-500 pt-1 tabular-nums">
+                        <Heart size={14} strokeWidth={1.75} />
                         <span>{comment.likesCount.toLocaleString('id-ID')}</span>
                       </div>
                     )}
@@ -2253,11 +2258,11 @@ const VaultCommentsDrawer = ({
             })}
 
             {remaining > 0 && (
-              <div className="p-4 text-center">
+              <div className="p-5 text-center">
                 <button
                   type="button"
                   onClick={() => setVisibleCount((prev) => prev + 60)}
-                  className="w-full py-2.5 rounded-full text-[13px] font-semibold text-[#1d9bf0] hover:bg-[#1d9bf0]/10 transition-colors cursor-pointer"
+                  className="w-full h-12 rounded-2xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.08] text-sm font-semibold text-white transition-all active:scale-[0.99] cursor-pointer"
                 >
                   Tampilkan {remaining} balasan lainnya
                 </button>
@@ -2482,14 +2487,14 @@ const VaultVerticalFeedModal = ({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.16 }}
-      className="fixed inset-0 z-[200010] bg-black text-[#e7e9ea] flex flex-col lg:flex-row overflow-hidden"
+      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+      className="fixed inset-0 z-[200010] bg-[#050507] text-zinc-100 flex flex-col lg:flex-row overflow-hidden"
     >
-      {/* Full-Height X Theater Video Stage */}
-      <div className="relative flex-1 min-w-0 h-full bg-black">
+      {/* Full-Height Theater Media Stage */}
+      <div className="relative flex-1 min-w-0 h-full bg-[#050507]">
         {/* Floating Minimal Top Bar */}
-        <div className="pointer-events-none absolute top-0 left-0 right-0 z-40 flex items-center justify-between px-3 sm:px-4 pt-3 pb-6 bg-gradient-to-b from-black/80 to-transparent">
-          <div className="pointer-events-auto flex items-center gap-2">
+        <div className="pointer-events-none absolute top-0 left-0 right-0 z-40 flex items-center justify-between px-3 sm:px-5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-8 bg-gradient-to-b from-black/85 via-black/40 to-transparent">
+          <div className="pointer-events-auto flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => {
@@ -2500,36 +2505,36 @@ const VaultVerticalFeedModal = ({
               }}
               aria-label="Kembali"
               title="Kembali"
-              className="w-10 h-10 rounded-full hover:bg-white/15 flex items-center justify-center text-[#e7e9ea] cursor-pointer transition-colors"
+              className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-black/55 hover:bg-white/15 backdrop-blur-md border border-white/15 flex items-center justify-center text-zinc-100 cursor-pointer transition-all active:scale-95"
             >
-              <ArrowLeft size={20} strokeWidth={1.75} />
+              <ArrowLeft size={22} strokeWidth={1.85} />
             </button>
-            <span className="text-[13px] font-medium tabular-nums text-[#e7e9ea]/85">
+            <span className="text-sm font-medium tabular-nums text-white/90 px-3 py-1.5 rounded-xl bg-black/45 backdrop-blur-md border border-white/10">
               {Math.min(activeIndex + 1, items.length)} / {items.length}
             </span>
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-0.5">
+          <div className="pointer-events-auto flex items-center gap-2">
             <button
               type="button"
               onClick={onToggleMute}
               aria-label={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
               title={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
-              className="w-10 h-10 rounded-full hover:bg-white/15 flex items-center justify-center text-[#e7e9ea] cursor-pointer transition-colors"
+              className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-black/55 hover:bg-white/15 backdrop-blur-md border border-white/15 flex items-center justify-center text-zinc-100 cursor-pointer transition-all active:scale-95"
             >
-              {isMuted ? <VolumeX size={19} strokeWidth={1.75} /> : <Volume2 size={19} strokeWidth={1.75} />}
+              {isMuted ? <VolumeX size={21} strokeWidth={1.85} /> : <Volume2 size={21} strokeWidth={1.85} />}
             </button>
             <button
               type="button"
               onClick={toggleFullscreen}
               aria-label={isNativeFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
               title={isNativeFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
-              className="w-10 h-10 rounded-full hover:bg-white/15 flex items-center justify-center text-[#e7e9ea] cursor-pointer transition-colors"
+              className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-black/55 hover:bg-white/15 backdrop-blur-md border border-white/15 flex items-center justify-center text-zinc-100 cursor-pointer transition-all active:scale-95"
             >
               {isNativeFullscreen ? (
-                <Minimize2 size={18} strokeWidth={1.75} />
+                <Minimize2 size={20} strokeWidth={1.85} />
               ) : (
-                <Maximize2 size={18} strokeWidth={1.75} />
+                <Maximize2 size={20} strokeWidth={1.85} />
               )}
             </button>
             <button
@@ -2542,9 +2547,9 @@ const VaultVerticalFeedModal = ({
               }}
               aria-label="Tutup"
               title="Tutup"
-              className="w-10 h-10 rounded-full hover:bg-white/15 flex items-center justify-center text-[#e7e9ea] cursor-pointer transition-colors"
+              className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-black/55 hover:bg-white/15 backdrop-blur-md border border-white/15 flex items-center justify-center text-zinc-100 cursor-pointer transition-all active:scale-95"
             >
-              <X size={20} strokeWidth={1.75} />
+              <X size={22} strokeWidth={1.85} />
             </button>
           </div>
         </div>
@@ -2590,50 +2595,52 @@ const VaultVerticalFeedModal = ({
                   />
                 </div>
 
-                {/* X-style Bottom Metadata & Thin-Line Action Bar */}
-                <div className="w-full max-w-4xl mx-auto px-3 sm:px-5 pb-3 pt-2 shrink-0 bg-gradient-to-t from-black via-black/95 to-transparent space-y-1.5">
+                {/* Modern Bottom Metadata & Spacious Action Bar */}
+                <div className="w-full max-w-4xl mx-auto px-3.5 sm:px-6 pb-[max(0.875rem,env(safe-area-inset-bottom))] pt-3 shrink-0 bg-gradient-to-t from-[#050507] via-[#050507]/95 to-transparent space-y-2.5">
                   {(item.title || item.accountName || item.category) && (
-                    <div className="flex items-center gap-2 min-w-0 flex-wrap text-[13px] leading-snug">
+                    <div className="flex items-center gap-2 min-w-0 flex-wrap text-sm leading-snug">
                       {item.title && (
-                        <h4 className="font-bold text-[#e7e9ea] truncate max-w-[260px]">
+                        <h4 className="font-semibold text-zinc-100 truncate max-w-[280px]">
                           {item.title}
                         </h4>
                       )}
                       {item.accountName && (
-                        <span className="text-[#71767b] truncate max-w-[180px]">
+                        <span className="text-zinc-400 truncate max-w-[180px]">
                           {item.accountName}
                         </span>
                       )}
                       {item.category && (
-                        <span className="text-[12px] text-[#71767b]">· {item.category}</span>
+                        <span className="text-xs text-zinc-500">· {item.category}</span>
                       )}
                     </div>
                   )}
 
                   {item.caption && (
-                    <p className="text-[13px] text-[#e7e9ea]/90 leading-snug line-clamp-2 whitespace-pre-line break-words">
+                    <p className="text-sm text-zinc-300 leading-snug line-clamp-2 whitespace-pre-line break-words">
                       {item.caption}
                     </p>
                   )}
 
-                  <div className="flex items-center justify-between border-t border-[#2f3336] pt-1.5">
-                    <div className="flex items-center gap-0.5 sm:gap-1.5">
+                  <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] pt-2.5">
+                    <div className="flex items-center gap-1 sm:gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                       <button
                         type="button"
                         onClick={() => toggleComments(item)}
-                        className={`inline-flex items-center gap-1.5 h-10 px-3 rounded-full text-xs transition-colors cursor-pointer ${
+                        className={`inline-flex items-center gap-1.5 h-11 px-3.5 rounded-2xl text-sm transition-all active:scale-95 cursor-pointer shrink-0 ${
                           commentsPanelOpen && isCurrentPost
-                            ? 'text-[#1d9bf0] bg-[#1d9bf0]/12'
-                            : 'text-[#71767b] hover:text-[#1d9bf0] hover:bg-[#1d9bf0]/10'
+                            ? 'text-white bg-white/15 border border-white/20'
+                            : 'text-zinc-300 bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.07]'
                         }`}
                         aria-expanded={commentsPanelOpen && isCurrentPost}
                         aria-label="Tampilkan balasan"
                         title="Balasan"
                       >
-                        <MessageCircle size={18} strokeWidth={1.75} />
-                        <span className="tabular-nums text-[12px] font-medium">
-                          {commentsList.length > 0 ? commentsList.length : ''}
-                        </span>
+                        <MessageCircle size={20} strokeWidth={1.85} />
+                        {commentsList.length > 0 && (
+                          <span className="tabular-nums text-xs font-semibold">
+                            {commentsList.length}
+                          </span>
+                        )}
                       </button>
 
                       {itemMedia[slideIdx] && (
@@ -2648,16 +2655,16 @@ const VaultVerticalFeedModal = ({
                             )
                           }
                           disabled={downloadingKey === `feed-${item.id}-${slideIdx}`}
-                          className="inline-flex items-center justify-center w-10 h-10 rounded-full text-[#71767b] hover:text-[#00ba7c] hover:bg-[#00ba7c]/10 disabled:opacity-50 cursor-pointer transition-colors"
+                          className="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.07] text-zinc-300 hover:text-emerald-300 disabled:opacity-50 cursor-pointer transition-all active:scale-95 shrink-0"
                           aria-label="Unduh media"
                           title="Unduh media ini"
                         >
                           {downloadingKey === `feed-${item.id}-${slideIdx}` ? (
-                            <Loader2 size={17} strokeWidth={1.75} className="animate-spin" />
+                            <Loader2 size={19} strokeWidth={1.85} className="animate-spin" />
                           ) : downloadedKey === `feed-${item.id}-${slideIdx}` ? (
-                            <Check size={18} strokeWidth={1.75} className="text-[#00ba7c]" />
+                            <Check size={20} strokeWidth={2.1} className="text-emerald-400" />
                           ) : (
-                            <Download size={18} strokeWidth={1.75} />
+                            <Download size={20} strokeWidth={1.85} />
                           )}
                         </button>
                       )}
@@ -2666,14 +2673,14 @@ const VaultVerticalFeedModal = ({
                         <button
                           type="button"
                           onClick={() => onCopy(item.id, item.sourceUrl)}
-                          className="inline-flex items-center justify-center w-10 h-10 rounded-full text-[#71767b] hover:text-[#1d9bf0] hover:bg-[#1d9bf0]/10 cursor-pointer transition-colors"
+                          className="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.07] text-zinc-300 hover:text-white cursor-pointer transition-all active:scale-95 shrink-0"
                           aria-label="Salin link"
                           title="Salin link asli"
                         >
                           {copiedId === item.id ? (
-                            <Check size={17} strokeWidth={1.75} className="text-[#00ba7c]" />
+                            <Check size={20} strokeWidth={2.1} className="text-emerald-400" />
                           ) : (
-                            <Link2 size={18} strokeWidth={1.75} />
+                            <Link2 size={20} strokeWidth={1.85} />
                           )}
                         </button>
                       )}
@@ -2681,31 +2688,33 @@ const VaultVerticalFeedModal = ({
                       <button
                         type="button"
                         onClick={() => onEdit(item)}
-                        className="inline-flex items-center justify-center w-10 h-10 rounded-full text-[#71767b] hover:text-[#e7e9ea] hover:bg-white/10 cursor-pointer transition-colors"
+                        className="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.07] text-zinc-300 hover:text-white cursor-pointer transition-all active:scale-95 shrink-0"
                         aria-label="Edit"
                         title="Edit item"
                       >
-                        <Pencil size={17} strokeWidth={1.75} />
+                        <Pencil size={19} strokeWidth={1.85} />
                       </button>
 
                       <button
                         type="button"
                         onClick={() => onDelete(item.id)}
-                        className="inline-flex items-center justify-center w-10 h-10 rounded-full text-[#71767b] hover:text-[#f91880] hover:bg-[#f91880]/10 cursor-pointer transition-colors"
+                        className="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.07] hover:border-rose-500/30 text-zinc-300 hover:text-rose-300 cursor-pointer transition-all active:scale-95 shrink-0"
                         aria-label="Hapus"
                         title="Hapus item"
                       >
-                        <Trash2 size={17} strokeWidth={1.75} />
+                        <Trash2 size={19} strokeWidth={1.85} />
                       </button>
                     </div>
 
-                    <TwoStepLinkButtons
-                      itemId={item.id}
-                      sourceUrl={item.sourceUrl}
-                      armedId={armedLinkId}
-                      onArm={onArmLink}
-                      onDisarm={onDisarmLink}
-                    />
+                    <div className="shrink-0">
+                      <TwoStepLinkButtons
+                        itemId={item.id}
+                        sourceUrl={item.sourceUrl}
+                        armedId={armedLinkId}
+                        onArm={onArmLink}
+                        onDisarm={onDisarmLink}
+                      />
+                    </div>
                   </div>
                 </div>
               </section>
@@ -2722,7 +2731,7 @@ const VaultVerticalFeedModal = ({
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 24 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="hidden lg:flex flex-col w-[380px] xl:w-[420px] h-full shrink-0 border-l border-[#2f3336] bg-black z-30"
+            className="hidden lg:flex flex-col w-[400px] xl:w-[440px] h-full shrink-0 border-l border-white/[0.08] bg-[#0d0d10] z-30"
           >
             <VaultCommentsDrawer
               comments={activePostComments}
@@ -2749,17 +2758,17 @@ const VaultVerticalFeedModal = ({
               exit={{ opacity: 0 }}
               transition={{ duration: 0.16 }}
               onClick={() => setCommentsPanelOpen(false)}
-              className="absolute inset-0 bg-black/65"
+              className="absolute inset-0 bg-black/70 backdrop-blur-sm"
             />
             <motion.div
               initial={{ y: '100%' }}
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
-              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-              className="relative w-full h-[68dvh] max-h-[68dvh] rounded-t-3xl border-t border-[#2f3336] bg-black overflow-hidden flex flex-col"
+              transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+              className="relative w-full h-[74dvh] max-h-[74dvh] rounded-t-[28px] border-t border-white/[0.1] bg-[#0d0d10] overflow-hidden flex flex-col pb-[env(safe-area-inset-bottom)]"
             >
-              <div className="flex justify-center pt-2.5 pb-1 shrink-0">
-                <span className="w-10 h-1 rounded-full bg-zinc-700" />
+              <div className="flex justify-center pt-3 pb-1 shrink-0">
+                <span className="w-11 h-1.5 rounded-full bg-white/20" />
               </div>
               <div className="flex-1 min-h-0">
                 <VaultCommentsDrawer
@@ -2788,21 +2797,21 @@ const VaultVerticalFeedModal = ({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.14 }}
             onClick={() => setPreviewCommentImg(null)}
-            className="fixed inset-0 z-[200040] bg-black/95 flex items-center justify-center p-4 cursor-zoom-out"
+            className="fixed inset-0 z-[200040] bg-black/95 backdrop-blur-md flex items-center justify-center p-4 cursor-zoom-out"
           >
             <button
               type="button"
               onClick={() => setPreviewCommentImg(null)}
               aria-label="Tutup gambar"
-              className="absolute top-4 right-4 w-10 h-10 rounded-full bg-black/70 hover:bg-white/15 flex items-center justify-center text-white cursor-pointer"
+              className="absolute top-[max(1rem,env(safe-area-inset-top))] right-4 w-12 h-12 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white cursor-pointer transition-all active:scale-95"
             >
-              <X size={20} strokeWidth={1.75} />
+              <X size={22} strokeWidth={1.85} />
             </button>
             <img
               src={previewCommentImg}
               alt="Gambar komentar"
               referrerPolicy="no-referrer"
-              className="max-w-full max-h-[90dvh] object-contain rounded-xl"
+              className="max-w-full max-h-[88dvh] object-contain rounded-2xl"
             />
           </motion.div>
         )}
@@ -2847,11 +2856,11 @@ const VaultMasonryCard = memo(function VaultMasonryCard({
 
   return (
     <article
-      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 300px' }}
+      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 320px' }}
       onClick={() => onOpen(item, 0)}
       className="group relative break-inside-avoid cursor-pointer bg-transparent"
     >
-      <div className="rounded-2xl overflow-hidden bg-zinc-950 border border-[#2f3336]/50 transition-colors duration-150 group-hover:border-[#2f3336]">
+      <div className="rounded-[20px] sm:rounded-3xl overflow-hidden bg-zinc-900/80 border border-white/[0.08] transition-[transform,border-color] duration-200 ease-out group-hover:border-white/[0.2] active:scale-[0.99]">
         <VaultMediaCarousel
           media={cardMedia}
           altPrefix={item.title || item.caption || item.accountName || 'Media'}
@@ -2876,15 +2885,15 @@ const VaultMasonryCard = memo(function VaultMasonryCard({
         />
       </div>
       {(item.caption || commentCount > 0) && (
-        <div className="mt-2 px-0.5 space-y-1">
+        <div className="mt-2.5 px-1 space-y-1">
           {item.caption && (
-            <p className="text-[12px] text-[#e7e9ea]/90 leading-relaxed line-clamp-2 whitespace-pre-line break-words">
+            <p className="text-[13px] sm:text-sm text-zinc-200/90 leading-snug line-clamp-2 whitespace-pre-line break-words">
               {item.caption}
             </p>
           )}
           {commentCount > 0 && (
-            <div className="inline-flex items-center gap-1 text-[11px] text-[#71767b]">
-              <MessageCircle size={12} strokeWidth={1.75} />
+            <div className="inline-flex items-center gap-1.5 text-xs text-zinc-500">
+              <MessageCircle size={14} strokeWidth={1.75} />
               <span className="tabular-nums">{commentCount}</span>
             </div>
           )}
@@ -2945,6 +2954,7 @@ export default function SecretLockVault({
   const [isAddOpen, setIsAddOpen] = useState<boolean>(false);
   const [editingItem, setEditingItem] = useState<SecretVaultItem | null>(null);
   const [confirmReset, setConfirmReset] = useState<boolean>(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [armedLinkId, setArmedLinkId] = useState<string | null>(null);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [downloadedKey, setDownloadedKey] = useState<string | null>(null);
@@ -3961,6 +3971,26 @@ export default function SecretLockVault({
     openAddModal(trimmed);
   };
 
+  const handleClipboardPaste = async () => {
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
+        openAddModal('');
+        showToast('Tempel link langsung di kolom input', 'warn');
+        return;
+      }
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!text) {
+        showToast('Clipboard kosong', 'warn');
+        return;
+      }
+      setQuickLinkInput('');
+      openAddModal(text);
+    } catch {
+      openAddModal('');
+      showToast('Izin clipboard ditolak — tempel manual', 'warn');
+    }
+  };
+
   const handleSaveItem = async (e: FormEvent) => {
     e.preventDefault();
     setFormError('');
@@ -4261,31 +4291,40 @@ export default function SecretLockVault({
 
   if (stage === 'loading') {
     return (
-      <div className="fixed inset-0 z-[200000] bg-black text-[#71767b] flex items-center justify-center font-mono text-xs tracking-widest uppercase">
-        Memuat Ruang Terisolasi...
+      <div className="fixed inset-0 z-[200000] bg-[#09090b] bg-[radial-gradient(ellipse_at_top,rgba(255,255,255,0.05),transparent_55%)] text-zinc-300 flex flex-col items-center justify-center gap-4 px-6">
+        <div className="w-16 h-16 rounded-2xl bg-white/[0.06] border border-white/[0.1] flex items-center justify-center shadow-xl">
+          {publicMode ? (
+            <Film size={28} strokeWidth={1.6} className="text-zinc-100 animate-pulse" />
+          ) : (
+            <Lock size={28} strokeWidth={1.6} className="text-zinc-100 animate-pulse" />
+          )}
+        </div>
+        <p className="text-sm font-medium text-zinc-400 tracking-tight">
+          {publicMode ? 'Memuat Video...' : 'Memuat Secret Lock...'}
+        </p>
       </div>
     );
   }
 
   if (stage === 'setup_2fa' || stage === 'verify_2fa') {
     return (
-      <div className="fixed inset-0 z-[200000] bg-black text-[#e7e9ea] flex items-center justify-center p-4 overflow-y-auto">
+      <div className="fixed inset-0 z-[200000] bg-[#09090b] bg-[radial-gradient(ellipse_at_top,rgba(255,255,255,0.06),transparent_60%)] text-zinc-100 flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
         <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-          className="w-full max-w-sm bg-[#0b0b0c] border border-[#2f3336] rounded-2xl p-6 sm:p-7"
+          initial={{ opacity: 0, y: 14, scale: 0.985 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+          className="w-full max-w-[420px] bg-zinc-900/75 backdrop-blur-2xl border border-white/[0.1] rounded-[28px] p-6 sm:p-8 shadow-2xl shadow-black/60"
         >
-          <div className="flex items-center justify-between mb-6">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-full border border-[#2f3336] flex items-center justify-center">
-                <Lock size={16} strokeWidth={1.75} className="text-[#e7e9ea]" />
+          <div className="flex items-center justify-between gap-3 mb-7">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-12 h-12 rounded-2xl bg-white/[0.07] border border-white/[0.1] flex items-center justify-center shrink-0">
+                <Lock size={22} strokeWidth={1.75} className="text-white" />
               </div>
-              <div>
-                <h2 className="text-[15px] font-bold tracking-tight text-[#e7e9ea]">
+              <div className="min-w-0">
+                <h2 className="text-lg font-semibold tracking-tight text-white truncate">
                   Secret Lock
                 </h2>
-                <p className="text-[11px] text-[#71767b]">
+                <p className="text-xs sm:text-[13px] text-zinc-400 mt-0.5 leading-snug">
                   {authMode === 'totp'
                     ? 'Masukkan kode autentikasi aktif'
                     : 'Masukkan kode cadangan sekali pakai'}
@@ -4295,49 +4334,49 @@ export default function SecretLockVault({
             <button
               type="button"
               onClick={() => void handleLogout()}
-              className="w-8 h-8 rounded-full flex items-center justify-center text-[#71767b] hover:text-[#e7e9ea] hover:bg-white/[0.08] transition-colors cursor-pointer"
+              className="w-11 h-11 rounded-2xl flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/[0.08] active:scale-95 transition-all cursor-pointer shrink-0"
               aria-label="Logout"
               title="Logout"
             >
-              <LogOut size={16} strokeWidth={1.75} />
+              <LogOut size={20} strokeWidth={1.75} />
             </button>
           </div>
 
           {statusCheckFailed && authMode === 'totp' && (
-            <div className="mb-4 p-3.5 rounded-xl bg-zinc-900 border border-[#2f3336] text-xs text-zinc-200 leading-relaxed space-y-2">
-              <div className="font-semibold">Status server OTP belum merespons</div>
-              <p className="text-[#a1a7ad]">
+            <div className="mb-5 p-4 rounded-2xl bg-zinc-950/70 border border-white/[0.1] text-xs sm:text-[13px] text-zinc-200 leading-relaxed space-y-2.5">
+              <div className="font-semibold text-white">Status server OTP belum merespons</div>
+              <p className="text-zinc-400">
                 Koneksi ke server verifikasi sedang lambat atau belum siap. Kamu tetap bisa memasukkan kode OTP atau cek ulang.
               </p>
               <button
                 type="button"
                 onClick={() => void handleRecheckStatus()}
                 disabled={isRecheckingStatus}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-white underline underline-offset-2 cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-2 min-h-[40px] px-3.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-xs font-semibold text-white transition-colors cursor-pointer disabled:opacity-50"
               >
-                <RefreshCw size={12} strokeWidth={1.75} className={isRecheckingStatus ? 'animate-spin' : ''} />
+                <RefreshCw size={14} strokeWidth={1.9} className={isRecheckingStatus ? 'animate-spin' : ''} />
                 <span>{isRecheckingStatus ? 'Memeriksa...' : 'Coba cek ulang'}</span>
               </button>
             </div>
           )}
 
           {!statusCheckFailed && !serverOtpConfigured && authMode === 'totp' && (
-            <div className="mb-4 p-3.5 rounded-xl bg-amber-950/35 border border-amber-800/50 text-xs text-amber-200 leading-relaxed space-y-2.5">
-              <div className="font-semibold">
+            <div className="mb-5 p-4 rounded-2xl bg-amber-950/35 border border-amber-500/25 text-xs sm:text-[13px] text-amber-100 leading-relaxed space-y-3">
+              <div className="font-semibold text-amber-200">
                 {secretIsSixDigits
                   ? 'TOTP_SECRET berisi kode 6 digit'
                   : secretInvalidFormat
                   ? 'Format TOTP_SECRET belum valid'
                   : 'TOTP_SECRET belum ada di server deploy ini'}
               </div>
-              <p className="text-amber-200/85">
+              <p className="text-amber-100/80">
                 {secretIsSixDigits
                   ? 'Ganti isi TOTP_SECRET dengan kunci Base32 (32 karakter), bukan kode 6 digit dari Authenticator, lalu Redeploy.'
                   : secretInvalidFormat
                   ? 'Pastikan TOTP_SECRET berisi kunci Base32 minimal 16 karakter (huruf A–Z dan angka 2–7), lalu Redeploy.'
                   : 'Secrets dari Google AI Studio tidak ikut tersalin otomatis ke Vercel/server deploy. Salin nilai TOTP_SECRET yang sama ke Environment Variables di dashboard hosting, lalu Redeploy.'}
               </p>
-              <div className="flex flex-wrap items-center gap-3 pt-0.5">
+              <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
                 {remainingBackupCodes > 0 && (
                   <button
                     type="button"
@@ -4347,7 +4386,7 @@ export default function SecretLockVault({
                       setAuthError('');
                       otpInputRef.current?.focus();
                     }}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-black bg-[#e7e9ea] hover:bg-white px-3 py-1.5 rounded-full cursor-pointer transition-colors"
+                    className="inline-flex items-center gap-1.5 min-h-[40px] text-xs font-semibold text-zinc-950 bg-white hover:bg-zinc-200 px-4 rounded-xl cursor-pointer transition-colors"
                   >
                     <span>Pakai kode cadangan ({remainingBackupCodes})</span>
                   </button>
@@ -4355,9 +4394,9 @@ export default function SecretLockVault({
                 <button
                   type="button"
                   onClick={handleGoToSetupOtp}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-white underline underline-offset-2 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl text-xs font-semibold text-amber-200 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
                 >
-                  <KeyRound size={12} strokeWidth={1.75} />
+                  <KeyRound size={15} strokeWidth={1.75} />
                   <span>Buka /setup-otp</span>
                 </button>
               </div>
@@ -4365,23 +4404,23 @@ export default function SecretLockVault({
           )}
 
           {hasSignificantClockSkew && authMode === 'totp' && (
-            <div className="mb-4 flex items-start gap-2 text-[11px] text-amber-200 bg-amber-950/35 border border-amber-800/40 px-3 py-2 rounded-xl">
-              <AlertCircle size={13} strokeWidth={1.75} className="shrink-0 mt-0.5" />
+            <div className="mb-5 flex items-start gap-2.5 text-xs text-amber-200 bg-amber-950/35 border border-amber-500/25 px-4 py-3 rounded-2xl">
+              <AlertCircle size={16} strokeWidth={1.85} className="shrink-0 mt-0.5" />
               <span>
                 waktu server tidak sinkron — selisih sekitar {Math.round(Math.abs(clockOffsetMs!) / 1000)} detik.
               </span>
             </div>
           )}
 
-          <form onSubmit={handleVerify2fa} autoComplete="off" className="space-y-4">
+          <form onSubmit={handleVerify2fa} autoComplete="off" className="space-y-5">
             <div>
-              <div className="flex items-center justify-between mb-2">
-                <label className="text-[11px] font-medium text-[#71767b]">
+              <div className="flex items-center justify-between mb-2.5 px-0.5">
+                <label className="text-[13px] font-medium text-zinc-300">
                   {authMode === 'totp' ? 'Kode 6 Digit' : 'Kode Cadangan'}
                 </label>
                 {authMode === 'totp' && (
-                  <span className="text-[11px] font-mono tabular-nums text-[#71767b]">
-                    {totpRemainingSec}d
+                  <span className="text-xs font-medium tabular-nums text-zinc-400">
+                    {totpRemainingSec} detik
                   </span>
                 )}
               </div>
@@ -4427,13 +4466,13 @@ export default function SecretLockVault({
                 }}
                 placeholder={authMode === 'totp' ? '000000' : 'XXXX-XXXX'}
                 autoFocus
-                className="w-full bg-black border border-[#2f3336] focus:border-[#e7e9ea] rounded-xl px-4 py-3.5 text-center text-2xl font-mono font-bold tracking-[0.35em] text-[#e7e9ea] placeholder:text-[#2f3336] outline-none transition-colors"
+                className="w-full h-16 sm:h-[72px] bg-zinc-950/80 border border-white/[0.12] focus:border-white/50 focus:ring-4 focus:ring-white/[0.06] rounded-2xl px-4 text-center text-[28px] sm:text-[32px] font-mono font-semibold tracking-[0.38em] text-white placeholder:text-zinc-700 outline-none transition-all"
               />
               {authMode === 'totp' && (
-                <div className="mt-2 h-[2px] w-full bg-[#1d1f22] rounded-full overflow-hidden">
+                <div className="mt-3 h-1 w-full bg-white/[0.08] rounded-full overflow-hidden">
                   <div
-                    className={`h-full transition-[width] duration-700 ease-linear ${
-                      totpRemainingSec <= 5 ? 'bg-amber-400' : 'bg-[#e7e9ea]/60'
+                    className={`h-full rounded-full transition-[width] duration-700 ease-linear ${
+                      totpRemainingSec <= 5 ? 'bg-amber-400' : 'bg-white/70'
                     }`}
                     style={{ width: `${Math.max(0, Math.min(100, (totpRemainingSec / 30) * 100))}%` }}
                   />
@@ -4442,8 +4481,8 @@ export default function SecretLockVault({
             </div>
 
             {authError && (
-              <div className="flex items-start gap-2 text-xs text-red-300 bg-red-950/40 border border-red-900/50 px-3.5 py-2.5 rounded-xl leading-relaxed">
-                <AlertCircle size={14} strokeWidth={1.75} className="shrink-0 mt-0.5" />
+              <div className="flex items-start gap-2.5 text-xs sm:text-[13px] text-rose-200 bg-rose-950/40 border border-rose-500/30 px-4 py-3 rounded-2xl leading-relaxed">
+                <AlertCircle size={16} strokeWidth={1.85} className="shrink-0 mt-0.5 text-rose-300" />
                 <span>{authError}</span>
               </div>
             )}
@@ -4456,12 +4495,13 @@ export default function SecretLockVault({
                   ? !serverOtpConfigured || codeInput.replace(/\D/g, '').length !== 6
                   : codeInput.replace(/[^A-Z0-9]/gi, '').length < 6)
               }
-              className="w-full bg-[#e7e9ea] text-black hover:bg-white disabled:opacity-35 py-3 px-5 rounded-full text-sm font-bold transition-colors cursor-pointer flex items-center justify-center gap-2"
+              className="w-full h-[52px] bg-white text-zinc-950 hover:bg-zinc-200 active:scale-[0.99] disabled:opacity-35 disabled:pointer-events-none px-5 rounded-2xl text-[15px] font-semibold transition-all cursor-pointer flex items-center justify-center gap-2 shadow-lg shadow-black/30"
             >
+              {isVerifying && <Loader2 size={18} className="animate-spin" />}
               <span>{isVerifying ? 'Memverifikasi...' : 'Masuk'}</span>
             </button>
 
-            <div className="flex items-center justify-between pt-1 text-xs text-[#71767b]">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => {
@@ -4471,7 +4511,7 @@ export default function SecretLockVault({
                   setAuthError('');
                   otpInputRef.current?.focus();
                 }}
-                className="hover:text-[#e7e9ea] transition-colors cursor-pointer"
+                className="min-h-[44px] px-2 -ml-2 rounded-xl text-[13px] font-medium text-zinc-400 hover:text-white transition-colors cursor-pointer"
               >
                 {authMode === 'totp'
                   ? `Pakai kode cadangan${remainingBackupCodes > 0 ? ` (${remainingBackupCodes})` : ''}`
@@ -4481,19 +4521,11 @@ export default function SecretLockVault({
               <button
                 type="button"
                 onClick={handleGoToSetupOtp}
-                className="hover:text-[#e7e9ea] transition-colors cursor-pointer"
+                className="min-h-[44px] px-2 -mr-2 rounded-xl text-[13px] font-medium text-zinc-400 hover:text-white transition-colors cursor-pointer"
               >
                 Setup OTP
               </button>
             </div>
-
-            <button
-              type="button"
-              onClick={() => void handleLogout()}
-              className="w-full py-1.5 text-xs font-medium text-[#71767b] hover:text-[#e7e9ea] transition-colors cursor-pointer"
-            >
-              Logout
-            </button>
           </form>
         </motion.div>
       </div>
@@ -4501,11 +4533,11 @@ export default function SecretLockVault({
   }
 
   return (
-    <div className="fixed inset-0 z-[200000] bg-black text-[#e7e9ea] overflow-y-auto">
-      {/* Minimal X-style Top Bar */}
-      <header className="sticky top-0 z-30 bg-black/90 backdrop-blur-md border-b border-[#2f3336]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+    <div className="fixed inset-0 z-[200000] bg-[#09090b] bg-[radial-gradient(ellipse_at_top,rgba(255,255,255,0.045),transparent_55%)] text-zinc-100 overflow-y-auto overflow-x-clip">
+      {/* Modern Frosted Top Bar */}
+      <header className="sticky top-0 z-30 bg-[#09090b]/85 backdrop-blur-2xl border-b border-white/[0.08]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             {publicMode ? (
               <>
                 <button
@@ -4513,34 +4545,43 @@ export default function SecretLockVault({
                   onClick={onExit}
                   title="Kembali ke Beranda"
                   aria-label="Kembali ke Beranda"
-                  className="w-8 h-8 -ml-1 rounded-full hover:bg-white/10 text-[#e7e9ea] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  className="w-11 h-11 -ml-1.5 rounded-2xl hover:bg-white/[0.08] active:scale-95 text-zinc-100 flex items-center justify-center transition-all cursor-pointer shrink-0"
                 >
-                  <ArrowLeft size={17} strokeWidth={1.75} />
+                  <ArrowLeft size={21} strokeWidth={1.85} />
                 </button>
-                <Film size={16} strokeWidth={1.75} className="text-[#e7e9ea] shrink-0" />
-                <h1 className="text-[15px] font-bold tracking-tight truncate">Video</h1>
+                <div className="w-10 h-10 rounded-xl bg-white/[0.06] border border-white/[0.09] flex items-center justify-center shrink-0">
+                  <Film size={19} strokeWidth={1.8} className="text-zinc-100" />
+                </div>
+                <h1 className="text-[17px] sm:text-lg font-semibold tracking-tight text-white truncate">
+                  Video
+                </h1>
               </>
             ) : (
               <>
-                <Lock size={16} strokeWidth={1.75} className="text-[#e7e9ea] shrink-0" />
-                <h1 className="text-[15px] font-bold tracking-tight truncate">Secret Lock</h1>
+                <div className="w-10 h-10 rounded-xl bg-white/[0.06] border border-white/[0.09] flex items-center justify-center shrink-0">
+                  <Lock size={19} strokeWidth={1.8} className="text-zinc-100" />
+                </div>
+                <h1 className="text-[17px] sm:text-lg font-semibold tracking-tight text-white truncate">
+                  Secret Lock
+                </h1>
               </>
             )}
-            <span className="hidden sm:inline text-xs text-[#71767b] tabular-nums">
+            <span className="text-[13px] text-zinc-500 tabular-nums shrink-0">
               · {items.length}
             </span>
             {!publicMode && encryptedAtRest && (
               <span
                 title="Data Secret Lock terenkripsi AES-256-GCM (v2) menggunakan kombinasi username & kata sandi terbaru di backend"
-                className="hidden md:inline-flex items-center gap-1 ml-1 text-[11px] font-medium text-emerald-400/90"
+                className="hidden md:inline-flex items-center gap-1.5 ml-1 text-xs font-medium text-emerald-400/90"
               >
-                <ShieldCheck size={13} strokeWidth={1.75} />
+                <ShieldCheck size={15} strokeWidth={1.85} />
                 <span>Terenkripsi</span>
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          {/* Desktop Action Controls */}
+          <div className="hidden sm:flex items-center gap-2 shrink-0">
             {activeFeedItems.length > 0 && (
               <button
                 type="button"
@@ -4550,9 +4591,9 @@ export default function SecretLockVault({
                 }}
                 title="Mode layar penuh"
                 aria-label="Mode layar penuh"
-                className="w-9 h-9 rounded-full hover:bg-white/10 text-[#e7e9ea] flex items-center justify-center transition-colors cursor-pointer"
+                className="w-11 h-11 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] text-zinc-200 flex items-center justify-center active:scale-95 transition-all cursor-pointer"
               >
-                <Maximize2 size={17} strokeWidth={1.75} />
+                <Maximize2 size={19} strokeWidth={1.8} />
               </button>
             )}
             {!publicMode && (
@@ -4564,91 +4605,134 @@ export default function SecretLockVault({
                       setLegacyRestoreError('');
                       setShowLegacyRestoreModal(true);
                     }}
-                    className="w-9 h-9 rounded-full hover:bg-white/10 text-[#71767b] hover:text-[#e7e9ea] flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-11 h-11 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] text-zinc-300 hover:text-white flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                     title="Pulihkan Arsip Link Lama"
                     aria-label="Pulihkan Arsip Link Lama"
                   >
-                    <History size={16} strokeWidth={1.75} />
+                    <History size={19} strokeWidth={1.8} />
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => void handleGenerateBackupCodes()}
                   disabled={isGeneratingBackupCodes}
-                  className="w-9 h-9 rounded-full hover:bg-white/10 text-[#71767b] hover:text-[#e7e9ea] flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
+                  className="w-11 h-11 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] text-zinc-300 hover:text-white flex items-center justify-center active:scale-95 transition-all cursor-pointer disabled:opacity-50"
                   title="Buat 8 Kode Cadangan"
                   aria-label="Buat 8 Kode Cadangan"
                 >
-                  <KeyRound size={16} strokeWidth={1.75} />
+                  <KeyRound size={19} strokeWidth={1.8} />
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmReset(true)}
-                  className="w-9 h-9 rounded-full hover:bg-[#f91880]/10 text-[#71767b] hover:text-[#f91880] flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-11 h-11 rounded-xl bg-white/[0.04] hover:bg-rose-500/15 border border-white/[0.08] hover:border-rose-500/30 text-zinc-300 hover:text-rose-300 flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   title="Hapus Semua Data Vault"
                   aria-label="Hapus Semua Data Vault"
                 >
-                  <RotateCcw size={16} strokeWidth={1.75} />
+                  <RotateCcw size={19} strokeWidth={1.8} />
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleLogout()}
-                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-[#2f3336] hover:bg-white/10 text-[#e7e9ea] text-xs font-semibold transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 h-11 px-4 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] text-zinc-200 text-sm font-medium active:scale-95 transition-all cursor-pointer"
                   title="Logout"
                   aria-label="Logout"
                 >
-                  <LogOut size={14} strokeWidth={1.75} />
-                  <span className="hidden sm:inline">Logout</span>
+                  <LogOut size={17} strokeWidth={1.8} />
+                  <span>Logout</span>
                 </button>
               </>
             )}
             <button
               type="button"
               onClick={() => openAddModal('')}
-              className="ml-1 inline-flex items-center gap-1.5 bg-[#e7e9ea] text-black hover:bg-white h-8 px-3.5 rounded-full text-xs font-bold transition-colors cursor-pointer"
+              className="ml-1 inline-flex items-center gap-2 bg-white text-zinc-950 hover:bg-zinc-200 active:scale-95 h-11 px-5 rounded-xl text-sm font-semibold transition-all cursor-pointer shadow-sm"
             >
-              <Plus size={15} strokeWidth={2} />
-              <span className="hidden sm:inline">Tambah</span>
+              <Plus size={19} strokeWidth={2.2} />
+              <span>Tambah</span>
             </button>
+          </div>
+
+          {/* Mobile Compact Header Actions */}
+          <div className="flex sm:hidden items-center gap-1.5 shrink-0">
+            {activeFeedItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLightboxSlideIndex(0);
+                  setActiveItem(activeFeedItems[0]);
+                }}
+                title="Mode layar penuh"
+                aria-label="Mode layar penuh"
+                className="w-11 h-11 rounded-2xl bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-zinc-100 flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+              >
+                <Maximize2 size={20} strokeWidth={1.85} />
+              </button>
+            )}
+            {!publicMode && (
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                title="Menu lainnya"
+                aria-label="Menu lainnya"
+                className="w-11 h-11 rounded-2xl bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-zinc-100 flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+              >
+                <MoreHorizontal size={22} strokeWidth={2} />
+              </button>
+            )}
           </div>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-5">
-        {/* Clean X-style quick link composer */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-28 sm:pb-12 space-y-5 sm:space-y-6">
+        {/* Unified Quick Link Composer */}
         <form
           onSubmit={handleQuickBarSubmit}
           autoComplete="off"
-          className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
+          className="rounded-2xl bg-zinc-900/70 backdrop-blur-xl border border-white/[0.09] focus-within:border-white/30 p-2 sm:p-2.5 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 transition-colors shadow-lg shadow-black/25"
         >
-          <input
-            type="url"
-            value={quickLinkInput}
-            onChange={(e) => setQuickLinkInput(e.target.value)}
-            onPaste={(e) => {
-              const pasted = e.clipboardData?.getData('text')?.trim();
-              if (pasted) {
-                e.preventDefault();
-                openAddModal(pasted);
-              }
-            }}
-            placeholder="Tempel link Instagram, Threads, atau X..."
-            className="flex-1 min-w-0 bg-[#0a0a0a] border border-[#2f3336] focus:border-[#1d9bf0] rounded-full px-4 py-2.5 text-[13px] text-[#e7e9ea] placeholder-[#71767b] outline-none transition-colors"
-          />
-          <button
-            type="submit"
-            className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full bg-[#1d9bf0] hover:bg-[#1a8cd8] text-white text-[13px] font-semibold transition-colors cursor-pointer shrink-0"
-          >
-            <Plus size={15} strokeWidth={2} />
-            <span>Ambil</span>
-          </button>
+          <div className="flex-1 min-w-0 flex items-center gap-3 pl-2.5 pr-1">
+            <Link2 size={20} strokeWidth={1.8} className="text-zinc-400 shrink-0" />
+            <input
+              type="url"
+              value={quickLinkInput}
+              onChange={(e) => setQuickLinkInput(e.target.value)}
+              onPaste={(e) => {
+                const pasted = e.clipboardData?.getData('text')?.trim();
+                if (pasted) {
+                  e.preventDefault();
+                  openAddModal(pasted);
+                }
+              }}
+              placeholder="Tempel link Instagram, Threads, atau X..."
+              className="flex-1 min-w-0 h-12 bg-transparent text-base sm:text-[15px] text-white placeholder:text-zinc-500 outline-none"
+            />
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleClipboardPaste()}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 h-12 px-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-zinc-200 text-sm font-medium active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <ClipboardPaste size={18} strokeWidth={1.85} />
+              <span>Tempel</span>
+            </button>
+            <button
+              type="submit"
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 h-12 px-6 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-[15px] font-semibold active:scale-[0.98] transition-all cursor-pointer shadow-sm"
+            >
+              <Plus size={19} strokeWidth={2.2} />
+              <span>Ambil</span>
+            </button>
+          </div>
         </form>
 
-        {/* X-style Underline Tabs & Search */}
-        <div className="space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#2f3336]">
-            <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {/* Controls: Segmented Tabs (Desktop), Search & Filters */}
+        <div className="space-y-3.5">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            {/* Desktop Segmented Tab Switcher */}
+            <div className="hidden sm:inline-flex items-center p-1 rounded-2xl bg-zinc-900/75 border border-white/[0.08] gap-1 self-start">
               {(
                 [
                   {
@@ -4667,43 +4751,60 @@ export default function SecretLockVault({
                     key={tab.id}
                     type="button"
                     onClick={() => setMediaTypeFilter(tab.id)}
-                    className={`relative px-4 py-3 text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                      active ? 'text-[#e7e9ea] font-bold' : 'text-[#71767b] hover:text-[#e7e9ea] hover:bg-white/[0.04]'
+                    className={`relative h-11 px-5 rounded-xl text-sm font-medium whitespace-nowrap transition-colors cursor-pointer flex items-center gap-2 ${
+                      active ? 'text-zinc-950 font-semibold' : 'text-zinc-400 hover:text-white'
                     }`}
                   >
-                    <span>
-                      {tab.label}{' '}
-                      <span className={`tabular-nums text-[12px] ${active ? 'text-[#71767b] font-normal' : 'text-[#71767b]/80'}`}>
-                        {tab.count}
-                      </span>
-                    </span>
                     {active && (
                       <motion.span
                         layoutId={publicMode ? 'public-video-tab-indicator' : 'secret-vault-tab-indicator'}
-                        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                        className="absolute bottom-0 left-3 right-3 h-[3px] rounded-full bg-[#1d9bf0]"
+                        transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                        className="absolute inset-0 rounded-xl bg-white shadow-sm"
                       />
                     )}
+                    <span className="relative z-10">{tab.label}</span>
+                    <span
+                      className={`relative z-10 tabular-nums text-xs ${
+                        active ? 'text-zinc-600' : 'text-zinc-500'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
                   </button>
                 );
               })}
             </div>
 
-            <div className="relative w-full sm:w-64 pb-2.5 sm:pb-1.5">
-              <Search size={15} strokeWidth={1.75} className="absolute left-3.5 top-1/2 -translate-y-1/2 -mt-0.5 text-[#71767b]" />
+            {/* Search Bar */}
+            <div className="relative w-full md:w-80">
+              <Search
+                size={19}
+                strokeWidth={1.8}
+                className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none"
+              />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Cari caption, akun..."
-                className="w-full bg-[#0a0a0a] border border-[#2f3336] focus:border-[#1d9bf0] rounded-full pl-9 pr-3 py-1.5 text-[12px] text-[#e7e9ea] placeholder-[#71767b] outline-none transition-colors"
+                className="w-full h-12 bg-zinc-900/60 border border-white/[0.08] focus:border-white/30 rounded-2xl pl-11 pr-11 text-base sm:text-[15px] text-white placeholder:text-zinc-500 outline-none transition-colors"
               />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm('')}
+                  aria-label="Hapus pencarian"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-xl text-zinc-400 hover:text-white hover:bg-white/[0.08] flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <X size={17} strokeWidth={2} />
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Platform Separation Tabs (Secret Lock mode: Instagram, X, Threads, Website) */}
+          {/* Platform Filter Rail (Secret Lock mode) */}
           {!publicMode && (
-            <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pb-0.5">
+            <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden -mx-4 px-4 sm:mx-0 sm:px-0 py-0.5">
               {(
                 [
                   { id: 'all' as const, label: 'Semua Platform', count: platformCounts.all },
@@ -4719,15 +4820,15 @@ export default function SecretLockVault({
                     key={pt.id}
                     type="button"
                     onClick={() => setPlatformFilter(pt.id)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-2 h-11 px-4 rounded-xl text-sm font-medium whitespace-nowrap border active:scale-[0.98] transition-all cursor-pointer shrink-0 ${
                       active
-                        ? 'bg-[#e7e9ea] text-black border-[#e7e9ea] font-bold'
-                        : 'bg-[#0a0a0a] text-[#a1a7ad] border-[#2f3336] hover:text-[#e7e9ea] hover:border-[#4b5156]'
+                        ? 'bg-white/[0.14] text-white border-white/25 font-semibold'
+                        : 'bg-zinc-900/50 text-zinc-400 border-white/[0.07] hover:text-zinc-100 hover:border-white/[0.16]'
                     }`}
                   >
-                    {pt.id !== 'all' && <PlatformMarkIcon platform={pt.id} size={12} />}
+                    {pt.id !== 'all' && <PlatformMarkIcon platform={pt.id} size={16} />}
                     <span>{pt.label}</span>
-                    <span className={`tabular-nums text-[11px] ${active ? 'text-black/70' : 'text-[#71767b]'}`}>
+                    <span className={`tabular-nums text-xs ${active ? 'text-zinc-300' : 'text-zinc-500'}`}>
                       {pt.count}
                     </span>
                   </button>
@@ -4736,15 +4837,16 @@ export default function SecretLockVault({
             </div>
           )}
 
+          {/* Category Row */}
           {availableCategories.length > 0 && (
-            <div className="flex items-center gap-4 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pb-1">
+            <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden -mx-4 px-4 sm:mx-0 sm:px-0">
               <button
                 type="button"
                 onClick={() => setCategoryFilter('all')}
-                className={`text-xs whitespace-nowrap transition-colors cursor-pointer ${
+                className={`h-10 px-3.5 rounded-xl text-[13px] whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
                   categoryFilter === 'all'
-                    ? 'text-[#e7e9ea] font-semibold'
-                    : 'text-[#71767b] hover:text-[#e7e9ea]'
+                    ? 'bg-white/[0.1] text-white font-semibold'
+                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.05]'
                 }`}
               >
                 Semua Kategori
@@ -4754,10 +4856,10 @@ export default function SecretLockVault({
                   key={cat}
                   type="button"
                   onClick={() => setCategoryFilter(cat)}
-                  className={`text-xs whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`h-10 px-3.5 rounded-xl text-[13px] whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
                     categoryFilter === cat
-                      ? 'text-[#1d9bf0] font-semibold'
-                      : 'text-[#71767b] hover:text-[#e7e9ea]'
+                      ? 'bg-white text-zinc-950 font-semibold'
+                      : 'text-zinc-400 hover:text-white hover:bg-white/[0.05]'
                   }`}
                 >
                   #{cat}
@@ -4769,8 +4871,19 @@ export default function SecretLockVault({
 
         {/* Separated Video, Image & Failed Masonry Sections */}
         {activeFeedItems.length === 0 ? (
-          <div className="py-20 text-center border border-[#2f3336] rounded-3xl px-4 bg-[#050505]">
-            <p className="text-sm font-medium text-[#e7e9ea]">
+          <div className="py-20 sm:py-24 text-center border border-white/[0.08] rounded-[28px] px-6 bg-zinc-900/35">
+            <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-white/[0.06] border border-white/[0.09] flex items-center justify-center text-zinc-300">
+              {mediaTypeFilter === 'video' ? (
+                <Film size={26} strokeWidth={1.6} />
+              ) : mediaTypeFilter === 'image' ? (
+                <ImageIcon size={26} strokeWidth={1.6} />
+              ) : mediaTypeFilter === 'failed' ? (
+                <ExternalLink size={26} strokeWidth={1.6} />
+              ) : (
+                <LayoutGrid size={26} strokeWidth={1.6} />
+              )}
+            </div>
+            <p className="text-base font-semibold text-white">
               {items.length === 0
                 ? 'Belum ada media tersimpan'
                 : mediaTypeFilter === 'video'
@@ -4781,43 +4894,43 @@ export default function SecretLockVault({
                 ? 'Tidak ada video yang gagal diputar'
                 : 'Tidak ada hasil yang cocok'}
             </p>
-            <p className="text-xs text-[#71767b] mt-1 mb-5">
+            <p className="text-sm text-zinc-400 mt-1.5 mb-6 max-w-md mx-auto leading-relaxed">
               {mediaTypeFilter === 'failed'
                 ? 'Video yang tidak dapat diputar langsung akan dipindahkan ke sini secara otomatis.'
                 : 'Tempel link dari Instagram, Threads, atau X — atau unggah media manual.'}
             </p>
             {items.length === 0 && (
-              <div className="flex flex-wrap items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => openAddModal('')}
-                  className="inline-flex items-center gap-1.5 bg-[#e7e9ea] text-black hover:bg-white px-4 py-2 rounded-full text-xs font-bold transition-colors cursor-pointer"
-                >
-                  <Plus size={14} strokeWidth={2} />
-                  <span>Tambah Media Pertama</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => openAddModal('')}
+                className="inline-flex items-center gap-2 bg-white text-zinc-950 hover:bg-zinc-200 active:scale-95 h-12 px-6 rounded-2xl text-[15px] font-semibold transition-all cursor-pointer shadow-sm"
+              >
+                <Plus size={19} strokeWidth={2.2} />
+                <span>Tambah Media Pertama</span>
+              </button>
             )}
           </div>
         ) : !publicMode && platformFilter === 'all' ? (
-          <div className="space-y-10">
+          <div className="space-y-10 sm:space-y-12">
             {groupedByPlatform.map((group) => (
-              <section key={`plat-${group.platform}`} className="space-y-3">
-                <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#2f3336]">
-                  <div className="flex items-center gap-2 text-[#e7e9ea]">
-                    <PlatformMarkIcon platform={group.platform} size={15} />
-                    <h2 className="text-sm font-semibold">{group.label}</h2>
-                    <span className="text-xs text-[#71767b] tabular-nums">{group.items.length}</span>
+              <section key={`plat-${group.platform}`} className="space-y-4">
+                <div className="flex items-center justify-between gap-3 pb-2.5 border-b border-white/[0.08]">
+                  <div className="flex items-center gap-2.5 text-white min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-white/[0.06] border border-white/[0.08] flex items-center justify-center shrink-0">
+                      <PlatformMarkIcon platform={group.platform} size={18} />
+                    </div>
+                    <h2 className="text-base font-semibold tracking-tight truncate">{group.label}</h2>
+                    <span className="text-sm text-zinc-500 tabular-nums">· {group.items.length}</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setPlatformFilter(group.platform)}
-                    className="text-xs text-[#71767b] hover:text-[#1d9bf0] transition-colors cursor-pointer"
+                    className="min-h-[40px] px-3 -mr-2 rounded-xl text-[13px] font-medium text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0"
                   >
                     Lihat semua
                   </button>
                 </div>
-                <div className="columns-2 sm:columns-3 lg:columns-4 gap-3 sm:gap-4 space-y-4">
+                <div className="columns-2 sm:columns-3 lg:columns-4 gap-3.5 sm:gap-4 space-y-3.5 sm:space-y-4">
                   {group.items.map((item) => {
                     const hasVideo = getVaultItemMedia(item).some((m) => m.type === 'video');
                     return (
@@ -4844,15 +4957,17 @@ export default function SecretLockVault({
             ))}
           </div>
         ) : (
-          <div className="space-y-9">
+          <div className="space-y-10 sm:space-y-12">
             {(mediaTypeFilter === 'all' || mediaTypeFilter === 'video') && videoDisplayItems.length > 0 && (
-              <section className="space-y-3">
-                <div className="flex items-center gap-2 text-[#e7e9ea]">
-                  <Film size={15} strokeWidth={1.75} className="text-[#71767b]" />
-                  <h2 className="text-sm font-semibold">Video</h2>
-                  <span className="text-xs text-[#71767b] tabular-nums">{videoDisplayItems.length}</span>
+              <section className="space-y-4">
+                <div className="flex items-center gap-2.5 text-white pb-2.5 border-b border-white/[0.08]">
+                  <div className="w-9 h-9 rounded-xl bg-white/[0.06] border border-white/[0.08] flex items-center justify-center shrink-0">
+                    <Film size={18} strokeWidth={1.8} className="text-zinc-200" />
+                  </div>
+                  <h2 className="text-base font-semibold tracking-tight">Video</h2>
+                  <span className="text-sm text-zinc-500 tabular-nums">· {videoDisplayItems.length}</span>
                 </div>
-                <div className="columns-2 sm:columns-3 lg:columns-4 gap-3 sm:gap-4 space-y-4">
+                <div className="columns-2 sm:columns-3 lg:columns-4 gap-3.5 sm:gap-4 space-y-3.5 sm:space-y-4">
                   {videoDisplayItems.map((item) => (
                     <VaultMasonryCard
                       key={`vid-${item.id}`}
@@ -4876,13 +4991,15 @@ export default function SecretLockVault({
             )}
 
             {(mediaTypeFilter === 'all' || mediaTypeFilter === 'image') && imageDisplayItems.length > 0 && (
-              <section className="space-y-3">
-                <div className="flex items-center gap-2 text-[#e7e9ea]">
-                  <ImageIcon size={15} strokeWidth={1.75} className="text-[#71767b]" />
-                  <h2 className="text-sm font-semibold">Gambar</h2>
-                  <span className="text-xs text-[#71767b] tabular-nums">{imageDisplayItems.length}</span>
+              <section className="space-y-4">
+                <div className="flex items-center gap-2.5 text-white pb-2.5 border-b border-white/[0.08]">
+                  <div className="w-9 h-9 rounded-xl bg-white/[0.06] border border-white/[0.08] flex items-center justify-center shrink-0">
+                    <ImageIcon size={18} strokeWidth={1.8} className="text-zinc-200" />
+                  </div>
+                  <h2 className="text-base font-semibold tracking-tight">Gambar</h2>
+                  <span className="text-sm text-zinc-500 tabular-nums">· {imageDisplayItems.length}</span>
                 </div>
-                <div className="columns-2 sm:columns-3 lg:columns-4 gap-3 sm:gap-4 space-y-4">
+                <div className="columns-2 sm:columns-3 lg:columns-4 gap-3.5 sm:gap-4 space-y-3.5 sm:space-y-4">
                   {imageDisplayItems.map((item) => (
                     <VaultMasonryCard
                       key={`img-${item.id}`}
@@ -4906,13 +5023,15 @@ export default function SecretLockVault({
             )}
 
             {(mediaTypeFilter === 'all' || mediaTypeFilter === 'failed') && failedDisplayItems.length > 0 && (
-              <section className="space-y-3">
-                <div className="flex items-center gap-2 text-[#e7e9ea]">
-                  <ExternalLink size={15} strokeWidth={1.75} className="text-[#71767b]" />
-                  <h2 className="text-sm font-semibold">Failed</h2>
-                  <span className="text-xs text-[#71767b] tabular-nums">{failedDisplayItems.length}</span>
+              <section className="space-y-4">
+                <div className="flex items-center gap-2.5 text-white pb-2.5 border-b border-white/[0.08]">
+                  <div className="w-9 h-9 rounded-xl bg-white/[0.06] border border-white/[0.08] flex items-center justify-center shrink-0">
+                    <ExternalLink size={18} strokeWidth={1.8} className="text-zinc-200" />
+                  </div>
+                  <h2 className="text-base font-semibold tracking-tight">Failed</h2>
+                  <span className="text-sm text-zinc-500 tabular-nums">· {failedDisplayItems.length}</span>
                 </div>
-                <div className="columns-2 sm:columns-3 lg:columns-4 gap-3 sm:gap-4 space-y-4">
+                <div className="columns-2 sm:columns-3 lg:columns-4 gap-3.5 sm:gap-4 space-y-3.5 sm:space-y-4">
                   {failedDisplayItems.map((item) => (
                     <VaultMasonryCard
                       key={`fail-${item.id}`}
@@ -4938,37 +5057,209 @@ export default function SecretLockVault({
         )}
       </main>
 
-      {/* Add / Edit Modal */}
+      {/* Mobile Floating Bottom Thumb Dock */}
+      <nav
+        aria-label="Navigasi media"
+        className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-[#09090b]/90 backdrop-blur-2xl border-t border-white/[0.09] px-2 pt-2 pb-[max(0.625rem,env(safe-area-inset-bottom))]"
+      >
+        <div className="flex items-center justify-between gap-1 max-w-md mx-auto">
+          {(
+            [
+              {
+                id: 'all' as const,
+                label: 'Semua',
+                Icon: LayoutGrid,
+                count: videoDisplayItems.length + imageDisplayItems.length + failedDisplayItems.length,
+              },
+              { id: 'video' as const, label: 'Video', Icon: Film, count: videoDisplayItems.length },
+              { id: 'image' as const, label: 'Gambar', Icon: ImageIcon, count: imageDisplayItems.length },
+              { id: 'failed' as const, label: 'Failed', Icon: ExternalLink, count: failedDisplayItems.length },
+            ] as const
+          ).map((tab) => {
+            const active = mediaTypeFilter === tab.id;
+            const TabIcon = tab.Icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setMediaTypeFilter(tab.id)}
+                className={`flex-1 min-h-[52px] rounded-2xl flex flex-col items-center justify-center gap-1 active:scale-95 transition-all cursor-pointer ${
+                  active ? 'bg-white/[0.12] text-white' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <div className="relative flex items-center justify-center">
+                  <TabIcon size={21} strokeWidth={active ? 2.1 : 1.75} />
+                  {tab.count > 0 && tab.id === 'failed' && (
+                    <span className="absolute -top-0.5 -right-1.5 w-2 h-2 rounded-full bg-amber-400" />
+                  )}
+                </div>
+                <span className={`text-[11px] leading-none tracking-tight ${active ? 'font-semibold' : 'font-medium'}`}>
+                  {tab.label}
+                </span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => openAddModal('')}
+            aria-label="Tambah media"
+            className="ml-1 w-12 h-12 rounded-2xl bg-white text-zinc-950 flex items-center justify-center shrink-0 active:scale-95 transition-transform cursor-pointer shadow-lg shadow-black/40"
+          >
+            <Plus size={24} strokeWidth={2.4} />
+          </button>
+        </div>
+      </nav>
+
+      {/* Mobile Actions Bottom Sheet */}
       <AnimatePresence>
-        {isAddOpen && (
-          <div
-            onClick={() => setIsAddOpen(false)}
-            className="fixed inset-0 z-[200010] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        {!publicMode && mobileMenuOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={() => setMobileMenuOpen(false)}
+            className="sm:hidden fixed inset-0 z-[200015] bg-black/75 backdrop-blur-sm flex items-end justify-center"
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', damping: 32, stiffness: 360 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg bg-zinc-900 border border-zinc-800 rounded-3xl p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto"
+              className="w-full bg-[#111114]/98 backdrop-blur-2xl border-t border-white/[0.1] rounded-t-[28px] px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-2 shadow-2xl"
             >
-              <div className="flex items-center justify-between mb-5">
-                <h3 className="text-base font-bold">
+              <div className="w-10 h-1 rounded-full bg-white/20 mx-auto mb-3" />
+              <div className="flex items-center justify-between px-2 pb-2">
+                <span className="text-base font-semibold text-white">Opsi Secret Lock</span>
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label="Tutup menu"
+                  className="w-10 h-10 rounded-2xl bg-white/[0.06] text-zinc-300 flex items-center justify-center active:scale-95 cursor-pointer"
+                >
+                  <X size={20} strokeWidth={2} />
+                </button>
+              </div>
+
+              {activeFeedItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setLightboxSlideIndex(0);
+                    setActiveItem(activeFeedItems[0]);
+                  }}
+                  className="w-full h-14 px-3 rounded-2xl bg-white/[0.04] active:bg-white/[0.1] flex items-center gap-3.5 text-left text-[15px] font-medium text-white transition-colors cursor-pointer"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-white/[0.07] flex items-center justify-center shrink-0">
+                    <Maximize2 size={19} strokeWidth={1.85} />
+                  </div>
+                  <span>Mode Layar Penuh</span>
+                </button>
+              )}
+
+              {legacyVaultMeta && (legacyVaultMeta.hasLegacyVault || legacyVaultMeta.hasLocalBlob) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setLegacyRestoreError('');
+                    setShowLegacyRestoreModal(true);
+                  }}
+                  className="w-full h-14 px-3 rounded-2xl bg-white/[0.04] active:bg-white/[0.1] flex items-center gap-3.5 text-left text-[15px] font-medium text-white transition-colors cursor-pointer"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-white/[0.07] flex items-center justify-center shrink-0">
+                    <History size={19} strokeWidth={1.85} />
+                  </div>
+                  <span>Pulihkan Arsip Lama</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  void handleGenerateBackupCodes();
+                }}
+                disabled={isGeneratingBackupCodes}
+                className="w-full h-14 px-3 rounded-2xl bg-white/[0.04] active:bg-white/[0.1] disabled:opacity-50 flex items-center gap-3.5 text-left text-[15px] font-medium text-white transition-colors cursor-pointer"
+              >
+                <div className="w-10 h-10 rounded-xl bg-white/[0.07] flex items-center justify-center shrink-0">
+                  <KeyRound size={19} strokeWidth={1.85} />
+                </div>
+                <span>Buat 8 Kode Cadangan</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setConfirmReset(true);
+                }}
+                className="w-full h-14 px-3 rounded-2xl bg-rose-500/[0.08] active:bg-rose-500/[0.18] flex items-center gap-3.5 text-left text-[15px] font-medium text-rose-300 transition-colors cursor-pointer"
+              >
+                <div className="w-10 h-10 rounded-xl bg-rose-500/[0.14] flex items-center justify-center shrink-0">
+                  <RotateCcw size={19} strokeWidth={1.85} />
+                </div>
+                <span>Hapus Semua Data Vault</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  void handleLogout();
+                }}
+                className="w-full h-14 px-3 rounded-2xl bg-white/[0.06] active:bg-white/[0.12] flex items-center gap-3.5 text-left text-[15px] font-semibold text-white transition-colors cursor-pointer"
+              >
+                <div className="w-10 h-10 rounded-xl bg-white/[0.08] flex items-center justify-center shrink-0">
+                  <LogOut size={19} strokeWidth={1.85} />
+                </div>
+                <span>Logout</span>
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Add / Edit Modal (Bottom sheet on mobile, centered card on desktop) */}
+      <AnimatePresence>
+        {isAddOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => setIsAddOpen(false)}
+            className="fixed inset-0 z-[200010] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 28, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 28, scale: 0.985 }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg bg-[#101013] border-t sm:border border-white/[0.1] rounded-t-[28px] sm:rounded-[28px] p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl max-h-[92dvh] overflow-y-auto"
+            >
+              <div className="sm:hidden w-10 h-1 rounded-full bg-white/20 mx-auto mb-3.5" />
+              <div className="flex items-center justify-between gap-3 mb-5">
+                <h3 className="text-lg font-semibold tracking-tight text-white">
                   {editingItem ? 'Edit Media Tersimpan' : 'Tempel Link Postingan'}
                 </h3>
                 <button
                   type="button"
                   onClick={() => setIsAddOpen(false)}
-                  className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
+                  className="w-11 h-11 -mr-1.5 rounded-2xl text-zinc-400 hover:text-white hover:bg-white/[0.08] flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                   aria-label="Tutup"
                 >
-                  <X size={18} />
+                  <X size={21} strokeWidth={2} />
                 </button>
               </div>
 
               <form onSubmit={handleSaveItem} autoComplete="off" className="space-y-4">
                 <div>
-                  <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  <label className="block text-[13px] font-medium text-zinc-300 mb-2">
                     Link Postingan (Instagram, Threads, Twitter/X)
                   </label>
                   <div className="flex items-center gap-2">
@@ -4979,7 +5270,7 @@ export default function SecretLockVault({
                       onPaste={handlePrimaryUrlPaste}
                       placeholder="https://www.instagram.com/p/..."
                       autoFocus
-                      className="flex-1 min-w-0 bg-zinc-950 border border-zinc-700 focus:border-white rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder-zinc-500 outline-none"
+                      className="flex-1 min-w-0 min-h-[48px] bg-zinc-950/90 border border-white/[0.12] focus:border-white/45 rounded-2xl px-4 text-base sm:text-[15px] text-white placeholder:text-zinc-500 outline-none transition-colors"
                     />
                     {primaryUrlInput.trim() && (
                       <button
@@ -4988,24 +5279,24 @@ export default function SecretLockVault({
                         disabled={isExtracting}
                         title="Ambil ulang media dari link"
                         aria-label="Ambil ulang media dari link"
-                        className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-700 hover:border-white text-zinc-300 hover:text-white disabled:opacity-50 transition-colors cursor-pointer shrink-0"
+                        className="w-12 h-12 rounded-2xl bg-white/[0.06] border border-white/[0.1] hover:bg-white/[0.12] text-zinc-200 hover:text-white disabled:opacity-50 flex items-center justify-center transition-all cursor-pointer shrink-0"
                       >
-                        <RefreshCw size={15} className={isExtracting ? 'animate-spin' : ''} />
+                        <RefreshCw size={18} className={isExtracting ? 'animate-spin' : ''} />
                       </button>
                     )}
                   </div>
-                  <p className="text-[11px] text-zinc-500 mt-1.5">
+                  <p className="text-xs text-zinc-500 mt-2 leading-relaxed">
                     Hanya gambar/video murni yang diambil — tanpa header akun, caption, atau layout media sosial.
                   </p>
                 </div>
 
                 {/* Pure Media Preview */}
                 {(isExtracting || previewMedia.length > 0 || extractError) && (
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
                     {isExtracting ? (
-                      <div className="rounded-2xl bg-zinc-950 py-10 px-4 flex flex-col items-center justify-center gap-2.5 text-center">
-                        <Loader2 size={22} className="animate-spin text-zinc-200" />
-                        <span className="text-xs text-zinc-300">
+                      <div className="rounded-2xl bg-zinc-950/80 border border-white/[0.07] py-12 px-4 flex flex-col items-center justify-center gap-3 text-center">
+                        <Loader2 size={26} className="animate-spin text-zinc-200" />
+                        <span className="text-sm text-zinc-300">
                           Mengambil media dari postingan...
                         </span>
                       </div>
@@ -5026,8 +5317,8 @@ export default function SecretLockVault({
                     ) : null}
 
                     {extractError && !isExtracting && (
-                      <div className="flex items-start gap-2 px-3.5 py-3 rounded-xl border border-amber-500/30 bg-amber-950/30 text-[11px] text-amber-200 leading-relaxed">
-                        <AlertCircle size={14} className="shrink-0 mt-0.5 text-amber-400" />
+                      <div className="flex items-start gap-2.5 px-4 py-3.5 rounded-2xl border border-amber-500/30 bg-amber-950/30 text-xs sm:text-[13px] text-amber-200 leading-relaxed">
+                        <AlertCircle size={17} className="shrink-0 mt-0.5 text-amber-400" />
                         <span>{extractError}</span>
                       </div>
                     )}
@@ -5035,7 +5326,7 @@ export default function SecretLockVault({
                 )}
 
                 {/* Manual Upload (Image & Video) / Direct .mp4 URL Fallback */}
-                <div className="space-y-2.5 pt-1">
+                <div className="space-y-3 pt-1">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -5052,7 +5343,7 @@ export default function SecretLockVault({
                     onChange={(e) => void handleManualVideoUpload(e)}
                     className="hidden"
                   />
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => {
@@ -5060,14 +5351,14 @@ export default function SecretLockVault({
                         fileInputRef.current?.click();
                       }}
                       disabled={isUploadingManual || isUploadingVideo}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-xs font-medium text-zinc-100 transition-colors cursor-pointer"
+                      className="inline-flex items-center justify-center gap-2 min-h-[46px] px-4 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] disabled:opacity-50 text-sm font-medium text-zinc-100 active:scale-[0.98] transition-all cursor-pointer"
                     >
                       {isUploadingManual ? (
-                        <Loader2 size={13} className="animate-spin" />
+                        <Loader2 size={17} className="animate-spin" />
                       ) : (
-                        <Upload size={13} />
+                        <Upload size={17} />
                       )}
-                      <span>Unggah Gambar / Screenshot</span>
+                      <span>Unggah Gambar</span>
                     </button>
                     <button
                       type="button"
@@ -5076,25 +5367,25 @@ export default function SecretLockVault({
                         videoFileInputRef.current?.click();
                       }}
                       disabled={isUploadingManual || isUploadingVideo}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-xs font-medium text-zinc-100 transition-colors cursor-pointer"
+                      className="inline-flex items-center justify-center gap-2 min-h-[46px] px-4 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] disabled:opacity-50 text-sm font-medium text-zinc-100 active:scale-[0.98] transition-all cursor-pointer"
                     >
                       {isUploadingVideo ? (
-                        <Loader2 size={13} className="animate-spin" />
+                        <Loader2 size={17} className="animate-spin" />
                       ) : (
-                        <Film size={13} />
+                        <Film size={17} />
                       )}
-                      <span>Unggah video manual</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowManualOptions((v) => !v)}
-                      className="text-[11px] font-medium text-zinc-400 hover:text-white underline underline-offset-2 cursor-pointer"
-                    >
-                      {showManualOptions
-                        ? 'Sembunyikan URL manual'
-                        : 'Tempel link video langsung (.mp4)'}
+                      <span>Unggah Video</span>
                     </button>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowManualOptions((v) => !v)}
+                    className="min-h-[38px] text-xs font-medium text-zinc-400 hover:text-white transition-colors cursor-pointer"
+                  >
+                    {showManualOptions
+                      ? 'Sembunyikan URL manual'
+                      : 'Tempel link video langsung (.mp4)'}
+                  </button>
 
                   {showManualOptions && (
                     <textarea
@@ -5102,40 +5393,40 @@ export default function SecretLockVault({
                       value={manualImageUrlsInput}
                       onChange={(e) => setManualImageUrlsInput(e.target.value)}
                       placeholder={'Tempel URL video (.mp4 / .m3u8) atau gambar langsung (satu per baris):\nhttps://.../video.mp4'}
-                      className="w-full bg-zinc-950 border border-zinc-700 focus:border-white rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-zinc-500 outline-none resize-none font-mono"
+                      className="w-full bg-zinc-950/90 border border-white/[0.12] focus:border-white/45 rounded-2xl px-4 py-3 text-sm text-white placeholder:text-zinc-500 outline-none resize-none font-mono"
                     />
                   )}
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-                    Nama Akun Media Sosial <span className="text-zinc-500">(terisi otomatis)</span>
+                  <label className="block text-[13px] font-medium text-zinc-300 mb-1.5">
+                    Nama Akun Media Sosial <span className="text-zinc-500">(otomatis)</span>
                   </label>
                   <input
                     type="text"
                     value={resolvedAccount}
                     onChange={(e) => setResolvedAccount(e.target.value)}
                     placeholder="@namaakun"
-                    className="w-full bg-zinc-950 border border-zinc-700 focus:border-white rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-emerald-300 placeholder-zinc-500 outline-none font-mono"
+                    className="w-full min-h-[48px] bg-zinc-950/90 border border-white/[0.12] focus:border-white/45 rounded-2xl px-4 text-base sm:text-[15px] text-emerald-300 placeholder:text-zinc-500 outline-none font-mono transition-colors"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-                    Caption Konten <span className="text-zinc-500">(terisi otomatis, tampil di bawah thumbnail)</span>
+                  <label className="block text-[13px] font-medium text-zinc-300 mb-1.5">
+                    Caption Konten <span className="text-zinc-500">(tampil di bawah thumbnail)</span>
                   </label>
                   <textarea
                     rows={3}
                     value={captionInput}
                     onChange={(e) => setCaptionInput(e.target.value)}
                     placeholder="Caption postingan akan terisi otomatis saat link ditempel..."
-                    className="w-full bg-zinc-950 border border-zinc-700 focus:border-white rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder-zinc-500 outline-none resize-none"
+                    className="w-full bg-zinc-950/90 border border-white/[0.12] focus:border-white/45 rounded-2xl px-4 py-3 text-base sm:text-[15px] text-white placeholder:text-zinc-500 outline-none resize-none transition-colors"
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
-                    <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                    <label className="block text-[13px] font-medium text-zinc-300 mb-1.5">
                       Judul <span className="text-zinc-500">(opsional)</span>
                     </label>
                     <input
@@ -5143,11 +5434,11 @@ export default function SecretLockVault({
                       value={titleInput}
                       onChange={(e) => setTitleInput(e.target.value)}
                       placeholder="Judul singkat"
-                      className="w-full bg-zinc-950 border border-zinc-700 focus:border-white rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder-zinc-500 outline-none"
+                      className="w-full min-h-[48px] bg-zinc-950/90 border border-white/[0.12] focus:border-white/45 rounded-2xl px-4 text-base sm:text-[15px] text-white placeholder:text-zinc-500 outline-none transition-colors"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                    <label className="block text-[13px] font-medium text-zinc-300 mb-1.5">
                       Kategori <span className="text-zinc-500">(opsional)</span>
                     </label>
                     <input
@@ -5156,7 +5447,7 @@ export default function SecretLockVault({
                       value={categoryInput}
                       onChange={(e) => setCategoryInput(e.target.value)}
                       placeholder="Contoh: Fetish"
-                      className="w-full bg-zinc-950 border border-zinc-700 focus:border-white rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder-zinc-500 outline-none"
+                      className="w-full min-h-[48px] bg-zinc-950/90 border border-white/[0.12] focus:border-white/45 rounded-2xl px-4 text-base sm:text-[15px] text-white placeholder:text-zinc-500 outline-none transition-colors"
                     />
                     <datalist id="secret-lock-categories">
                       {availableCategories.map((cat) => (
@@ -5167,7 +5458,7 @@ export default function SecretLockVault({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  <label className="block text-[13px] font-medium text-zinc-300 mb-1.5">
                     Catatan <span className="text-zinc-500">(opsional)</span>
                   </label>
                   <textarea
@@ -5175,36 +5466,36 @@ export default function SecretLockVault({
                     value={noteInput}
                     onChange={(e) => setNoteInput(e.target.value)}
                     placeholder="Catatan pribadi..."
-                    className="w-full bg-zinc-950 border border-zinc-700 focus:border-white rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder-zinc-500 outline-none resize-none"
+                    className="w-full bg-zinc-950/90 border border-white/[0.12] focus:border-white/45 rounded-2xl px-4 py-3 text-base sm:text-[15px] text-white placeholder:text-zinc-500 outline-none resize-none transition-colors"
                   />
                 </div>
 
                 {formError && (
-                  <p className="text-xs text-red-300 bg-red-950/50 border border-red-900/60 px-3 py-2 rounded-xl">
+                  <p className="text-xs sm:text-[13px] text-rose-200 bg-rose-950/45 border border-rose-500/30 px-4 py-3 rounded-2xl">
                     {formError}
                   </p>
                 )}
 
-                <div className="flex items-center justify-end gap-2 pt-2">
+                <div className="flex items-center justify-end gap-2.5 pt-2">
                   <button
                     type="button"
                     onClick={() => setIsAddOpen(false)}
-                    className="px-4 py-2.5 rounded-xl text-xs font-medium text-zinc-400 hover:text-white cursor-pointer"
+                    className="flex-1 sm:flex-none h-12 px-5 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] text-sm font-medium text-zinc-200 transition-colors cursor-pointer"
                   >
                     Batal
                   </button>
                   <button
                     type="submit"
                     disabled={isExtracting || isUploadingManual || isUploadingVideo}
-                    className="px-5 py-2.5 rounded-xl bg-white text-black hover:bg-zinc-200 disabled:opacity-50 text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+                    className="flex-1 sm:flex-none h-12 px-6 rounded-2xl bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 text-[15px] font-semibold active:scale-[0.98] transition-all cursor-pointer inline-flex items-center justify-center gap-2"
                   >
-                    {isExtracting && <Loader2 size={13} className="animate-spin" />}
+                    {isExtracting && <Loader2 size={17} className="animate-spin" />}
                     <span>{editingItem ? 'Simpan Perubahan' : 'Simpan'}</span>
                   </button>
                 </div>
               </form>
             </motion.div>
-          </div>
+          </motion.div>
         )}
       </AnimatePresence>
 
@@ -5242,85 +5533,99 @@ export default function SecretLockVault({
       {/* Reset Vault Confirmation */}
       <AnimatePresence>
         {confirmReset && (
-          <div
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
             onClick={() => setConfirmReset(false)}
-            className="fixed inset-0 z-[200020] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-[200020] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
+              initial={{ opacity: 0, y: 24, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 24, scale: 0.98 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm bg-zinc-900 border border-zinc-800 rounded-3xl p-6 space-y-4"
+              className="w-full max-w-sm bg-[#101013] border-t sm:border border-white/[0.1] rounded-t-[28px] sm:rounded-[28px] p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-5 shadow-2xl"
             >
-              <h3 className="text-base font-bold text-white">Hapus Semua Data Secret Lock?</h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Seluruh item yang tersimpan di koleksi secret_items akan dihapus permanen dan sesi Anda akan ditutup.
-              </p>
-              <div className="flex items-center justify-end gap-2">
+              <div className="sm:hidden w-10 h-1 rounded-full bg-white/20 mx-auto -mt-2 mb-1" />
+              <div className="space-y-2">
+                <h3 className="text-lg font-semibold text-white">Hapus Semua Data Secret Lock?</h3>
+                <p className="text-sm text-zinc-400 leading-relaxed">
+                  Seluruh item yang tersimpan di koleksi secret_items akan dihapus permanen dan sesi Anda akan ditutup.
+                </p>
+              </div>
+              <div className="flex items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => setConfirmReset(false)}
-                  className="px-4 py-2 rounded-xl text-xs text-zinc-400 hover:text-white cursor-pointer"
+                  className="flex-1 h-12 px-4 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] text-sm font-medium text-zinc-200 cursor-pointer transition-colors"
                 >
                   Batal
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleResetVault()}
-                  className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer"
+                  className="flex-1 h-12 px-4 rounded-2xl bg-rose-600 hover:bg-rose-500 active:scale-[0.98] text-white text-sm font-semibold cursor-pointer transition-all"
                 >
                   Hapus & Logout
                 </button>
               </div>
             </motion.div>
-          </div>
+          </motion.div>
         )}
       </AnimatePresence>
 
       {/* One-time 8 Backup Codes Modal */}
       <AnimatePresence>
         {freshBackupCodes && (
-          <div
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
             onClick={() => setFreshBackupCodes(null)}
-            className="fixed inset-0 z-[200025] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-[200025] bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
+              initial={{ opacity: 0, y: 24, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 24, scale: 0.98 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md bg-[#0b0b0c] border border-[#2f3336] rounded-2xl p-6 space-y-4"
+              className="w-full max-w-md bg-[#101013] border-t sm:border border-white/[0.1] rounded-t-[28px] sm:rounded-[28px] p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-5 shadow-2xl"
             >
+              <div className="sm:hidden w-10 h-1 rounded-full bg-white/20 mx-auto -mt-2 mb-1" />
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h3 className="text-[15px] font-bold text-[#e7e9ea]">8 Kode Cadangan Sekali Pakai</h3>
-                  <p className="text-xs text-[#71767b] mt-1">
+                  <h3 className="text-lg font-semibold text-white">8 Kode Cadangan Sekali Pakai</h3>
+                  <p className="text-[13px] text-zinc-400 mt-1 leading-relaxed">
                     Simpan di tempat aman. Kode hanya ditampilkan sekali dan disimpan dalam bentuk hash di server.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setFreshBackupCodes(null)}
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#71767b] hover:text-[#e7e9ea] hover:bg-white/10 cursor-pointer"
+                  className="w-11 h-11 -mr-1.5 rounded-2xl flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/[0.08] cursor-pointer shrink-0"
                   aria-label="Tutup"
                 >
-                  <X size={16} />
+                  <X size={20} strokeWidth={2} />
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2.5">
                 {freshBackupCodes.map((code) => (
                   <div
                     key={code}
-                    className="px-3 py-2 rounded-xl bg-black border border-[#2f3336] font-mono text-xs font-bold tracking-wider text-center text-[#e7e9ea] select-all"
+                    className="px-3 py-3 rounded-2xl bg-zinc-950/90 border border-white/[0.09] font-mono text-sm font-semibold tracking-wider text-center text-zinc-100 select-all"
                   >
                     {code}
                   </div>
                 ))}
               </div>
 
-              <div className="flex items-center gap-2 pt-1">
+              <div className="flex items-center gap-2.5 pt-1">
                 <button
                   type="button"
                   onClick={() => {
@@ -5329,9 +5634,9 @@ export default function SecretLockVault({
                       window.setTimeout(() => setCopiedBackupAll(false), 2000);
                     });
                   }}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-full bg-[#e7e9ea] text-black hover:bg-white text-xs font-bold cursor-pointer"
+                  className="flex-1 inline-flex items-center justify-center gap-2 h-12 px-4 rounded-2xl bg-white text-zinc-950 hover:bg-zinc-200 text-sm font-semibold active:scale-[0.98] transition-all cursor-pointer"
                 >
-                  {copiedBackupAll ? <Check size={14} /> : <Copy size={14} />}
+                  {copiedBackupAll ? <Check size={17} /> : <Copy size={17} />}
                   <span>{copiedBackupAll ? 'Tersalin' : 'Salin Semua'}</span>
                 </button>
                 <button
@@ -5348,29 +5653,29 @@ export default function SecretLockVault({
                     a.click();
                     window.setTimeout(() => URL.revokeObjectURL(url), 2000);
                   }}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-full border border-[#2f3336] hover:bg-white/10 text-[#e7e9ea] text-xs font-semibold cursor-pointer"
+                  className="flex-1 inline-flex items-center justify-center gap-2 h-12 px-4 rounded-2xl bg-white/[0.06] border border-white/[0.1] hover:bg-white/[0.12] text-zinc-100 text-sm font-medium active:scale-[0.98] transition-all cursor-pointer"
                 >
-                  <Download size={14} />
+                  <Download size={17} />
                   <span>Unduh .txt</span>
                 </button>
               </div>
             </motion.div>
-          </div>
+          </motion.div>
         )}
       </AnimatePresence>
 
       {/* Legacy Warning Notice (when recovered items need Firestore IAM to persist) */}
       {legacyWarning && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[200010] w-[92%] max-w-xl bg-amber-950/95 border border-amber-500/40 text-amber-100 rounded-2xl px-4 py-3 text-xs leading-relaxed shadow-xl flex items-start gap-2.5">
-          <AlertCircle size={15} className="shrink-0 mt-0.5 text-amber-300" />
+        <div className="fixed top-[72px] left-1/2 -translate-x-1/2 z-[200010] w-[92%] max-w-xl bg-amber-950/95 backdrop-blur-xl border border-amber-500/35 text-amber-100 rounded-2xl px-4 py-3.5 text-[13px] leading-relaxed shadow-2xl flex items-start gap-3">
+          <AlertCircle size={18} className="shrink-0 mt-0.5 text-amber-300" />
           <div className="flex-1">{legacyWarning}</div>
           <button
             type="button"
             onClick={() => setLegacyWarning('')}
-            className="text-amber-300/80 hover:text-white cursor-pointer"
+            className="w-8 h-8 -mr-1 -mt-1 rounded-xl text-amber-300/80 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer shrink-0"
             aria-label="Tutup"
           >
-            <X size={14} />
+            <X size={16} />
           </button>
         </div>
       )}
@@ -5378,23 +5683,33 @@ export default function SecretLockVault({
       {/* Legacy Encrypted Vault Restore Modal */}
       <AnimatePresence>
         {showLegacyRestoreModal && (
-          <div className="fixed inset-0 z-[200025] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => setShowLegacyRestoreModal(false)}
+            className="fixed inset-0 z-[200025] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
+          >
             <motion.div
-              initial={{ opacity: 0, scale: 0.96, y: 8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 8 }}
-              className="w-full max-w-md bg-[#0b0b0c] border border-[#2f3336] rounded-2xl p-6 space-y-4"
+              initial={{ opacity: 0, y: 24, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 24, scale: 0.98 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-[#101013] border-t sm:border border-white/[0.1] rounded-t-[28px] sm:rounded-[28px] p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-5 shadow-2xl max-h-[92dvh] overflow-y-auto"
             >
+              <div className="sm:hidden w-10 h-1 rounded-full bg-white/20 mx-auto -mt-2 mb-1" />
               <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-full border border-[#2f3336] flex items-center justify-center text-[#e7e9ea]">
-                    <History size={16} strokeWidth={1.75} />
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-white/[0.06] border border-white/[0.1] flex items-center justify-center text-white shrink-0">
+                    <History size={20} strokeWidth={1.8} />
                   </div>
                   <div>
-                    <h3 className="text-[15px] font-bold text-[#e7e9ea]">
-                      Pulihkan Link Secret Lock Lama
+                    <h3 className="text-[17px] font-semibold text-white">
+                      Pulihkan Link Lama
                     </h3>
-                    <p className="text-xs text-[#71767b]">
+                    <p className="text-xs text-zinc-400 mt-0.5">
                       Arsip lama terenkripsi aman
                       {legacyVaultMeta?.rev ? ` · revisi ${legacyVaultMeta.rev}` : ''}
                     </p>
@@ -5403,40 +5718,40 @@ export default function SecretLockVault({
                 <button
                   type="button"
                   onClick={() => setShowLegacyRestoreModal(false)}
-                  className="w-8 h-8 rounded-full hover:bg-white/10 text-[#71767b] hover:text-[#e7e9ea] flex items-center justify-center cursor-pointer"
+                  className="w-11 h-11 -mr-1.5 rounded-2xl hover:bg-white/[0.08] text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer shrink-0"
                   aria-label="Tutup"
                 >
-                  <X size={16} />
+                  <X size={20} strokeWidth={2} />
                 </button>
               </div>
 
-              <p className="text-xs text-[#a1a7ad] leading-relaxed">
-                Sistem akan langsung memakai <strong className="text-[#e7e9ea]">username &amp; hash Secret Lock terbaru</strong> di server (plus sandi yang Anda isi di bawah bila ada).
-                Catatan jujur: jika arsip lama (<strong className="text-[#e7e9ea]">AES-256-GCM</strong>) dulu dibuat dengan kunci berbeda, secara kriptografi hanya kunci asli tersebut yang bisa membukanya.
+              <p className="text-[13px] text-zinc-400 leading-relaxed">
+                Sistem akan langsung memakai <strong className="text-zinc-100">username &amp; hash Secret Lock terbaru</strong> di server (plus sandi yang Anda isi di bawah bila ada).
+                Catatan jujur: jika arsip lama (<strong className="text-zinc-100">AES-256-GCM</strong>) dulu dibuat dengan kunci berbeda, secara kriptografi hanya kunci asli tersebut yang bisa membukanya.
               </p>
 
               <button
                 type="button"
                 disabled={isRestoringLegacy}
                 onClick={() => void handleLegacyRestoreLatest()}
-                className="w-full h-10 rounded-full bg-[#1d9bf0] hover:bg-[#1a8cd8] disabled:opacity-40 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full h-12 rounded-2xl bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-40 text-sm font-semibold flex items-center justify-center gap-2 active:scale-[0.98] transition-all cursor-pointer"
               >
                 {isRestoringLegacy ? (
-                  <Loader2 size={14} className="animate-spin" />
+                  <Loader2 size={17} className="animate-spin" />
                 ) : (
-                  <KeyRound size={14} strokeWidth={2} />
+                  <KeyRound size={17} strokeWidth={2} />
                 )}
                 <span>
                   {isRestoringLegacy
                     ? 'Menguji Kredensial Terbaru...'
-                    : 'Pulihkan dengan Username & Hash Terbaru'}
+                    : 'Pulihkan dengan Kredensial Terbaru'}
                 </span>
               </button>
 
-              <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider text-[#555]">
-                <span className="flex-1 h-px bg-[#2f3336]" />
+              <div className="flex items-center gap-3 text-xs text-zinc-500">
+                <span className="flex-1 h-px bg-white/[0.08]" />
                 <span>atau gabungkan dengan sandi</span>
-                <span className="flex-1 h-px bg-[#2f3336]" />
+                <span className="flex-1 h-px bg-white/[0.08]" />
               </div>
 
               <form onSubmit={(e) => void handleLegacyRestoreSubmit(e)} autoComplete="off" className="space-y-3">
@@ -5446,7 +5761,7 @@ export default function SecretLockVault({
                   onChange={(e) => setLegacyOldUsername(e.target.value)}
                   placeholder="Username lama / terbaru (opsional)"
                   autoComplete="off"
-                  className="w-full bg-black border border-[#2f3336] focus:border-[#e7e9ea] rounded-xl px-3.5 py-2.5 text-sm text-[#e7e9ea] placeholder:text-[#555] outline-none"
+                  className="w-full min-h-[48px] bg-zinc-950/90 border border-white/[0.12] focus:border-white/45 rounded-2xl px-4 text-base sm:text-[15px] text-white placeholder:text-zinc-500 outline-none transition-colors"
                 />
                 <input
                   type="password"
@@ -5454,52 +5769,53 @@ export default function SecretLockVault({
                   onChange={(e) => setLegacyPassphrase(e.target.value)}
                   placeholder="Sandi Secret Lock terbaru atau lama"
                   autoComplete="new-password"
-                  className="w-full bg-black border border-[#2f3336] focus:border-[#e7e9ea] rounded-xl px-3.5 py-2.5 text-sm text-[#e7e9ea] placeholder:text-[#555] outline-none"
+                  className="w-full min-h-[48px] bg-zinc-950/90 border border-white/[0.12] focus:border-white/45 rounded-2xl px-4 text-base sm:text-[15px] text-white placeholder:text-zinc-500 outline-none transition-colors"
                 />
 
                 {legacyRestoreError && (
-                  <div className="flex items-start gap-2 text-xs text-red-300 bg-red-950/40 border border-red-900/50 px-3.5 py-2.5 rounded-xl">
-                    <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                  <div className="flex items-start gap-2.5 text-xs sm:text-[13px] text-rose-200 bg-rose-950/45 border border-rose-500/30 px-4 py-3 rounded-2xl">
+                    <AlertCircle size={16} className="shrink-0 mt-0.5 text-rose-300" />
                     <span>{legacyRestoreError}</span>
                   </div>
                 )}
 
-                <div className="flex items-center gap-2 pt-1">
+                <div className="flex items-center gap-2.5 pt-1">
                   <button
                     type="button"
                     onClick={() => setShowLegacyRestoreModal(false)}
-                    className="flex-1 h-9 rounded-full border border-[#2f3336] hover:bg-white/10 text-[#e7e9ea] text-xs font-semibold cursor-pointer"
+                    className="flex-1 h-12 rounded-2xl bg-white/[0.06] border border-white/[0.08] hover:bg-white/[0.12] text-zinc-200 text-sm font-medium cursor-pointer transition-colors"
                   >
                     Batal
                   </button>
                   <button
                     type="submit"
                     disabled={isRestoringLegacy}
-                    className="flex-1 h-9 rounded-full bg-[#e7e9ea] text-black hover:bg-white disabled:opacity-40 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="flex-1 h-12 rounded-2xl bg-white/[0.14] hover:bg-white/[0.22] disabled:opacity-40 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
                   >
-                    {isRestoringLegacy && <Loader2 size={14} className="animate-spin" />}
+                    {isRestoringLegacy && <Loader2 size={17} className="animate-spin" />}
                     <span>{isRestoringLegacy ? 'Memulihkan...' : 'Pulihkan Sekarang'}</span>
                   </button>
                 </div>
               </form>
             </motion.div>
-          </div>
+          </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Non-blocking Toast Notice */}
+      {/* Non-blocking Toast Notice (clears mobile bottom thumb dock) */}
       <AnimatePresence>
         {toastMessage && (
           <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 12 }}
-            className={`fixed bottom-5 left-1/2 -translate-x-1/2 z-[200030] px-4 py-2.5 rounded-xl text-xs font-medium shadow-xl border backdrop-blur-md pointer-events-none ${
+            initial={{ opacity: 0, y: 12, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.98 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            className={`fixed bottom-24 sm:bottom-6 left-1/2 -translate-x-1/2 z-[200030] max-w-[92vw] px-4 py-3 rounded-2xl text-[13px] font-medium shadow-2xl border backdrop-blur-xl pointer-events-none ${
               toastMessage.tone === 'ok'
-                ? 'bg-zinc-900/95 border-emerald-500/40 text-emerald-300'
+                ? 'bg-zinc-900/95 border-emerald-500/35 text-emerald-300'
                 : toastMessage.tone === 'warn'
-                ? 'bg-amber-950/95 border-amber-500/40 text-amber-200'
-                : 'bg-red-950/95 border-red-500/40 text-red-200'
+                ? 'bg-amber-950/95 border-amber-500/35 text-amber-200'
+                : 'bg-rose-950/95 border-rose-500/35 text-rose-200'
             }`}
           >
             {toastMessage.text}
