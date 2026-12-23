@@ -14,10 +14,10 @@ import siteSettingsHandler from './api/site-settings';
 import blogsHandler from './api/blogs';
 import messagesHandler from './api/messages';
 import quickFilterHandler from './api/quick-filter';
-import mediaCacheHandler from './api/media-cache';
+import mediaCacheHandler from './api/_lib/mediaCacheHandler';
 import ogImageHandler from './api/og-image';
 import extractHandler from './api/extract';
-import secretLockHandler from './api/secret-lock';
+import secretLockHandler from './api/_lib/secretLockHandler';
 import {
   applySecretLockSecurityHeaders,
   getValidSecretLockSession,

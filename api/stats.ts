@@ -31,6 +31,8 @@ import {
   verifyTotpAgainstSecret,
   verifyVaultSessionToken,
 } from './_lib/otpService.js';
+import mediaCacheHandler from './_lib/mediaCacheHandler.js';
+import secretLockHandler from './_lib/secretLockHandler.js';
 
 function getClientRateKey(req: ApiRequest, scope: string): string {
   const fwd = req.headers['x-forwarded-for'];
@@ -374,7 +376,16 @@ async function handleOtpRequest(req: ApiRequest, res: ServerResponse): Promise<v
 
 export default async function handler(req: ApiRequest, res: ServerResponse): Promise<void> {
   const urlPath = (req.url || '').split('?')[0].replace(/\/+$/, '');
-  if (getQueryParam(req, 'resource') === 'otp' || urlPath.startsWith('/api/otp')) {
+  const resource = getQueryParam(req, 'resource');
+  if (resource === 'secret-lock' || urlPath === '/api/secret-lock' || urlPath.startsWith('/api/secret-lock/')) {
+    await secretLockHandler(req, res);
+    return;
+  }
+  if (resource === 'media-cache' || urlPath === '/api/media-cache') {
+    await mediaCacheHandler(req, res);
+    return;
+  }
+  if (resource === 'otp' || urlPath.startsWith('/api/otp')) {
     await handleOtpRequest(req, res);
     return;
   }

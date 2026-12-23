@@ -5,19 +5,19 @@ import {
   isAdminAuthorized,
   logSafeApiError,
   sendJson,
-} from './_lib/httpHelpers.js';
+} from './httpHelpers.js';
 import {
   applyHotlinkProtectionHeaders,
   evaluateHotlinkRequest,
-} from './_lib/hotlinkGuard.js';
+} from './hotlinkGuard.js';
 import {
   isAllowedMediaProxyUrl,
   normalizeCanonicalMediaUrl,
   readMediaByDocIdFromFirestore,
   resolveAndCacheMedia,
-} from './_lib/serverCache.js';
+} from './serverCache.js';
 
-export default async function handler(req: ApiRequest, res: ServerResponse): Promise<void> {
+export default async function mediaCacheHandler(req: ApiRequest, res: ServerResponse): Promise<void> {
   const method = (req.method || 'GET').toUpperCase();
   const hotlink = evaluateHotlinkRequest(req);
 

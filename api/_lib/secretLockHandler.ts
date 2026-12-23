@@ -6,14 +6,14 @@ import {
   logSafeApiError,
   readJsonBody,
   sendJson,
-} from './_lib/httpHelpers.js';
+} from './httpHelpers.js';
 import {
   getConfiguredAdminSetupPassword,
   getConfiguredTotpSecret,
   readEncryptedVaultFromBackend,
   verifyTotpAgainstSecret,
   type StoredVaultEnvelope,
-} from './_lib/otpService.js';
+} from './otpService.js';
 import {
   applySecretLockSecurityHeaders,
   checkLockout,
@@ -35,7 +35,7 @@ import {
   verifyAdminCredentials,
   verifySameOriginMutation,
   verifySecretLockSecondFactor,
-} from './_lib/secretLockAuth.js';
+} from './secretLockAuth.js';
 import {
   clearAllSecretItemsFromFirestore,
   deleteSecretItemFromFirestore,
@@ -47,7 +47,7 @@ import {
   saveSecretItemToFirestore,
   updateSecretItemInFirestore,
   type SecretItemRecord,
-} from './_lib/firebaseAdmin.js';
+} from './firebaseAdmin.js';
 
 function sanitizeUrlField(raw: unknown): string {
   const s = String(raw ?? '').trim();
@@ -503,7 +503,23 @@ export default async function secretLockHandler(req: ApiRequest, res: ServerResp
 
   const method = (req.method || 'GET').toUpperCase();
   const urlPath = (req.url || '').split('?')[0].replace(/\/+$/, '');
-  const subPath = urlPath.startsWith('/api/secret-lock/')
+  const rawSubpath = req.query?.subpath;
+  let querySubpath = Array.isArray(rawSubpath)
+    ? rawSubpath.join('/')
+    : typeof rawSubpath === 'string'
+    ? rawSubpath
+    : getQueryParam(req, 'subpath') || '';
+  if (querySubpath) {
+    try {
+      querySubpath = decodeURIComponent(querySubpath);
+    } catch {
+      // Keep raw string if already malformed
+    }
+    querySubpath = querySubpath.replace(/^\/+|\/+$/g, '');
+  }
+  const subPath = querySubpath
+    ? querySubpath
+    : urlPath.startsWith('/api/secret-lock/')
     ? urlPath.slice('/api/secret-lock/'.length)
     : getQueryParam(req, 'action') || 'status';
 

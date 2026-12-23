@@ -27,9 +27,6 @@
     },
     "api/stats.ts": {
       "includeFiles": "{firebase-applet-config.json}"
-    },
-    "api/media-cache.ts": {
-      "includeFiles": "{firebase-applet-config.json}"
     }
   },
   "rewrites": [
@@ -70,10 +67,6 @@
       "destination": "/api/extract?mode=public-videos"
     },
     {
-      "source": "/api/public-videos",
-      "destination": "/api/extract?mode=public-videos"
-    },
-    {
       "source": "/api/cv",
       "destination": "/api/site-settings?resource=cv"
     },
@@ -104,6 +97,18 @@
     {
       "source": "/api/otp/:action",
       "destination": "/api/stats?resource=otp&action=:action"
+    },
+    {
+      "source": "/api/secret-lock",
+      "destination": "/api/stats?resource=secret-lock"
+    },
+    {
+      "source": "/api/secret-lock/(.*)",
+      "destination": "/api/stats?resource=secret-lock&subpath=$1"
+    },
+    {
+      "source": "/api/media-cache",
+      "destination": "/api/stats?resource=media-cache"
     },
     {
       "source": "/api/(.*)",
