@@ -59,6 +59,44 @@ const MAX_REDIRECTS = 4;
 const MAX_HTML_BYTES = 4 * 1024 * 1024; // 4 MB
 const MAX_PROXY_IMAGE_BYTES = 25 * 1024 * 1024; // 25 MB
 const MAX_PROXY_VIDEO_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB (streamed directly, never buffered in RAM)
+const MAX_COMMENTS_PER_POST = 200;
+const EXTRACT_CACHE_MAX_ENTRIES = 150;
+const EXTRACT_CACHE_TTL_WITH_COMMENTS_MS = 3 * 60 * 1000;
+const EXTRACT_CACHE_TTL_DEFAULT_MS = 60 * 1000;
+
+interface CachedExtractEntry {
+  result: ExtractMediaResult;
+  expiresAt: number;
+}
+
+const extractCache = new Map<string, CachedExtractEntry>();
+const inFlightExtracts = new Map<string, Promise<ExtractMediaResult>>();
+
+function readExtractCache(key: string): ExtractMediaResult | null {
+  const entry = extractCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    extractCache.delete(key);
+    return null;
+  }
+  // Refresh LRU recency
+  extractCache.delete(key);
+  extractCache.set(key, entry);
+  return entry.result;
+}
+
+function writeExtractCache(key: string, result: ExtractMediaResult): void {
+  if (!result.ok) return;
+  const ttl =
+    Array.isArray(result.comments) && result.comments.length > 0
+      ? EXTRACT_CACHE_TTL_WITH_COMMENTS_MS
+      : EXTRACT_CACHE_TTL_DEFAULT_MS;
+  if (extractCache.size >= EXTRACT_CACHE_MAX_ENTRIES) {
+    const oldestKey = extractCache.keys().next().value;
+    if (oldestKey !== undefined) extractCache.delete(oldestKey);
+  }
+  extractCache.set(key, { result, expiresAt: Date.now() + ttl });
+}
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
@@ -864,15 +902,25 @@ function sanitizeCommentImages(rawUrls: unknown[]): string[] {
   return out;
 }
 
+function sanitizePlainCommentText(raw: unknown): string {
+  return decodeHtmlEntities(String(raw || ''))
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 function dedupeComments(list: SocialCommentItem[]): SocialCommentItem[] {
   const out: SocialCommentItem[] = [];
   const seen = new Set<string>();
   for (const c of list) {
-    const text = decodeHtmlEntities(String(c?.text || '')).trim();
+    if (out.length >= MAX_COMMENTS_PER_POST) break;
+    const text = sanitizePlainCommentText(c?.text);
     const images = sanitizeCommentImages(Array.isArray(c?.images) ? c.images : []);
     if (!text && images.length === 0) continue;
-    const author = decodeHtmlEntities(String(c?.author || 'Pengguna')).trim() || 'Pengguna';
-    const handle = c?.handle ? String(c.handle).trim() : undefined;
+    const author = sanitizePlainCommentText(c?.author || 'Pengguna') || 'Pengguna';
+    const handle = c?.handle ? sanitizePlainCommentText(c.handle) : undefined;
     const avatarUrl = c?.avatarUrl ? toResolvedImage(c.avatarUrl)?.url : undefined;
     const key = c?.id
       ? `id:${c.id}`
@@ -880,16 +928,16 @@ function dedupeComments(list: SocialCommentItem[]): SocialCommentItem[] {
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({
-      ...(c?.id ? { id: String(c.id) } : {}),
-      author,
-      ...(handle ? { handle } : {}),
+      ...(c?.id ? { id: String(c.id).slice(0, 100) } : {}),
+      author: author.slice(0, 120),
+      ...(handle ? { handle: handle.slice(0, 120) } : {}),
       ...(avatarUrl ? { avatarUrl } : {}),
-      text: text.slice(0, 2000),
-      ...(c?.createdAt ? { createdAt: String(c.createdAt) } : {}),
+      text: text.slice(0, 2500),
+      ...(c?.createdAt ? { createdAt: String(c.createdAt).slice(0, 64) } : {}),
       ...(typeof c?.likesCount === 'number' && Number.isFinite(c.likesCount) && c.likesCount >= 0
         ? { likesCount: Math.round(c.likesCount) }
         : {}),
-      ...(images.length > 0 ? { images } : {}),
+      ...(images.length > 0 ? { images: images.slice(0, 8) } : {}),
     });
   }
   return out;
@@ -1275,216 +1323,74 @@ async function resolveXPost(parsedUrl: URL): Promise<SocialPreviewResult> {
   let comments: SocialCommentItem[] = [];
 
   if (tweetId) {
-    // 1. FxTwitter public API (returns full multi-photo & video gallery reliably)
-    const fxEndpoints = [
-      `https://api.fxtwitter.com/status/${tweetId}`,
-      ...(pathUser ? [`https://api.fxtwitter.com/${pathUser}/status/${tweetId}`] : []),
-    ];
-    for (const fxUrl of fxEndpoints) {
-      const fxRes = await safeFetch(fxUrl, {
-        headers: {
-          'User-Agent': 'AlfreelncSecretVault/1.0 (+preview)',
-          Accept: 'application/json',
-        },
-        timeoutMs: 8000,
+    const token = ((Number(tweetId) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '');
+    const fxUrlPrimary = `https://api.fxtwitter.com/status/${tweetId}`;
+    const fxUrlUser = pathUser ? `https://api.fxtwitter.com/${pathUser}/status/${tweetId}` : '';
+    const vxUrl = `https://api.vxtwitter.com/${pathUser || 'i'}/status/${tweetId}`;
+    const synUrl = `https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&lang=en&token=${encodeURIComponent(token || 'a')}`;
+
+    const fetchJsonSafe = async (url: string, ua: string, timeoutMs = 6000): Promise<any | null> => {
+      if (!url) return null;
+      const res = await safeFetch(url, {
+        headers: { 'User-Agent': ua, Accept: 'application/json' },
+        timeoutMs,
       });
-      if (!fxRes?.response.ok) continue;
+      if (!res?.response.ok) return null;
       try {
-        const data: any = await fxRes.response.json();
-        const tweet = data?.tweet;
-        if (tweet) {
-          if (tweet.author?.screen_name) {
-            accountName = `@${tweet.author.screen_name}`;
-          }
-          if (typeof tweet.text === 'string' && tweet.text.trim()) {
-            caption = tweet.text.trim();
-          }
-
-          const collectFromMedia = (mediaObj: any) => {
-            if (!mediaObj) return;
-            if (Array.isArray(mediaObj.all) && mediaObj.all.length > 0) {
-              for (const m of mediaObj.all) {
-                const width = Number(m?.width || 0) || undefined;
-                const height = Number(m?.height || 0) || undefined;
-                if (m?.type === 'video' || m?.type === 'gif') {
-                  const vidPick = pickBestXVideoUrl(m);
-                  const posterImg = typeof m?.thumbnail_url === 'string' ? toResolvedImage(m.thumbnail_url, { width, height }) : null;
-                  if (vidPick) {
-                    media.push({
-                      type: 'video',
-                      url: vidPick.url,
-                      format: vidPick.format,
-                      ...(posterImg?.url ? { poster: posterImg.url } : {}),
-                      ...(width ? { width: Math.round(width) } : {}),
-                      ...(height ? { height: Math.round(height) } : {}),
-                    });
-                  }
-                  if (posterImg) images.push(posterImg);
-                } else {
-                  const mediaUrl = m?.url || m?.thumbnail_url;
-                  if (typeof mediaUrl === 'string' && !/\.(mp4|m3u8)(\?|$)/i.test(mediaUrl)) {
-                    const resImg = toResolvedImage(mediaUrl, { width, height });
-                    if (resImg) {
-                      images.push(resImg);
-                      media.push({
-                        type: 'image',
-                        url: resImg.url,
-                        ...(resImg.width ? { width: resImg.width } : {}),
-                        ...(resImg.height ? { height: resImg.height } : {}),
-                      });
-                    }
-                  }
-                }
-              }
-            } else {
-              if (Array.isArray(mediaObj.photos) && mediaObj.photos.length > 0) {
-                for (const p of mediaObj.photos) {
-                  if (typeof p?.url === 'string') {
-                    const resImg = toResolvedImage(p.url, {
-                      width: Number(p?.width || 0) || undefined,
-                      height: Number(p?.height || 0) || undefined,
-                    });
-                    if (resImg) {
-                      images.push(resImg);
-                      media.push({
-                        type: 'image',
-                        url: resImg.url,
-                        ...(resImg.width ? { width: resImg.width } : {}),
-                        ...(resImg.height ? { height: resImg.height } : {}),
-                      });
-                    }
-                  }
-                }
-              }
-              if (Array.isArray(mediaObj.videos) && mediaObj.videos.length > 0) {
-                for (const v of mediaObj.videos) {
-                  const width = Number(v?.width || 0) || undefined;
-                  const height = Number(v?.height || 0) || undefined;
-                  const vidPick = pickBestXVideoUrl(v);
-                  const posterImg = typeof v?.thumbnail_url === 'string' ? toResolvedImage(v.thumbnail_url, { width, height }) : null;
-                  if (vidPick) {
-                    media.push({
-                      type: 'video',
-                      url: vidPick.url,
-                      format: vidPick.format,
-                      ...(posterImg?.url ? { poster: posterImg.url } : {}),
-                      ...(width ? { width: Math.round(width) } : {}),
-                      ...(height ? { height: Math.round(height) } : {}),
-                    });
-                  }
-                  if (posterImg) images.push(posterImg);
-                }
-              }
-            }
-          };
-
-          collectFromMedia(tweet.media);
-          if (media.length === 0 && tweet.quote?.media) {
-            collectFromMedia(tweet.quote.media);
-          }
-
-          // Extract any replies / quote tweet context (including attached images)
-          const extractFxReplyImages = (mObj: any): string[] => {
-            const imgs: string[] = [];
-            if (!mObj) return imgs;
-            const list = Array.isArray(mObj.all)
-              ? mObj.all
-              : [...(Array.isArray(mObj.photos) ? mObj.photos : []), ...(Array.isArray(mObj.videos) ? mObj.videos : [])];
-            for (const m of list) {
-              const u = m?.type === 'video' || m?.type === 'gif' ? m?.thumbnail_url : m?.url || m?.thumbnail_url;
-              if (typeof u === 'string' && u.trim()) imgs.push(u);
-            }
-            return sanitizeCommentImages(imgs);
-          };
-
-          const collectFxReplies = (list: unknown) => {
-            if (!Array.isArray(list)) return;
-            for (const r of list) {
-              if (!r || typeof r !== 'object') continue;
-              const rAuthor = r.author?.name || (r.author?.screen_name ? `@${r.author.screen_name}` : 'X User');
-              const rHandle = r.author?.screen_name ? `@${r.author.screen_name}` : undefined;
-              const rImgs = extractFxReplyImages(r.media);
-              const rText = typeof r.text === 'string' ? r.text.trim() : '';
-              if (!rText && rImgs.length === 0) continue;
-              comments.push({
-                id: r.id ? String(r.id) : undefined,
-                author: rAuthor,
-                handle: rHandle,
-                avatarUrl: typeof r.author?.avatar_url === 'string' ? r.author.avatar_url : undefined,
-                text: rText,
-                createdAt: formatUnixOrIsoDate(r.created_at ?? r.created_timestamp),
-                likesCount: typeof r.likes === 'number' ? r.likes : undefined,
-                images: rImgs.length > 0 ? rImgs : undefined,
-              });
-            }
-          };
-
-          collectFxReplies(data?.replies);
-          collectFxReplies(tweet?.replies);
-          collectFxReplies(data?.thread);
-          collectFxReplies(data?.conversation);
-          collectFxReplies(tweet?.conversation);
-          if (tweet.quote && (tweet.quote.text || tweet.quote.media)) {
-            const qImgs = extractFxReplyImages(tweet.quote.media);
-            comments.push({
-              id: tweet.quote.id ? `quote:${tweet.quote.id}` : undefined,
-              author:
-                tweet.quote.author?.name ||
-                (tweet.quote.author?.screen_name ? `@${tweet.quote.author.screen_name}` : 'Kutipan X'),
-              handle: tweet.quote.author?.screen_name ? `@${tweet.quote.author.screen_name}` : undefined,
-              avatarUrl:
-                typeof tweet.quote.author?.avatar_url === 'string' ? tweet.quote.author.avatar_url : undefined,
-              text: typeof tweet.quote.text === 'string' ? tweet.quote.text.trim() : '',
-              createdAt: formatUnixOrIsoDate(tweet.quote.created_at ?? tweet.quote.created_timestamp),
-              likesCount: typeof tweet.quote.likes === 'number' ? tweet.quote.likes : undefined,
-              images: qImgs.length > 0 ? qImgs : undefined,
-            });
-          }
-
-          images = dedupeImages(images);
-          media = dedupeMediaItems(media);
-          comments = dedupeComments(comments);
-          if (media.length > 0 && comments.length > 0) break;
-        }
+        return await res.response.json();
       } catch {
-        // continue to fallback
+        return null;
       }
-    }
+    };
 
-    // 2. VxTwitter public API fallback
-    if (media.length === 0) {
-      const vxRes = await safeFetch(
-        `https://api.vxtwitter.com/${pathUser || 'i'}/status/${tweetId}`,
-        {
-          headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' },
-          timeoutMs: 8000,
-        }
-      );
-      if (vxRes?.response.ok) {
-        try {
-          const data: any = await vxRes.response.json();
-          if (data?.user_screen_name) accountName = `@${data.user_screen_name}`;
-          if (!caption && typeof data?.text === 'string') caption = data.text.trim();
-          if (Array.isArray(data?.media_extended)) {
-            for (const m of data.media_extended) {
-              const width = Number(m?.size?.width || 0) || undefined;
-              const height = Number(m?.size?.height || 0) || undefined;
-              if (m?.type === 'video' || m?.type === 'gif') {
-                const vidPick = pickBestXVideoUrl(m);
-                const posterImg = typeof m?.thumbnail_url === 'string' ? toResolvedImage(m.thumbnail_url, { width, height }) : null;
-                if (vidPick) {
-                  media.push({
-                    type: 'video',
-                    url: vidPick.url,
-                    format: vidPick.format,
-                    ...(posterImg?.url ? { poster: posterImg.url } : {}),
-                    ...(width ? { width: Math.round(width) } : {}),
-                    ...(height ? { height: Math.round(height) } : {}),
-                  });
-                }
-                if (posterImg) images.push(posterImg);
-              } else if (typeof m?.url === 'string') {
-                const resImg = toResolvedImage(m.url, { width, height });
+    // Fetch FxTwitter, VxTwitter, and Syndication in parallel for speed + maximum reply/media coverage
+    const [fxRes, vxRes, synRes] = await Promise.allSettled([
+      fetchJsonSafe(fxUrlPrimary, 'AlfreelncSecretVault/1.0 (+preview)', 6500).then(async (d) => {
+        if (d?.tweet) return d;
+        return fxUrlUser ? fetchJsonSafe(fxUrlUser, 'AlfreelncSecretVault/1.0 (+preview)', 5000) : null;
+      }),
+      fetchJsonSafe(vxUrl, BROWSER_UA, 6500),
+      fetchJsonSafe(synUrl, BROWSER_UA, 6000),
+    ]);
+
+    const fxData = fxRes.status === 'fulfilled' ? fxRes.value : null;
+    const vxData = vxRes.status === 'fulfilled' ? vxRes.value : null;
+    const synData = synRes.status === 'fulfilled' ? synRes.value : null;
+
+    // 1. Parse FxTwitter (preferred for full multi-photo & HD video)
+    const tweet = fxData?.tweet;
+    if (tweet) {
+      if (tweet.author?.screen_name) {
+        accountName = `@${tweet.author.screen_name}`;
+      }
+      if (typeof tweet.text === 'string' && tweet.text.trim()) {
+        caption = tweet.text.trim();
+      }
+
+      const collectFromMedia = (mediaObj: any) => {
+        if (!mediaObj) return;
+        if (Array.isArray(mediaObj.all) && mediaObj.all.length > 0) {
+          for (const m of mediaObj.all) {
+            const width = Number(m?.width || 0) || undefined;
+            const height = Number(m?.height || 0) || undefined;
+            if (m?.type === 'video' || m?.type === 'gif') {
+              const vidPick = pickBestXVideoUrl(m);
+              const posterImg = typeof m?.thumbnail_url === 'string' ? toResolvedImage(m.thumbnail_url, { width, height }) : null;
+              if (vidPick) {
+                media.push({
+                  type: 'video',
+                  url: vidPick.url,
+                  format: vidPick.format,
+                  ...(posterImg?.url ? { poster: posterImg.url } : {}),
+                  ...(width ? { width: Math.round(width) } : {}),
+                  ...(height ? { height: Math.round(height) } : {}),
+                });
+              }
+              if (posterImg) images.push(posterImg);
+            } else {
+              const mediaUrl = m?.url || m?.thumbnail_url;
+              if (typeof mediaUrl === 'string' && !/\.(mp4|m3u8)(\?|$)/i.test(mediaUrl)) {
+                const resImg = toResolvedImage(mediaUrl, { width, height });
                 if (resImg) {
                   images.push(resImg);
                   media.push({
@@ -1496,164 +1402,292 @@ async function resolveXPost(parsedUrl: URL): Promise<SocialPreviewResult> {
                 }
               }
             }
-          } else if (Array.isArray(data?.mediaURLs)) {
-            for (const u of data.mediaURLs) {
-              if (typeof u === 'string') {
-                if (/\.(mp4|m3u8)(\?|$)/i.test(u)) {
-                  const vidUrl = toSafeVideoUrl(u);
-                  if (vidUrl) {
-                    media.push({
-                      type: 'video',
-                      url: vidUrl,
-                      format: isHlsPlaylistUrl(vidUrl) ? 'hls' : 'mp4',
-                    });
-                  }
-                } else {
-                  const resImg = toResolvedImage(u);
-                  if (resImg) {
-                    images.push(resImg);
-                    media.push({ type: 'image', url: resImg.url });
-                  }
+          }
+        } else {
+          if (Array.isArray(mediaObj.photos) && mediaObj.photos.length > 0) {
+            for (const p of mediaObj.photos) {
+              if (typeof p?.url === 'string') {
+                const resImg = toResolvedImage(p.url, {
+                  width: Number(p?.width || 0) || undefined,
+                  height: Number(p?.height || 0) || undefined,
+                });
+                if (resImg) {
+                  images.push(resImg);
+                  media.push({
+                    type: 'image',
+                    url: resImg.url,
+                    ...(resImg.width ? { width: resImg.width } : {}),
+                    ...(resImg.height ? { height: resImg.height } : {}),
+                  });
                 }
               }
             }
           }
-          if (Array.isArray(data?.replies)) {
-            for (const r of data.replies) {
-              if (!r || typeof r !== 'object') continue;
-              const rText = typeof r.text === 'string' ? r.text.trim() : '';
-              const rImgList: unknown[] = [];
-              if (Array.isArray(r.media_extended)) {
-                for (const rm of r.media_extended) {
-                  const u = rm?.type === 'video' || rm?.type === 'gif' ? rm?.thumbnail_url : rm?.url || rm?.thumbnail_url;
-                  if (typeof u === 'string') rImgList.push(u);
-                }
+          if (Array.isArray(mediaObj.videos) && mediaObj.videos.length > 0) {
+            for (const v of mediaObj.videos) {
+              const width = Number(v?.width || 0) || undefined;
+              const height = Number(v?.height || 0) || undefined;
+              const vidPick = pickBestXVideoUrl(v);
+              const posterImg = typeof v?.thumbnail_url === 'string' ? toResolvedImage(v.thumbnail_url, { width, height }) : null;
+              if (vidPick) {
+                media.push({
+                  type: 'video',
+                  url: vidPick.url,
+                  format: vidPick.format,
+                  ...(posterImg?.url ? { poster: posterImg.url } : {}),
+                  ...(width ? { width: Math.round(width) } : {}),
+                  ...(height ? { height: Math.round(height) } : {}),
+                });
               }
-              const rImgs = sanitizeCommentImages(rImgList);
-              if (!rText && rImgs.length === 0) continue;
-              comments.push({
-                id: r.tweetID ? String(r.tweetID) : r.id ? String(r.id) : undefined,
-                author: r.user_name || (r.user_screen_name ? `@${r.user_screen_name}` : 'X User'),
-                handle: r.user_screen_name ? `@${r.user_screen_name}` : undefined,
-                avatarUrl: typeof r.user_profile_image_url === 'string' ? r.user_profile_image_url : undefined,
-                text: rText,
-                createdAt: formatUnixOrIsoDate(r.date_epoch ?? r.date),
-                likesCount: typeof r.likes === 'number' ? r.likes : undefined,
-                images: rImgs.length > 0 ? rImgs : undefined,
-              });
-            }
-          }
-          if (data?.qrt && (data.qrt.text || Array.isArray(data.qrt.media_extended))) {
-            const qImgList: unknown[] = [];
-            if (Array.isArray(data.qrt.media_extended)) {
-              for (const qm of data.qrt.media_extended) {
-                const u = qm?.type === 'video' || qm?.type === 'gif' ? qm?.thumbnail_url : qm?.url || qm?.thumbnail_url;
-                if (typeof u === 'string') qImgList.push(u);
-              }
-            }
-            const qImgs = sanitizeCommentImages(qImgList);
-            if (data.qrt.text || qImgs.length > 0) {
-              comments.push({
-                id: data.qrt.tweetID ? `quote:${data.qrt.tweetID}` : undefined,
-                author: data.qrt.user_name || (data.qrt.user_screen_name ? `@${data.qrt.user_screen_name}` : 'Kutipan X'),
-                handle: data.qrt.user_screen_name ? `@${data.qrt.user_screen_name}` : undefined,
-                avatarUrl: typeof data.qrt.user_profile_image_url === 'string' ? data.qrt.user_profile_image_url : undefined,
-                text: typeof data.qrt.text === 'string' ? data.qrt.text.trim() : '',
-                createdAt: formatUnixOrIsoDate(data.qrt.date_epoch ?? data.qrt.date),
-                likesCount: typeof data.qrt.likes === 'number' ? data.qrt.likes : undefined,
-                images: qImgs.length > 0 ? qImgs : undefined,
-              });
-            }
-          }
-          images = dedupeImages(images);
-          media = dedupeMediaItems(media);
-          comments = dedupeComments(comments);
-        } catch {
-          // continue to fallback
-        }
-      }
-    }
-
-    // 3. Twitter Syndication API fallback (supports BOTH MP4 and HLS .m3u8 variants)
-    if (media.length === 0) {
-      const token = ((Number(tweetId) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '');
-      const synRes = await safeFetch(
-        `https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&lang=en&token=${encodeURIComponent(token || 'a')}`,
-        {
-          headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' },
-          timeoutMs: 8000,
-        }
-      );
-      if (synRes?.response.ok) {
-        try {
-          const data: any = await synRes.response.json();
-          if (data?.user?.screen_name) accountName = `@${data.user.screen_name}`;
-          if (!caption && typeof data?.text === 'string') caption = data.text.trim();
-          const mediaList = Array.isArray(data?.mediaDetails) ? data.mediaDetails : [];
-          for (const m of mediaList) {
-            const width = Number(m?.original_info?.width || 0) || undefined;
-            const height = Number(m?.original_info?.height || 0) || undefined;
-            const mediaUrl = m?.media_url_https || m?.media_url;
-            const posterImg = typeof mediaUrl === 'string'
-              ? toResolvedImage(mediaUrl.includes('?') ? mediaUrl : `${mediaUrl}?name=large`, { width, height })
-              : null;
-
-            const vidPick = pickBestXVideoUrl(m);
-            if (vidPick) {
-              media.push({
-                type: 'video',
-                url: vidPick.url,
-                format: vidPick.format,
-                ...(posterImg?.url ? { poster: posterImg.url } : {}),
-                ...(width ? { width: Math.round(width) } : {}),
-                ...(height ? { height: Math.round(height) } : {}),
-              });
               if (posterImg) images.push(posterImg);
-            } else if (posterImg) {
-              images.push(posterImg);
-              media.push({
-                type: 'image',
-                url: posterImg.url,
-                ...(posterImg.width ? { width: posterImg.width } : {}),
-                ...(posterImg.height ? { height: posterImg.height } : {}),
-              });
             }
           }
-          const pushSynContext = (ctx: any, prefix: string) => {
-            if (!ctx || typeof ctx !== 'object') return;
-            const cText = typeof ctx.text === 'string' ? ctx.text.trim() : '';
-            const cMedia: unknown[] = [];
-            if (Array.isArray(ctx.mediaDetails)) {
-              for (const cm of ctx.mediaDetails) {
-                const u = cm?.media_url_https || cm?.media_url;
-                if (typeof u === 'string') {
-                  cMedia.push(u.includes('?') ? u : `${u}?name=large`);
+        }
+      };
+
+      collectFromMedia(tweet.media);
+      if (media.length === 0 && tweet.quote?.media) {
+        collectFromMedia(tweet.quote.media);
+      }
+
+      const extractFxReplyImages = (mObj: any): string[] => {
+        const imgs: string[] = [];
+        if (!mObj) return imgs;
+        const list = Array.isArray(mObj.all)
+          ? mObj.all
+          : [...(Array.isArray(mObj.photos) ? mObj.photos : []), ...(Array.isArray(mObj.videos) ? mObj.videos : [])];
+        for (const m of list) {
+          const u = m?.type === 'video' || m?.type === 'gif' ? m?.thumbnail_url : m?.url || m?.thumbnail_url;
+          if (typeof u === 'string' && u.trim()) imgs.push(u);
+        }
+        return sanitizeCommentImages(imgs);
+      };
+
+      const collectFxReplies = (list: unknown) => {
+        if (!Array.isArray(list)) return;
+        for (const r of list) {
+          if (!r || typeof r !== 'object') continue;
+          const rAuthor = r.author?.name || (r.author?.screen_name ? `@${r.author.screen_name}` : 'X User');
+          const rHandle = r.author?.screen_name ? `@${r.author.screen_name}` : undefined;
+          const rImgs = extractFxReplyImages(r.media);
+          const rText = typeof r.text === 'string' ? r.text.trim() : '';
+          if (!rText && rImgs.length === 0) continue;
+          comments.push({
+            id: r.id ? String(r.id) : undefined,
+            author: rAuthor,
+            handle: rHandle,
+            avatarUrl: typeof r.author?.avatar_url === 'string' ? r.author.avatar_url : undefined,
+            text: rText,
+            createdAt: formatUnixOrIsoDate(r.created_at ?? r.created_timestamp),
+            likesCount: typeof r.likes === 'number' ? r.likes : undefined,
+            images: rImgs.length > 0 ? rImgs : undefined,
+          });
+        }
+      };
+
+      collectFxReplies(fxData?.replies);
+      collectFxReplies(tweet?.replies);
+      collectFxReplies(fxData?.thread);
+      collectFxReplies(fxData?.conversation);
+      collectFxReplies(tweet?.conversation);
+      if (tweet.quote && (tweet.quote.text || tweet.quote.media)) {
+        const qImgs = extractFxReplyImages(tweet.quote.media);
+        comments.push({
+          id: tweet.quote.id ? `quote:${tweet.quote.id}` : undefined,
+          author:
+            tweet.quote.author?.name ||
+            (tweet.quote.author?.screen_name ? `@${tweet.quote.author.screen_name}` : 'Kutipan X'),
+          handle: tweet.quote.author?.screen_name ? `@${tweet.quote.author.screen_name}` : undefined,
+          avatarUrl:
+            typeof tweet.quote.author?.avatar_url === 'string' ? tweet.quote.author.avatar_url : undefined,
+          text: typeof tweet.quote.text === 'string' ? tweet.quote.text.trim() : '',
+          createdAt: formatUnixOrIsoDate(tweet.quote.created_at ?? tweet.quote.created_timestamp),
+          likesCount: typeof tweet.quote.likes === 'number' ? tweet.quote.likes : undefined,
+          images: qImgs.length > 0 ? qImgs : undefined,
+        });
+      }
+    }
+
+    // 2. Parse VxTwitter (fills missing media AND always merges extra replies/quote tweets)
+    if (vxData && typeof vxData === 'object') {
+      if (vxData.user_screen_name && (accountName === 'X' || !accountName)) {
+        accountName = `@${vxData.user_screen_name}`;
+      }
+      if (!caption && typeof vxData.text === 'string') caption = vxData.text.trim();
+      if (media.length === 0) {
+        if (Array.isArray(vxData.media_extended)) {
+          for (const m of vxData.media_extended) {
+            const width = Number(m?.size?.width || 0) || undefined;
+            const height = Number(m?.size?.height || 0) || undefined;
+            if (m?.type === 'video' || m?.type === 'gif') {
+              const vidPick = pickBestXVideoUrl(m);
+              const posterImg = typeof m?.thumbnail_url === 'string' ? toResolvedImage(m.thumbnail_url, { width, height }) : null;
+              if (vidPick) {
+                media.push({
+                  type: 'video',
+                  url: vidPick.url,
+                  format: vidPick.format,
+                  ...(posterImg?.url ? { poster: posterImg.url } : {}),
+                  ...(width ? { width: Math.round(width) } : {}),
+                  ...(height ? { height: Math.round(height) } : {}),
+                });
+              }
+              if (posterImg) images.push(posterImg);
+            } else if (typeof m?.url === 'string') {
+              const resImg = toResolvedImage(m.url, { width, height });
+              if (resImg) {
+                images.push(resImg);
+                media.push({
+                  type: 'image',
+                  url: resImg.url,
+                  ...(resImg.width ? { width: resImg.width } : {}),
+                  ...(resImg.height ? { height: resImg.height } : {}),
+                });
+              }
+            }
+          }
+        } else if (Array.isArray(vxData.mediaURLs)) {
+          for (const u of vxData.mediaURLs) {
+            if (typeof u === 'string') {
+              if (/\.(mp4|m3u8)(\?|$)/i.test(u)) {
+                const vidUrl = toSafeVideoUrl(u);
+                if (vidUrl) {
+                  media.push({
+                    type: 'video',
+                    url: vidUrl,
+                    format: isHlsPlaylistUrl(vidUrl) ? 'hls' : 'mp4',
+                  });
+                }
+              } else {
+                const resImg = toResolvedImage(u);
+                if (resImg) {
+                  images.push(resImg);
+                  media.push({ type: 'image', url: resImg.url });
                 }
               }
             }
-            const cImgs = sanitizeCommentImages(cMedia);
-            if (!cText && cImgs.length === 0) return;
-            comments.push({
-              id: ctx.id_str ? `${prefix}:${ctx.id_str}` : undefined,
-              author: ctx.user?.name || (ctx.user?.screen_name ? `@${ctx.user.screen_name}` : 'X User'),
-              handle: ctx.user?.screen_name ? `@${ctx.user.screen_name}` : undefined,
-              avatarUrl: typeof ctx.user?.profile_image_url_https === 'string' ? ctx.user.profile_image_url_https : undefined,
-              text: cText,
-              createdAt: formatUnixOrIsoDate(ctx.created_at),
-              likesCount: typeof ctx.favorite_count === 'number' ? ctx.favorite_count : undefined,
-              images: cImgs.length > 0 ? cImgs : undefined,
-            });
-          };
-          pushSynContext(data?.parent, 'parent');
-          pushSynContext(data?.quoted_tweet, 'quote');
-          images = dedupeImages(images);
-          media = dedupeMediaItems(media);
-          comments = dedupeComments(comments);
-        } catch {
-          // continue
+          }
+        }
+      }
+      if (Array.isArray(vxData.replies)) {
+        for (const r of vxData.replies) {
+          if (!r || typeof r !== 'object') continue;
+          const rText = typeof r.text === 'string' ? r.text.trim() : '';
+          const rImgList: unknown[] = [];
+          if (Array.isArray(r.media_extended)) {
+            for (const rm of r.media_extended) {
+              const u = rm?.type === 'video' || rm?.type === 'gif' ? rm?.thumbnail_url : rm?.url || rm?.thumbnail_url;
+              if (typeof u === 'string') rImgList.push(u);
+            }
+          }
+          const rImgs = sanitizeCommentImages(rImgList);
+          if (!rText && rImgs.length === 0) continue;
+          comments.push({
+            id: r.tweetID ? String(r.tweetID) : r.id ? String(r.id) : undefined,
+            author: r.user_name || (r.user_screen_name ? `@${r.user_screen_name}` : 'X User'),
+            handle: r.user_screen_name ? `@${r.user_screen_name}` : undefined,
+            avatarUrl: typeof r.user_profile_image_url === 'string' ? r.user_profile_image_url : undefined,
+            text: rText,
+            createdAt: formatUnixOrIsoDate(r.date_epoch ?? r.date),
+            likesCount: typeof r.likes === 'number' ? r.likes : undefined,
+            images: rImgs.length > 0 ? rImgs : undefined,
+          });
+        }
+      }
+      if (vxData.qrt && (vxData.qrt.text || Array.isArray(vxData.qrt.media_extended))) {
+        const qImgList: unknown[] = [];
+        if (Array.isArray(vxData.qrt.media_extended)) {
+          for (const qm of vxData.qrt.media_extended) {
+            const u = qm?.type === 'video' || qm?.type === 'gif' ? qm?.thumbnail_url : qm?.url || qm?.thumbnail_url;
+            if (typeof u === 'string') qImgList.push(u);
+          }
+        }
+        const qImgs = sanitizeCommentImages(qImgList);
+        if (vxData.qrt.text || qImgs.length > 0) {
+          comments.push({
+            id: vxData.qrt.tweetID ? `quote:${vxData.qrt.tweetID}` : undefined,
+            author: vxData.qrt.user_name || (vxData.qrt.user_screen_name ? `@${vxData.qrt.user_screen_name}` : 'Kutipan X'),
+            handle: vxData.qrt.user_screen_name ? `@${vxData.qrt.user_screen_name}` : undefined,
+            avatarUrl: typeof vxData.qrt.user_profile_image_url === 'string' ? vxData.qrt.user_profile_image_url : undefined,
+            text: typeof vxData.qrt.text === 'string' ? vxData.qrt.text.trim() : '',
+            createdAt: formatUnixOrIsoDate(vxData.qrt.date_epoch ?? vxData.qrt.date),
+            likesCount: typeof vxData.qrt.likes === 'number' ? vxData.qrt.likes : undefined,
+            images: qImgs.length > 0 ? qImgs : undefined,
+          });
         }
       }
     }
+
+    // 3. Parse Twitter Syndication (fills missing media + always merges parent/quoted context)
+    if (synData && typeof synData === 'object') {
+      if (synData.user?.screen_name && (accountName === 'X' || !accountName)) {
+        accountName = `@${synData.user.screen_name}`;
+      }
+      if (!caption && typeof synData.text === 'string') caption = synData.text.trim();
+      if (media.length === 0) {
+        const mediaList = Array.isArray(synData.mediaDetails) ? synData.mediaDetails : [];
+        for (const m of mediaList) {
+          const width = Number(m?.original_info?.width || 0) || undefined;
+          const height = Number(m?.original_info?.height || 0) || undefined;
+          const mediaUrl = m?.media_url_https || m?.media_url;
+          const posterImg = typeof mediaUrl === 'string'
+            ? toResolvedImage(mediaUrl.includes('?') ? mediaUrl : `${mediaUrl}?name=large`, { width, height })
+            : null;
+
+          const vidPick = pickBestXVideoUrl(m);
+          if (vidPick) {
+            media.push({
+              type: 'video',
+              url: vidPick.url,
+              format: vidPick.format,
+              ...(posterImg?.url ? { poster: posterImg.url } : {}),
+              ...(width ? { width: Math.round(width) } : {}),
+              ...(height ? { height: Math.round(height) } : {}),
+            });
+            if (posterImg) images.push(posterImg);
+          } else if (posterImg) {
+            images.push(posterImg);
+            media.push({
+              type: 'image',
+              url: posterImg.url,
+              ...(posterImg.width ? { width: posterImg.width } : {}),
+              ...(posterImg.height ? { height: posterImg.height } : {}),
+            });
+          }
+        }
+      }
+      const pushSynContext = (ctx: any, prefix: string) => {
+        if (!ctx || typeof ctx !== 'object') return;
+        const cText = typeof ctx.text === 'string' ? ctx.text.trim() : '';
+        const cMedia: unknown[] = [];
+        if (Array.isArray(ctx.mediaDetails)) {
+          for (const cm of ctx.mediaDetails) {
+            const u = cm?.media_url_https || cm?.media_url;
+            if (typeof u === 'string') {
+              cMedia.push(u.includes('?') ? u : `${u}?name=large`);
+            }
+          }
+        }
+        const cImgs = sanitizeCommentImages(cMedia);
+        if (!cText && cImgs.length === 0) return;
+        comments.push({
+          id: ctx.id_str ? `${prefix}:${ctx.id_str}` : undefined,
+          author: ctx.user?.name || (ctx.user?.screen_name ? `@${ctx.user.screen_name}` : 'X User'),
+          handle: ctx.user?.screen_name ? `@${ctx.user.screen_name}` : undefined,
+          avatarUrl: typeof ctx.user?.profile_image_url_https === 'string' ? ctx.user.profile_image_url_https : undefined,
+          text: cText,
+          createdAt: formatUnixOrIsoDate(ctx.created_at),
+          likesCount: typeof ctx.favorite_count === 'number' ? ctx.favorite_count : undefined,
+          images: cImgs.length > 0 ? cImgs : undefined,
+        });
+      };
+      pushSynContext(synData.parent, 'parent');
+      pushSynContext(synData.quoted_tweet, 'quote');
+    }
+
+    images = dedupeImages(images);
+    media = dedupeMediaItems(media);
+    comments = dedupeComments(comments);
   }
 
   return {
@@ -1912,99 +1946,81 @@ async function resolveInstagramPost(parsedUrl: URL): Promise<SocialPreviewResult
 
   if (parsedCode) {
     const { kind, code } = parsedCode;
-
-    // Strategy A: Instagram embed/captioned endpoint (best for multi-image carousels!)
-    const embedUrls = [
-      `https://www.instagram.com/${kind}/${code}/embed/captioned/`,
-      `https://www.instagram.com/p/${code}/embed/captioned/`,
-      `https://www.instagram.com/p/${code}/embed/`,
-    ];
-
-    for (const embedUrl of embedUrls) {
-      const res = await safeFetch(embedUrl, {
+    const fetchHtmlSafe = async (targetUrl: string, ua: string, timeoutMs = 6500): Promise<string | null> => {
+      const res = await safeFetch(targetUrl, {
         headers: {
-          'User-Agent': BROWSER_UA,
+          'User-Agent': ua,
           Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
           'Accept-Language': 'en-US,en;q=0.9,id;q=0.8',
         },
-        timeoutMs: 9000,
+        timeoutMs,
       });
-      if (!res?.response.ok) continue;
-      const html = await readResponseTextLimited(res.response);
-      const parsed = parseInstagramEmbedHtml(html, code);
-      if (parsed.username && accountName === 'Instagram') {
-        accountName = `@${parsed.username.replace(/^@/, '')}`;
-      }
-      if (!caption && parsed.caption) {
-        caption = parsed.caption;
-      }
-      if (parsed.images.length > images.length) {
-        images = parsed.images;
-      }
-      if (parsed.media.length > media.length) {
-        media = parsed.media;
-      }
-      if (parsed.comments.length > 0) {
-        comments = dedupeComments([...comments, ...parsed.comments]);
-      }
-      if ((media.length > 0 || images.length > 0) && comments.length > 0) break;
-    }
+      if (!res?.response.ok) return null;
+      return readResponseTextLimited(res.response);
+    };
 
-    // Strategy B: Direct post page with crawler/browser UA (og:image, og:video + embedded JSON + comments)
-    if ((media.length === 0 && images.length === 0) || comments.length === 0) {
-      const canonical = `https://www.instagram.com/${kind}/${code}/`;
-      for (const ua of [BROWSER_UA, CRAWLER_UA, TWITTERBOT_UA]) {
-        const res = await safeFetch(canonical, {
-          headers: {
-            'User-Agent': ua,
-            Accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
-            'Accept-Language': 'en-US,en;q=0.9',
-          },
-          timeoutMs: 8000,
-        });
-        if (!res?.response.ok) continue;
-        const html = await readResponseTextLimited(res.response);
+    const embedPrimary = `https://www.instagram.com/${kind}/${code}/embed/captioned/`;
+    const embedAlt = `https://www.instagram.com/p/${code}/embed/captioned/`;
+    const canonical = `https://www.instagram.com/${kind}/${code}/`;
 
-        const jsonRes = extractAnyJsonScriptMedia(html, code);
-        if (jsonRes.media.length > media.length) {
-          media = jsonRes.media;
-        }
-        if (jsonRes.comments.length > 0) {
-          comments = dedupeComments([...comments, ...jsonRes.comments]);
-        }
-        if (jsonRes.images.length > images.length) {
-          images = jsonRes.images;
-          if (jsonRes.username && accountName === 'Instagram') {
-            accountName = `@${jsonRes.username.replace(/^@/, '')}`;
-          }
-          if (!caption && jsonRes.caption) caption = jsonRes.caption;
-        }
+    // Run embed and direct canonical fetches in parallel to cut latency from ~30s to ~3-6s
+    const tasks = [
+      fetchHtmlSafe(embedPrimary, BROWSER_UA, 7000),
+      ...(embedAlt !== embedPrimary ? [fetchHtmlSafe(embedAlt, BROWSER_UA, 6500)] : []),
+      fetchHtmlSafe(canonical, BROWSER_UA, 7000),
+      fetchHtmlSafe(canonical, CRAWLER_UA, 6000),
+    ];
 
-        if (media.length === 0 && images.length === 0) {
-          const meta = extractMetaContents(html);
-          const metaImgs = [...meta.ogImages, ...meta.twitterImages]
-            .map((u) => toResolvedImage(u))
-            .filter((x): x is ResolvedSocialImage => Boolean(x));
-          const dedupedMeta = dedupeImages(metaImgs);
-          if (dedupedMeta.length > 0) {
-            images = dedupedMeta;
-          }
-          if (meta.ogVideos.length > 0) {
-            const posterUrl = dedupedMeta[0]?.url;
-            for (const v of meta.ogVideos) {
-              const safeVid = toSafeVideoUrl(v);
-              if (safeVid) media.push({ type: 'video', url: safeVid, ...(posterUrl ? { poster: posterUrl } : {}) });
-            }
-          } else if (dedupedMeta.length > 0) {
-            media = dedupedMeta.map((im) => ({ type: 'image' as const, url: im.url, width: im.width, height: im.height }));
-          }
-          if (!caption && meta.ogDescription) caption = meta.ogDescription;
-          if (accountName === 'Instagram' && meta.ogTitle) {
-            const handleMatch = meta.ogTitle.match(/@([a-z0-9._]+)/i);
-            if (handleMatch?.[1]) accountName = `@${handleMatch[1]}`;
-          }
+    const settled = await Promise.allSettled(tasks);
+    for (const s of settled) {
+      if (s.status !== 'fulfilled' || !s.value) continue;
+      const html = s.value;
+
+      const parsedEmbed = parseInstagramEmbedHtml(html, code);
+      if (parsedEmbed.username && accountName === 'Instagram') {
+        accountName = `@${parsedEmbed.username.replace(/^@/, '')}`;
+      }
+      if (!caption && parsedEmbed.caption) caption = parsedEmbed.caption;
+      if (parsedEmbed.images.length > images.length) images = parsedEmbed.images;
+      if (parsedEmbed.media.length > media.length) media = parsedEmbed.media;
+      if (parsedEmbed.comments.length > 0) {
+        comments = dedupeComments([...comments, ...parsedEmbed.comments]);
+      }
+
+      const jsonRes = extractAnyJsonScriptMedia(html, code);
+      if (jsonRes.media.length > media.length) media = jsonRes.media;
+      if (jsonRes.comments.length > 0) {
+        comments = dedupeComments([...comments, ...jsonRes.comments]);
+      }
+      if (jsonRes.images.length > images.length) {
+        images = jsonRes.images;
+        if (jsonRes.username && accountName === 'Instagram') {
+          accountName = `@${jsonRes.username.replace(/^@/, '')}`;
         }
-        if ((media.length > 0 || images.length > 0) && comments.length > 0) break;
+        if (!caption && jsonRes.caption) caption = jsonRes.caption;
+      }
+
+      if (media.length === 0 && images.length === 0) {
+        const meta = extractMetaContents(html);
+        const metaImgs = [...meta.ogImages, ...meta.twitterImages]
+          .map((u) => toResolvedImage(u))
+          .filter((x): x is ResolvedSocialImage => Boolean(x));
+        const dedupedMeta = dedupeImages(metaImgs);
+        if (dedupedMeta.length > 0) images = dedupedMeta;
+        if (meta.ogVideos.length > 0) {
+          const posterUrl = dedupedMeta[0]?.url;
+          for (const v of meta.ogVideos) {
+            const safeVid = toSafeVideoUrl(v);
+            if (safeVid) media.push({ type: 'video', url: safeVid, ...(posterUrl ? { poster: posterUrl } : {}) });
+          }
+        } else if (dedupedMeta.length > 0) {
+          media = dedupedMeta.map((im) => ({ type: 'image' as const, url: im.url, width: im.width, height: im.height }));
+        }
+        if (!caption && meta.ogDescription) caption = meta.ogDescription;
+        if (accountName === 'Instagram' && meta.ogTitle) {
+          const handleMatch = meta.ogTitle.match(/@([a-z0-9._]+)/i);
+          if (handleMatch?.[1]) accountName = `@${handleMatch[1]}`;
+        }
       }
     }
   } else {
@@ -2076,101 +2092,95 @@ async function resolveThreadsPost(parsedUrl: URL): Promise<SocialPreviewResult> 
     return true;
   });
 
-  for (const targetUrl of uniqueUrls) {
+  // Fetch threads.com, threads.net, and /embed in parallel for fast media + maximum replies coverage
+  const fetchThreadsHtml = async (targetUrl: string, ua: string) => {
+    const res = await safeFetch(targetUrl, {
+      headers: {
+        'User-Agent': ua,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9,id;q=0.8',
+      },
+      timeoutMs: 7000,
+    });
+    if (!res?.response.ok) return null;
+    const html = await readResponseTextLimited(res.response);
+    return { targetUrl, html };
+  };
+
+  const parallelRequests = uniqueUrls.map((u) => fetchThreadsHtml(u, BROWSER_UA));
+  const settledThreads = await Promise.allSettled(parallelRequests);
+
+  for (const s of settledThreads) {
+    if (s.status !== 'fulfilled' || !s.value) continue;
+    const { targetUrl, html } = s.value;
     const isEmbed = targetUrl.endsWith('/embed');
-    const uaList = isEmbed ? [BROWSER_UA] : [BROWSER_UA, CRAWLER_UA];
 
-    for (const ua of uaList) {
-      const res = await safeFetch(targetUrl, {
-        headers: {
-          'User-Agent': ua,
-          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          'Accept-Language': 'en-US,en;q=0.9,id;q=0.8',
-        },
-        timeoutMs: 9000,
-      });
-      if (!res?.response.ok) continue;
-      const html = await readResponseTextLimited(res.response);
-
-      // 1. Parse Relay / data-sjs JSON blocks (extracts FULL Threads carousel + video!)
-      if (code) {
-        const jsonRes = extractAnyJsonScriptMedia(html, code);
-        if (jsonRes.media.length > media.length) {
-          media = jsonRes.media;
-        }
-        if (jsonRes.comments.length > 0) {
-          comments = dedupeComments([...comments, ...jsonRes.comments]);
-        }
-        if (jsonRes.images.length > images.length) {
-          images = jsonRes.images;
-          if (jsonRes.username && accountName === 'Threads') {
-            accountName = `@${jsonRes.username.replace(/^@/, '')}`;
-          }
-          if (!caption && jsonRes.caption) caption = jsonRes.caption;
-        }
+    if (code) {
+      const jsonRes = extractAnyJsonScriptMedia(html, code);
+      if (jsonRes.media.length > media.length) media = jsonRes.media;
+      if (jsonRes.comments.length > 0) {
+        comments = dedupeComments([...comments, ...jsonRes.comments]);
       }
-
-      // 2. Embed img/video tag scan (if still empty)
-      if (media.length === 0 && isEmbed) {
-        const vidRegex = /<(?:video|source)\b[^>]+src=["'](https?:\/\/[^"']+)["'][^>]*>/gi;
-        let vm: RegExpExecArray | null;
-        while ((vm = vidRegex.exec(html)) !== null) {
-          const safeVid = toSafeVideoUrl(vm[1]);
-          if (safeVid && (safeVid.includes('cdninstagram.com') || safeVid.includes('fbcdn.net'))) {
-            media.push({ type: 'video', url: safeVid });
-          }
+      if (jsonRes.images.length > images.length) {
+        images = jsonRes.images;
+        if (jsonRes.username && accountName === 'Threads') {
+          accountName = `@${jsonRes.username.replace(/^@/, '')}`;
         }
+        if (!caption && jsonRes.caption) caption = jsonRes.caption;
       }
-      if (images.length === 0 && isEmbed) {
-        const imgRegex = /<img\b[^>]+src=["'](https?:\/\/[^"']+)["'][^>]*>/gi;
-        let m: RegExpExecArray | null;
-        const foundImgs: ResolvedSocialImage[] = [];
-        while ((m = imgRegex.exec(html)) !== null) {
-          const url = decodeHtmlEntities(m[1]);
-          if (url.includes('cdninstagram.com') || url.includes('fbcdn.net')) {
-            const resolved = toResolvedImage(url);
-            if (resolved) foundImgs.push(resolved);
-          }
-        }
-        const deduped = dedupeImages(foundImgs);
-        if (deduped.length > 0) images = deduped;
-      }
-
-      // 3. og:image / og:video / twitter:image fallback (only keep if not generic Threads logo)
-      if (media.length === 0 && images.length === 0) {
-        const meta = extractMetaContents(html);
-        const metaImgs = [...meta.ogImages, ...meta.twitterImages]
-          .filter((u) => {
-            const low = u.toLowerCase();
-            return !low.includes('threads-logo') && !low.includes('rsrc.php');
-          })
-          .map((u) => toResolvedImage(u))
-          .filter((x): x is ResolvedSocialImage => Boolean(x));
-        const dedupedMeta = dedupeImages(metaImgs);
-        if (dedupedMeta.length > 0) {
-          images = dedupedMeta;
-        }
-        if (meta.ogVideos.length > 0) {
-          const posterUrl = dedupedMeta[0]?.url;
-          for (const v of meta.ogVideos) {
-            const safeVid = toSafeVideoUrl(v);
-            if (safeVid) media.push({ type: 'video', url: safeVid, ...(posterUrl ? { poster: posterUrl } : {}) });
-          }
-        } else if (dedupedMeta.length > 0) {
-          media = dedupedMeta.map((im) => ({ type: 'image' as const, url: im.url, width: im.width, height: im.height }));
-        }
-        if (!caption && meta.ogDescription) caption = meta.ogDescription;
-        if (accountName === 'Threads' && meta.ogTitle) {
-          const handleMatch = meta.ogTitle.match(/@([a-z0-9._]+)/i);
-          if (handleMatch?.[1]) accountName = `@${handleMatch[1]}`;
-        }
-      }
-
-      // Stop early once we got full media AND comments
-      if ((media.length > 1 || images.length > 1) && comments.length > 0) break;
     }
 
-    if ((media.length > 1 || images.length > 1) && comments.length > 0) break;
+    if (media.length === 0 && isEmbed) {
+      const vidRegex = /<(?:video|source)\b[^>]+src=["'](https?:\/\/[^"']+)["'][^>]*>/gi;
+      let vm: RegExpExecArray | null;
+      while ((vm = vidRegex.exec(html)) !== null) {
+        const safeVid = toSafeVideoUrl(vm[1]);
+        if (safeVid && (safeVid.includes('cdninstagram.com') || safeVid.includes('fbcdn.net'))) {
+          media.push({ type: 'video', url: safeVid });
+        }
+      }
+    }
+    if (images.length === 0 && isEmbed) {
+      const imgRegex = /<img\b[^>]+src=["'](https?:\/\/[^"']+)["'][^>]*>/gi;
+      let m: RegExpExecArray | null;
+      const foundImgs: ResolvedSocialImage[] = [];
+      while ((m = imgRegex.exec(html)) !== null) {
+        const url = decodeHtmlEntities(m[1]);
+        if (url.includes('cdninstagram.com') || url.includes('fbcdn.net')) {
+          const resolved = toResolvedImage(url);
+          if (resolved) foundImgs.push(resolved);
+        }
+      }
+      const deduped = dedupeImages(foundImgs);
+      if (deduped.length > 0) images = deduped;
+    }
+
+    if (media.length === 0 && images.length === 0) {
+      const meta = extractMetaContents(html);
+      const metaImgs = [...meta.ogImages, ...meta.twitterImages]
+        .filter((u) => {
+          const low = u.toLowerCase();
+          return !low.includes('threads-logo') && !low.includes('rsrc.php');
+        })
+        .map((u) => toResolvedImage(u))
+        .filter((x): x is ResolvedSocialImage => Boolean(x));
+      const dedupedMeta = dedupeImages(metaImgs);
+      if (dedupedMeta.length > 0) images = dedupedMeta;
+      if (meta.ogVideos.length > 0) {
+        const posterUrl = dedupedMeta[0]?.url;
+        for (const v of meta.ogVideos) {
+          const safeVid = toSafeVideoUrl(v);
+          if (safeVid) media.push({ type: 'video', url: safeVid, ...(posterUrl ? { poster: posterUrl } : {}) });
+        }
+      } else if (dedupedMeta.length > 0) {
+        media = dedupedMeta.map((im) => ({ type: 'image' as const, url: im.url, width: im.width, height: im.height }));
+      }
+      if (!caption && meta.ogDescription) caption = meta.ogDescription;
+      if (accountName === 'Threads' && meta.ogTitle) {
+        const handleMatch = meta.ogTitle.match(/@([a-z0-9._]+)/i);
+        if (handleMatch?.[1]) accountName = `@${handleMatch[1]}`;
+      }
+    }
   }
 
   const finalMedia = dedupeMediaItems(
@@ -2340,41 +2350,60 @@ export async function extractSocialMedia(rawUrl: string): Promise<ExtractMediaRe
     };
   }
 
+  const cacheKey = parsed.toString();
+  const cached = readExtractCache(cacheKey);
+  if (cached) return cached;
+
+  const existingInFlight = inFlightExtracts.get(cacheKey);
+  if (existingInFlight) return existingInFlight;
+
   const platform = detectPlatformFromHost(parsed.hostname);
-  const resolved =
-    platform === 'x'
-      ? await resolveXPost(parsed)
-      : platform === 'instagram'
-      ? await resolveInstagramPost(parsed)
-      : await resolveThreadsPost(parsed);
+  const runPromise = (async (): Promise<ExtractMediaResult> => {
+    const resolved =
+      platform === 'x'
+        ? await resolveXPost(parsed)
+        : platform === 'instagram'
+        ? await resolveInstagramPost(parsed)
+        : await resolveThreadsPost(parsed);
 
-  const media: SocialMediaItem[] = dedupeMediaItems(
-    resolved.media && resolved.media.length > 0
-      ? resolved.media
-      : resolved.images.map((im) => ({
-          type: 'image' as const,
-          url: im.url,
-          ...(im.width ? { width: im.width } : {}),
-          ...(im.height ? { height: im.height } : {}),
-        }))
-  );
+    const media: SocialMediaItem[] = dedupeMediaItems(
+      resolved.media && resolved.media.length > 0
+        ? resolved.media
+        : resolved.images.map((im) => ({
+            type: 'image' as const,
+            url: im.url,
+            ...(im.width ? { width: im.width } : {}),
+            ...(im.height ? { height: im.height } : {}),
+          }))
+    );
 
-  return {
-    ok: media.length > 0,
-    media,
-    platform: resolved.platform,
-    accountName: resolved.accountName,
-    caption: cleanSocialCaption(resolved.caption || '', resolved.platform),
-    sourceUrl: resolved.sourceUrl || parsed.toString(),
-    comments: dedupeComments(resolved.comments || []),
-    ...(media.length === 0
-      ? {
-          error:
-            resolved.warning ||
-            'Tidak ada varian video (MP4 maupun HLS) atau gambar yang ditemukan pada postingan ini (mungkin akun privat atau postingan dihapus).',
-        }
-      : {}),
-  };
+    const finalResult: ExtractMediaResult = {
+      ok: media.length > 0,
+      media,
+      platform: resolved.platform,
+      accountName: resolved.accountName,
+      caption: cleanSocialCaption(resolved.caption || '', resolved.platform),
+      sourceUrl: resolved.sourceUrl || cacheKey,
+      comments: dedupeComments(resolved.comments || []),
+      ...(media.length === 0
+        ? {
+            error:
+              resolved.warning ||
+              'Tidak ada varian video (MP4 maupun HLS) atau gambar yang ditemukan pada postingan ini (mungkin akun privat atau postingan dihapus).',
+          }
+        : {}),
+    };
+
+    writeExtractCache(cacheKey, finalResult);
+    return finalResult;
+  })();
+
+  inFlightExtracts.set(cacheKey, runPromise);
+  try {
+    return await runPromise;
+  } finally {
+    inFlightExtracts.delete(cacheKey);
+  }
 }
 
 function resolveSafeMediaContentType(rawContentType: string, parsedUrl: URL): {

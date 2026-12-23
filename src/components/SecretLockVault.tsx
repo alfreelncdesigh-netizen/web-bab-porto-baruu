@@ -243,12 +243,22 @@ const VaultSlideMedia = ({
   const [isScrubbing, setIsScrubbing] = useState<boolean>(false);
   const [scrubTime, setScrubTime] = useState<number | null>(null);
   const [hoverRatio, setHoverRatio] = useState<number | null>(null);
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [controlsVisible, setControlsVisible] = useState<boolean>(true);
+  const [tapFeedback, setTapFeedback] = useState<'play' | 'pause' | null>(null);
+  const [seekFeedback, setSeekFeedback] = useState<'-10d' | '+10d' | null>(null);
   const triggeredRefreshRef = useRef<boolean>(false);
   const notifiedFailRef = useRef<boolean>(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const seekTrackRef = useRef<HTMLDivElement | null>(null);
   const lastLiveSeekCommitRef = useRef<number>(0);
+  const lastTimeEmitRef = useRef<number>(0);
+  const hideControlsTimerRef = useRef<number | null>(null);
+  const tapTimerRef = useRef<number | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
+  const seekFeedbackTimerRef = useRef<number | null>(null);
+  const lastTapInfoRef = useRef<{ time: number; xRatio: number } | null>(null);
   const isScrubbingRef = useRef<boolean>(false);
   isScrubbingRef.current = isScrubbing;
 
@@ -275,6 +285,10 @@ const VaultSlideMedia = ({
     setIsScrubbing(false);
     setScrubTime(null);
     setHoverRatio(null);
+    setPlaybackRate(1);
+    setControlsVisible(true);
+    setTapFeedback(null);
+    setSeekFeedback(null);
     triggeredRefreshRef.current = false;
     notifiedFailRef.current = false;
 
@@ -462,6 +476,70 @@ const VaultSlideMedia = ({
     }
   }, []);
 
+  const scheduleHideControls = useCallback(() => {
+    if (!interactiveVideo) return;
+    if (hideControlsTimerRef.current) window.clearTimeout(hideControlsTimerRef.current);
+    setControlsVisible(true);
+    hideControlsTimerRef.current = window.setTimeout(() => {
+      const vid = videoRef.current;
+      if (vid && !vid.paused && !isScrubbingRef.current) {
+        setControlsVisible(false);
+      }
+    }, 3000);
+  }, [interactiveVideo]);
+
+  useEffect(() => {
+    return () => {
+      if (hideControlsTimerRef.current) window.clearTimeout(hideControlsTimerRef.current);
+      if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
+      if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
+      if (seekFeedbackTimerRef.current) window.clearTimeout(seekFeedbackTimerRef.current);
+    };
+  }, []);
+
+  const flashTapIcon = useCallback((kind: 'play' | 'pause') => {
+    setTapFeedback(kind);
+    if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = window.setTimeout(() => setTapFeedback(null), 520);
+  }, []);
+
+  const flashSeekBadge = useCallback((kind: '-10d' | '+10d') => {
+    setSeekFeedback(kind);
+    if (seekFeedbackTimerRef.current) window.clearTimeout(seekFeedbackTimerRef.current);
+    seekFeedbackTimerRef.current = window.setTimeout(() => setSeekFeedback(null), 600);
+  }, []);
+
+  const cyclePlaybackRate = useCallback(
+    (e: { stopPropagation: () => void }) => {
+      e.stopPropagation();
+      const rates = [1, 1.25, 1.5, 2];
+      setPlaybackRate((prev) => {
+        const idx = rates.indexOf(prev);
+        const next = rates[(idx + 1) % rates.length];
+        if (videoRef.current) videoRef.current.playbackRate = next;
+        return next;
+      });
+      scheduleHideControls();
+    },
+    [scheduleHideControls]
+  );
+
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.playbackRate = playbackRate;
+    }
+  }, [playbackRate, currentSrc]);
+
+  useEffect(() => {
+    if (!interactiveVideo) return;
+    if (!isPlaying || isScrubbing) {
+      if (hideControlsTimerRef.current) window.clearTimeout(hideControlsTimerRef.current);
+      setControlsVisible(true);
+    } else {
+      scheduleHideControls();
+    }
+  }, [interactiveVideo, isPlaying, isScrubbing, scheduleHideControls]);
+
   const togglePlayPause = useCallback(
     (e: { stopPropagation: () => void }) => {
       e.stopPropagation();
@@ -470,12 +548,15 @@ const VaultSlideMedia = ({
       if (vid.paused) {
         setUserPaused(false);
         attemptAutoplay(vid, isMuted);
+        if (interactiveVideo) flashTapIcon('play');
       } else {
         setUserPaused(true);
         vid.pause();
+        if (interactiveVideo) flashTapIcon('pause');
       }
+      scheduleHideControls();
     },
-    [failed, isMuted, attemptAutoplay]
+    [failed, isMuted, attemptAutoplay, interactiveVideo, flashTapIcon, scheduleHideControls]
   );
 
   useEffect(() => {
@@ -490,15 +571,18 @@ const VaultSlideMedia = ({
     }
   }, [item.type, shouldPlay, isMuted, currentSrc, useHlsProxy, failed, attemptAutoplay]);
 
-  // Smooth 60fps timeline progress updates while video is playing
+  // Throttled (~10Hz) timeline updates ONLY when interactive video viewer is open (no 60Hz churn in grid)
   useEffect(() => {
-    if (item.type !== 'video' || !isPlaying || isScrubbing || failed) return;
+    if (!interactiveVideo || item.type !== 'video' || !isPlaying || isScrubbing || failed) return;
     let rafId = 0;
-    const tick = () => {
-      const vid = videoRef.current;
-      if (vid && !isScrubbingRef.current) {
-        if (Number.isFinite(vid.currentTime)) setCurrentTime(vid.currentTime);
-        if (Number.isFinite(vid.duration) && vid.duration > 0) setDuration(vid.duration);
+    const tick = (now: number) => {
+      if (now - lastTimeEmitRef.current >= 100) {
+        lastTimeEmitRef.current = now;
+        const vid = videoRef.current;
+        if (vid && !isScrubbingRef.current) {
+          if (Number.isFinite(vid.currentTime)) setCurrentTime(vid.currentTime);
+          if (Number.isFinite(vid.duration) && vid.duration > 0) setDuration(vid.duration);
+        }
       }
       rafId = window.requestAnimationFrame(tick);
     };
@@ -506,7 +590,7 @@ const VaultSlideMedia = ({
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [item.type, isPlaying, isScrubbing, failed]);
+  }, [interactiveVideo, item.type, isPlaying, isScrubbing, failed]);
 
   const updateBufferedEnd = useCallback((vid: HTMLVideoElement) => {
     try {
@@ -755,32 +839,189 @@ const VaultSlideMedia = ({
   }
 
   if (item.type === 'video') {
+    // Lightweight poster-only card mode when rendered inside the masonry grid (prevents simultaneous video decoding & lag)
+    if (!interactiveVideo && !autoplayInView) {
+      return (
+        <div
+          ref={containerRef}
+          className={`relative w-full ${
+            posterSrc && !posterFailed ? 'min-h-[160px]' : 'aspect-[4/5] min-h-[180px]'
+          } rounded-2xl overflow-hidden bg-zinc-950 flex items-center justify-center select-none`}
+        >
+          {posterSrc && !posterFailed ? (
+            <img
+              src={posterSrc}
+              alt={alt}
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+              referrerPolicy="no-referrer"
+              onLoad={(e) => {
+                const el = e.currentTarget;
+                if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                  onDimensions?.(el.naturalWidth, el.naturalHeight);
+                }
+              }}
+              onError={() => {
+                if (
+                  item.poster &&
+                  isSocialCdnProxyEligible(item.poster) &&
+                  !posterSrc.startsWith('/api/img')
+                ) {
+                  setPosterSrc(buildSocialProxyUrl(item.poster));
+                } else {
+                  setPosterFailed(true);
+                }
+              }}
+              className={`w-full h-full object-cover block ${
+                hoverZoom ? 'transition-transform duration-300 group-hover:scale-[1.02]' : ''
+              }`}
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center bg-zinc-950">
+              <Film className="w-7 h-7 text-zinc-700" strokeWidth={1.5} />
+            </div>
+          )}
+
+          {/* Subtle centered X-style play badge */}
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <div className="w-11 h-11 rounded-full bg-black/65 border border-white/25 flex items-center justify-center text-white shadow-lg transition-transform duration-200 group-hover:scale-105">
+              <Play className="w-5 h-5 translate-x-[1px] fill-white" strokeWidth={1.75} />
+            </div>
+          </div>
+
+          {onDownload && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDownload();
+              }}
+              disabled={isDownloading}
+              aria-label="Unduh video"
+              title="Unduh video"
+              className="absolute top-2.5 left-2.5 z-20 w-8 h-8 rounded-full bg-black/75 hover:bg-black/95 disabled:opacity-60 text-white flex items-center justify-center cursor-pointer sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+            >
+              {isDownloading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+              ) : isDownloaded ? (
+                <Check className="w-3.5 h-3.5 text-[#00ba7c]" strokeWidth={1.75} />
+              ) : (
+                <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
+              )}
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    const handleVideoSurfaceClick = (e: {
+      stopPropagation: () => void;
+      clientX: number;
+      currentTarget: HTMLElement;
+    }) => {
+      e.stopPropagation();
+      if (!interactiveVideo) {
+        togglePlayPause(e);
+        return;
+      }
+      const rect = e.currentTarget.getBoundingClientRect();
+      const xRatio = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
+      const now = Date.now();
+      const prev = lastTapInfoRef.current;
+
+      if (prev && now - prev.time < 260) {
+        if (tapTimerRef.current) {
+          window.clearTimeout(tapTimerRef.current);
+          tapTimerRef.current = null;
+        }
+        lastTapInfoRef.current = null;
+        const vid = videoRef.current;
+        if (vid && Number.isFinite(vid.duration) && vid.duration > 0) {
+          if (xRatio < 0.35) {
+            commitSeekTime(vid.currentTime - 10, true);
+            flashSeekBadge('-10d');
+          } else if (xRatio > 0.65) {
+            commitSeekTime(vid.currentTime + 10, true);
+            flashSeekBadge('+10d');
+          } else {
+            togglePlayPause(e);
+          }
+        }
+        scheduleHideControls();
+        return;
+      }
+
+      lastTapInfoRef.current = { time: now, xRatio };
+      if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
+      tapTimerRef.current = window.setTimeout(() => {
+        lastTapInfoRef.current = null;
+        togglePlayPause(e);
+      }, 220);
+    };
+
     return (
       <div
         ref={containerRef}
+        onPointerMove={() => {
+          if (interactiveVideo) scheduleHideControls();
+        }}
         className={`relative w-full ${
           fullScreenSlide ? 'h-full' : loaded ? 'h-full' : 'min-h-[180px]'
-        } bg-transparent flex items-center justify-center select-none`}
+        } bg-black flex items-center justify-center select-none`}
       >
         {(!loaded || isResolvingLocal) && (
-          <div className="absolute inset-0 flex items-center justify-center bg-zinc-900/75 rounded-2xl pointer-events-none overflow-hidden">
+          <div className="absolute inset-0 flex items-center justify-center bg-black rounded-xl pointer-events-none overflow-hidden">
             {posterSrc && (
               <img
                 src={posterSrc}
                 alt={alt}
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-contain opacity-65"
+                className="w-full h-full object-contain opacity-60"
               />
             )}
-            <div className="absolute w-6 h-6 rounded-full border-2 border-zinc-600 border-t-white animate-spin" />
+            <div className="absolute w-7 h-7 rounded-full border-2 border-white/25 border-t-[#1d9bf0] animate-spin" />
           </div>
         )}
         {loaded && isBuffering && (
           <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/70 backdrop-blur-sm text-[11px] text-zinc-100">
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>Memuat...</span>
+            <div className="w-9 h-9 rounded-full bg-black/65 flex items-center justify-center">
+              <Loader2 className="w-5 h-5 text-white animate-spin" />
             </div>
+          </div>
+        )}
+        {tapFeedback && interactiveVideo && (
+          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+            <motion.div
+              key={tapFeedback}
+              initial={{ opacity: 0.9, scale: 0.85 }}
+              animate={{ opacity: 0, scale: 1.35 }}
+              transition={{ duration: 0.48, ease: [0.16, 1, 0.3, 1] }}
+              className="w-16 h-16 rounded-full bg-black/70 flex items-center justify-center text-white"
+            >
+              {tapFeedback === 'play' ? (
+                <Play className="w-7 h-7 translate-x-[2px] fill-white" strokeWidth={1.75} />
+              ) : (
+                <Pause className="w-7 h-7 fill-white" strokeWidth={1.75} />
+              )}
+            </motion.div>
+          </div>
+        )}
+        {seekFeedback && interactiveVideo && (
+          <div
+            className={`pointer-events-none absolute top-1/2 -translate-y-1/2 z-20 ${
+              seekFeedback === '-10d' ? 'left-[14%]' : 'right-[14%]'
+            }`}
+          >
+            <motion.div
+              key={seekFeedback}
+              initial={{ opacity: 0.95, scale: 0.9 }}
+              animate={{ opacity: 0, scale: 1.15 }}
+              transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+              className="px-3.5 py-2 rounded-full bg-black/80 text-white text-sm font-bold tabular-nums"
+            >
+              {seekFeedback}
+            </motion.div>
           </div>
         )}
         <video
@@ -796,6 +1037,7 @@ const VaultSlideMedia = ({
           onLoadedMetadata={(e) => {
             setLoaded(true);
             const el = e.currentTarget;
+            el.playbackRate = playbackRate;
             if (Number.isFinite(el.duration) && el.duration > 0) setDuration(el.duration);
             if (Number.isFinite(el.currentTime)) setCurrentTime(el.currentTime);
             updateBufferedEnd(el);
@@ -808,7 +1050,7 @@ const VaultSlideMedia = ({
             if (Number.isFinite(el.duration) && el.duration > 0) setDuration(el.duration);
           }}
           onTimeUpdate={(e) => {
-            if (isScrubbingRef.current) return;
+            if (isScrubbingRef.current || interactiveVideo) return;
             const el = e.currentTarget;
             if (Number.isFinite(el.currentTime)) setCurrentTime(el.currentTime);
             if (Number.isFinite(el.duration) && el.duration > 0) setDuration(el.duration);
@@ -864,10 +1106,10 @@ const VaultSlideMedia = ({
             if (isResolvingLocal || (!isHlsVideo && !currentSrc)) return;
             handleError();
           }}
-          onClick={togglePlayPause}
-          className={`w-full h-full object-contain cursor-pointer ${
-            fullScreenSlide ? 'rounded-xl' : 'rounded-2xl'
-          } block ${loaded ? 'opacity-100' : 'opacity-0'} transition-opacity duration-200`}
+          onClick={handleVideoSurfaceClick}
+          className={`w-full h-full object-contain cursor-pointer block ${
+            fullScreenSlide ? '' : 'rounded-2xl'
+          } ${loaded ? 'opacity-100' : 'opacity-0'} transition-opacity duration-200`}
         />
         {loaded && (() => {
           const hasDuration = duration > 0 && Number.isFinite(duration);
@@ -876,26 +1118,170 @@ const VaultSlideMedia = ({
           const bufferedPct = hasDuration ? Math.max(0, Math.min(100, (bufferedEnd / duration) * 100)) : 0;
           const previewRatio = isScrubbing && hasDuration ? progressPct / 100 : hoverRatio;
           const previewTime = previewRatio !== null && hasDuration ? previewRatio * duration : null;
+          const showBar = !interactiveVideo || controlsVisible || !isPlaying || isScrubbing;
+
+          if (interactiveVideo) {
+            return (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  scheduleHideControls();
+                }}
+                onPointerMove={(e) => e.stopPropagation()}
+                onPointerUp={(e) => e.stopPropagation()}
+                onTouchStart={(e) => {
+                  e.stopPropagation();
+                  scheduleHideControls();
+                }}
+                onTouchMove={(e) => e.stopPropagation()}
+                className={`absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3 sm:px-4 pt-10 pb-2 transition-opacity duration-200 ${
+                  showBar ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+                }`}
+              >
+                {hasDuration && (
+                  <div
+                    ref={seekTrackRef}
+                    role="slider"
+                    tabIndex={0}
+                    aria-label="Atur posisi menit video"
+                    aria-valuemin={0}
+                    aria-valuemax={Math.floor(duration)}
+                    aria-valuenow={Math.floor(displayTime)}
+                    aria-valuetext={formatVideoTime(displayTime)}
+                    onPointerDown={handleSeekPointerDown}
+                    onPointerMove={handleSeekPointerMove}
+                    onPointerUp={handleSeekPointerUp}
+                    onPointerCancel={handleSeekPointerUp}
+                    onPointerLeave={() => {
+                      if (!isScrubbingRef.current) setHoverRatio(null);
+                    }}
+                    onKeyDown={handleSeekKeyDown}
+                    className="group/scrub relative w-full h-6 flex items-center cursor-pointer touch-none select-none outline-none focus-visible:ring-1 focus-visible:ring-[#1d9bf0] rounded-full"
+                  >
+                    {previewTime !== null && previewRatio !== null && (
+                      <div
+                        style={{ left: `${Math.max(6, Math.min(94, previewRatio * 100))}%` }}
+                        className={`pointer-events-none absolute -top-6 -translate-x-1/2 px-2 py-0.5 rounded bg-black/90 text-[11px] font-medium text-white tabular-nums whitespace-nowrap transition-opacity duration-100 ${
+                          isScrubbing ? 'opacity-100' : 'opacity-0 group-hover/scrub:opacity-100'
+                        }`}
+                      >
+                        {formatVideoTime(previewTime)}
+                      </div>
+                    )}
+                    <div
+                      className={`relative w-full rounded-full bg-white/25 overflow-hidden transition-[height] duration-100 ${
+                        isScrubbing ? 'h-[5px]' : 'h-[3px] group-hover/scrub:h-[5px]'
+                      }`}
+                    >
+                      <div
+                        style={{ width: `${bufferedPct}%` }}
+                        className="absolute inset-y-0 left-0 bg-white/45 rounded-full"
+                      />
+                      <div
+                        style={{ width: `${progressPct}%` }}
+                        className="absolute inset-y-0 left-0 bg-[#1d9bf0] rounded-full"
+                      />
+                    </div>
+                    <div
+                      style={{ left: `${progressPct}%` }}
+                      className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow transition-transform duration-100 ${
+                        isScrubbing ? 'w-3.5 h-3.5 scale-100' : 'w-3 h-3 scale-90 group-hover/scrub:scale-110'
+                      }`}
+                    />
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2 pb-0.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <button
+                      type="button"
+                      onClick={togglePlayPause}
+                      aria-label={isPlaying ? 'Jeda video' : 'Putar video'}
+                      title={isPlaying ? 'Jeda video' : 'Putar video'}
+                      className="shrink-0 w-9 h-9 rounded-full hover:bg-white/15 text-white flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      {isPlaying ? (
+                        <Pause className="w-[18px] h-[18px] fill-white" strokeWidth={1.75} />
+                      ) : (
+                        <Play className="w-[18px] h-[18px] translate-x-[1px] fill-white" strokeWidth={1.75} />
+                      )}
+                    </button>
+
+                    {hasDuration && (
+                      <span className="shrink-0 text-[12px] text-white/95 font-medium tabular-nums leading-none whitespace-nowrap">
+                        {formatVideoTime(displayTime)}
+                        <span className="text-white/60"> / {formatVideoTime(duration)}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={cyclePlaybackRate}
+                      aria-label="Kecepatan putar"
+                      title="Ganti kecepatan putar"
+                      className="h-8 px-2.5 rounded-full hover:bg-white/15 text-[12px] font-semibold text-white tabular-nums cursor-pointer transition-colors"
+                    >
+                      {playbackRate}x
+                    </button>
+
+                    {onToggleMute && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleMute();
+                          scheduleHideControls();
+                        }}
+                        aria-label={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
+                        title={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
+                        className="w-9 h-9 rounded-full hover:bg-white/15 text-white flex items-center justify-center cursor-pointer transition-colors"
+                      >
+                        {isMuted ? (
+                          <VolumeX className="w-[18px] h-[18px]" strokeWidth={1.75} />
+                        ) : (
+                          <Volume2 className="w-[18px] h-[18px]" strokeWidth={1.75} />
+                        )}
+                      </button>
+                    )}
+
+                    {onFullscreen && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onFullscreen();
+                          scheduleHideControls();
+                        }}
+                        aria-label="Layar penuh"
+                        title="Layar penuh"
+                        className="w-9 h-9 rounded-full hover:bg-white/15 text-white flex items-center justify-center cursor-pointer transition-colors"
+                      >
+                        <Maximize2 className="w-[17px] h-[17px]" strokeWidth={1.75} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          }
+
           return (
             <div
               onClick={(e) => e.stopPropagation()}
               onPointerDown={(e) => e.stopPropagation()}
               onPointerMove={(e) => e.stopPropagation()}
               onPointerUp={(e) => e.stopPropagation()}
-              onTouchStart={(e) => e.stopPropagation()}
-              onTouchMove={(e) => e.stopPropagation()}
-              className={`absolute inset-x-0 bottom-0 z-20 flex items-center bg-gradient-to-t from-black/85 via-black/45 to-transparent ${
-                fullScreenSlide ? 'rounded-b-xl px-3 pb-2.5 pt-8 gap-2.5' : 'rounded-b-2xl px-2 pb-2 pt-7 gap-2'
-              }`}
+              className="absolute inset-x-0 bottom-0 z-20 flex items-center bg-gradient-to-t from-black/80 to-transparent rounded-b-2xl px-2 pb-2 pt-7 gap-2"
             >
               <button
                 type="button"
                 onClick={togglePlayPause}
                 aria-label={isPlaying ? 'Jeda video' : 'Putar video'}
                 title={isPlaying ? 'Jeda video' : 'Putar video'}
-                className={`shrink-0 rounded-full bg-black/75 hover:bg-black/95 border border-white/15 text-white flex items-center justify-center cursor-pointer transition-colors ${
-                  interactiveVideo ? 'w-8 h-8' : 'w-7 h-7'
-                }`}
+                className="shrink-0 w-7 h-7 rounded-full bg-black/75 hover:bg-black/95 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
                 {isPlaying ? (
                   <Pause className="w-3.5 h-3.5" strokeWidth={2} />
@@ -903,7 +1289,6 @@ const VaultSlideMedia = ({
                   <Play className="w-3.5 h-3.5 translate-x-[1px]" strokeWidth={2} />
                 )}
               </button>
-
               {hasDuration && (
                 <div
                   ref={seekTrackRef}
@@ -922,75 +1307,24 @@ const VaultSlideMedia = ({
                     if (!isScrubbingRef.current) setHoverRatio(null);
                   }}
                   onKeyDown={handleSeekKeyDown}
-                  className="group/scrub relative flex-1 h-7 flex items-center cursor-pointer touch-none select-none outline-none focus-visible:ring-1 focus-visible:ring-white/60 rounded-full"
+                  className="group/scrub relative flex-1 h-7 flex items-center cursor-pointer touch-none select-none outline-none rounded-full"
                 >
-                  {previewTime !== null && previewRatio !== null && (isScrubbing || interactiveVideo) && (
-                    <div
-                      style={{ left: `${Math.max(6, Math.min(94, previewRatio * 100))}%` }}
-                      className={`pointer-events-none absolute -top-6 -translate-x-1/2 px-1.5 py-0.5 rounded bg-black/90 border border-white/15 text-[10px] font-medium text-white tabular-nums whitespace-nowrap transition-opacity duration-100 ${
-                        isScrubbing ? 'opacity-100' : 'opacity-0 group-hover/scrub:opacity-100'
-                      }`}
-                    >
-                      {formatVideoTime(previewTime)}
-                    </div>
-                  )}
-                  <div
-                    className={`relative w-full rounded-full bg-white/25 overflow-hidden transition-[height] duration-100 ${
-                      isScrubbing ? 'h-[5px]' : 'h-[3px] group-hover/scrub:h-[5px]'
-                    }`}
-                  >
+                  <div className="relative w-full h-[3px] rounded-full bg-white/25 overflow-hidden">
                     <div
                       style={{ width: `${bufferedPct}%` }}
                       className="absolute inset-y-0 left-0 bg-white/40 rounded-full"
                     />
                     <div
                       style={{ width: `${progressPct}%` }}
-                      className="absolute inset-y-0 left-0 bg-white rounded-full"
+                      className="absolute inset-y-0 left-0 bg-[#1d9bf0] rounded-full"
                     />
                   </div>
-                  <div
-                    style={{ left: `${progressPct}%` }}
-                    className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow transition-transform duration-100 ${
-                      isScrubbing
-                        ? 'w-3.5 h-3.5 scale-100'
-                        : interactiveVideo
-                        ? 'w-3 h-3 scale-90 group-hover/scrub:scale-110'
-                        : 'w-2.5 h-2.5 scale-75 sm:scale-0 sm:group-hover/scrub:scale-100'
-                    }`}
-                  />
                 </div>
               )}
-
               {hasDuration && (
-                <span
-                  className={`shrink-0 text-white/90 font-medium tabular-nums leading-none whitespace-nowrap ${
-                    interactiveVideo ? 'text-[11px]' : 'text-[10px]'
-                  }`}
-                >
-                  {formatVideoTime(displayTime)}
-                  <span className="text-white/55">
-                    {interactiveVideo ? ` / ${formatVideoTime(duration)}` : `/${formatVideoTime(duration)}`}
-                  </span>
+                <span className="shrink-0 text-[10px] text-white/90 font-medium tabular-nums leading-none whitespace-nowrap">
+                  {formatVideoTime(displayTime)}/{formatVideoTime(duration)}
                 </span>
-              )}
-
-              {interactiveVideo && onToggleMute && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleMute();
-                  }}
-                  aria-label={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
-                  title={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
-                  className="shrink-0 w-8 h-8 rounded-full bg-black/75 hover:bg-black/95 border border-white/15 text-white flex items-center justify-center cursor-pointer transition-colors"
-                >
-                  {isMuted ? (
-                    <VolumeX className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  ) : (
-                    <Volume2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  )}
-                </button>
               )}
             </div>
           );
@@ -1006,7 +1340,7 @@ const VaultSlideMedia = ({
                 }}
                 aria-label={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
                 title={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
-                className="w-7 h-7 rounded-full bg-black/70 hover:bg-black/95 text-white flex items-center justify-center cursor-pointer transition-colors"
+                className="w-7 h-7 rounded-full bg-black/75 hover:bg-black/95 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
                 {isMuted ? (
                   <VolumeX className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -1024,7 +1358,7 @@ const VaultSlideMedia = ({
                 }}
                 aria-label="Layar penuh"
                 title="Layar penuh"
-                className="w-7 h-7 rounded-full bg-black/70 hover:bg-black/95 text-white flex items-center justify-center cursor-pointer transition-colors"
+                className="w-7 h-7 rounded-full bg-black/75 hover:bg-black/95 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
                 <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
               </button>
@@ -1039,7 +1373,7 @@ const VaultSlideMedia = ({
                 disabled={isDownloading}
                 aria-label="Unduh video"
                 title="Unduh video"
-                className="w-7 h-7 rounded-full bg-black/70 hover:bg-black/95 disabled:opacity-60 text-white flex items-center justify-center cursor-pointer transition-colors"
+                className="w-7 h-7 rounded-full bg-black/75 hover:bg-black/95 disabled:opacity-60 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
                 {isDownloading ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
@@ -1707,12 +2041,22 @@ const VaultCommentsDrawer = ({
   isRefreshing,
   onRefreshComments,
   onPreviewImage,
+  onClose,
 }: {
   comments: VaultCommentItem[];
   isRefreshing: boolean;
   onRefreshComments?: () => void;
   onPreviewImage: (src: string) => void;
+  onClose?: () => void;
 }) => {
+  const [query, setQuery] = useState('');
+  const [visibleCount, setVisibleCount] = useState(40);
+  const [brokenAvatars, setBrokenAvatars] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    setVisibleCount(40);
+  }, [comments.length]);
+
   const formatShortDate = (raw?: string) => {
     if (!raw) return '';
     const d = new Date(raw);
@@ -1727,113 +2071,202 @@ const VaultCommentsDrawer = ({
     return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
   };
 
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return comments;
+    return comments.filter(
+      (c) =>
+        (c.author || '').toLowerCase().includes(q) ||
+        (c.handle || '').toLowerCase().includes(q) ||
+        (c.text || '').toLowerCase().includes(q)
+    );
+  }, [comments, query]);
+
+  const shown = filtered.slice(0, visibleCount);
+  const remaining = filtered.length - shown.length;
+
   return (
-    <motion.div
-      initial={{ opacity: 0, y: -6 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -6 }}
-      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-      className="w-full border-t border-[#2f3336] mt-2 pt-3 pb-6 space-y-3"
-    >
-      <div className="flex items-center justify-between">
-        <span className="text-[13px] font-semibold text-[#e7e9ea]">
-          Komentar{comments.length > 0 ? ` · ${comments.length}` : ''}
-        </span>
-        {onRefreshComments && (
-          <button
-            type="button"
-            onClick={onRefreshComments}
-            disabled={isRefreshing}
-            className="inline-flex items-center gap-1.5 text-xs text-[#71767b] hover:text-[#1d9bf0] disabled:opacity-50 transition-colors cursor-pointer"
-          >
-            <RefreshCw size={13} strokeWidth={1.75} className={isRefreshing ? 'animate-spin' : ''} />
-            <span>{isRefreshing ? 'Memuat...' : 'Muat ulang'}</span>
-          </button>
-        )}
+    <div className="flex flex-col h-full bg-black text-[#e7e9ea]">
+      <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[#2f3336] shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-[15px] font-bold tracking-tight">Balasan</span>
+          {comments.length > 0 && (
+            <span className="text-[13px] text-[#71767b] tabular-nums">{comments.length}</span>
+          )}
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          {onRefreshComments && (
+            <button
+              type="button"
+              onClick={onRefreshComments}
+              disabled={isRefreshing}
+              aria-label="Muat ulang balasan"
+              title="Muat ulang balasan"
+              className="w-9 h-9 rounded-full hover:bg-white/10 text-[#71767b] hover:text-[#1d9bf0] disabled:opacity-50 flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <RefreshCw size={15} strokeWidth={1.75} className={isRefreshing ? 'animate-spin' : ''} />
+            </button>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tutup panel balasan"
+              title="Tutup balasan"
+              className="w-9 h-9 rounded-full hover:bg-white/10 text-[#71767b] hover:text-[#e7e9ea] flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <X size={17} strokeWidth={1.75} />
+            </button>
+          )}
+        </div>
       </div>
 
-      {comments.length === 0 ? (
-        <div className="py-6 text-center border border-[#2f3336]/70 rounded-2xl bg-[#0a0a0a] px-4">
-          <MessageCircle size={18} strokeWidth={1.5} className="mx-auto text-[#71767b] mb-1.5" />
-          <p className="text-xs text-[#71767b]">
-            {isRefreshing
-              ? 'Mengambil komentar dari postingan...'
-              : 'Belum ada komentar yang berhasil diambil dari postingan ini.'}
-          </p>
-        </div>
-      ) : (
-        <div className="divide-y divide-[#2f3336]/80 border border-[#2f3336]/80 rounded-2xl bg-[#0a0a0a] overflow-hidden">
-          {comments.map((comment, cIdx) => {
-            const initials = (comment.author || '?').replace(/^@/, '').slice(0, 1).toUpperCase();
-            const imgs = Array.isArray(comment.images) ? comment.images : [];
-            const timeLabel = formatShortDate(comment.createdAt);
-            return (
-              <div key={comment.id || `${comment.author}-${cIdx}`} className="flex gap-3 p-3.5">
-                <div className="w-8 h-8 rounded-full bg-zinc-800 border border-[#2f3336] shrink-0 overflow-hidden flex items-center justify-center text-[11px] font-semibold text-zinc-200">
-                  {comment.avatarUrl ? (
-                    <img
-                      src={
-                        isSocialCdnNeedingProxy(comment.avatarUrl)
-                          ? buildSocialProxyUrl(comment.avatarUrl)
-                          : comment.avatarUrl
-                      }
-                      alt={comment.author}
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    initials
-                  )}
-                </div>
-                <div className="flex-1 min-w-0 space-y-1.5">
-                  <div className="flex items-center gap-1.5 flex-wrap leading-tight">
-                    <span className="text-[13px] font-semibold text-[#e7e9ea] truncate max-w-[180px]">
-                      {comment.author}
-                    </span>
-                    {comment.handle && comment.handle !== comment.author && (
-                      <span className="text-[12px] text-[#71767b] truncate max-w-[140px]">
-                        {comment.handle}
-                      </span>
-                    )}
-                    {timeLabel && (
-                      <span className="text-[12px] text-[#71767b]">· {timeLabel}</span>
-                    )}
-                  </div>
-                  {comment.text && (
-                    <p className="text-[13px] text-[#e7e9ea] leading-relaxed whitespace-pre-line break-words">
-                      {comment.text}
-                    </p>
-                  )}
-                  {imgs.length > 0 && (
-                    <div
-                      className={`grid gap-1.5 pt-1 ${
-                        imgs.length === 1 ? 'grid-cols-1 max-w-sm' : 'grid-cols-2 max-w-md'
-                      }`}
-                    >
-                      {imgs.map((imgUrl, imgIdx) => (
-                        <VaultCommentImage
-                          key={`${imgUrl}-${imgIdx}`}
-                          url={imgUrl}
-                          alt={`Gambar komentar ${imgIdx + 1}`}
-                          onPreview={onPreviewImage}
-                        />
-                      ))}
-                    </div>
-                  )}
-                  {typeof comment.likesCount === 'number' && comment.likesCount > 0 && (
-                    <div className="inline-flex items-center gap-1 text-[11px] text-[#71767b] pt-0.5 tabular-nums">
-                      <Heart size={12} strokeWidth={1.75} />
-                      <span>{comment.likesCount.toLocaleString('id-ID')}</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+      {comments.length > 6 && (
+        <div className="px-4 py-2.5 border-b border-[#2f3336]/70 shrink-0">
+          <div className="relative">
+            <Search size={14} strokeWidth={1.75} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#71767b]" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Cari balasan atau akun..."
+              className="w-full bg-[#16181c] border border-transparent focus:border-[#1d9bf0] rounded-full pl-8 pr-3 py-1.5 text-[12px] text-[#e7e9ea] placeholder-[#71767b] outline-none transition-colors"
+            />
+          </div>
         </div>
       )}
-    </motion.div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:thin] scrollbar-thumb-zinc-800">
+        {isRefreshing && comments.length === 0 ? (
+          <div className="divide-y divide-[#2f3336]/60">
+            {[0, 1, 2, 3].map((sk) => (
+              <div key={sk} className="flex gap-3 p-4 animate-pulse">
+                <div className="w-9 h-9 rounded-full bg-zinc-900 shrink-0" />
+                <div className="flex-1 space-y-2 pt-1">
+                  <div className="h-3 w-1/3 rounded bg-zinc-900" />
+                  <div className="h-3 w-11/12 rounded bg-zinc-900" />
+                  <div className="h-3 w-2/3 rounded bg-zinc-900" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="py-12 px-5 text-center space-y-2">
+            <MessageCircle size={20} strokeWidth={1.5} className="mx-auto text-[#71767b]" />
+            <p className="text-[13px] text-[#71767b]">
+              {query.trim()
+                ? 'Tidak ada balasan yang cocok dengan pencarian.'
+                : 'Belum ada komentar publik yang berhasil dimuat dari postingan ini.'}
+            </p>
+            {!query.trim() && onRefreshComments && (
+              <button
+                type="button"
+                onClick={onRefreshComments}
+                disabled={isRefreshing}
+                className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#2f3336] hover:bg-white/10 text-xs font-semibold text-[#e7e9ea] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw size={13} className={isRefreshing ? 'animate-spin' : ''} />
+                <span>Coba ambil lagi</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="divide-y divide-[#2f3336]/75">
+            {shown.map((comment, cIdx) => {
+              const initials = (comment.author || '?').replace(/^@/, '').slice(0, 1).toUpperCase();
+              const imgs = Array.isArray(comment.images) ? comment.images : [];
+              const timeLabel = formatShortDate(comment.createdAt);
+              const avatarKey = comment.avatarUrl || '';
+              const showAvatar = Boolean(avatarKey && !brokenAvatars.has(avatarKey));
+              return (
+                <div key={comment.id || `${comment.author}-${cIdx}`} className="flex gap-3 px-4 py-3.5 hover:bg-white/[0.02] transition-colors">
+                  <div className="w-9 h-9 rounded-full bg-zinc-900 border border-[#2f3336]/80 shrink-0 overflow-hidden flex items-center justify-center text-[12px] font-semibold text-zinc-300">
+                    {showAvatar ? (
+                      <img
+                        src={
+                          isSocialCdnNeedingProxy(avatarKey)
+                            ? buildSocialProxyUrl(avatarKey)
+                            : avatarKey
+                        }
+                        alt={comment.author}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        onError={() => {
+                          setBrokenAvatars((prev) => {
+                            if (prev.has(avatarKey)) return prev;
+                            const next = new Set(prev);
+                            next.add(avatarKey);
+                            return next;
+                          });
+                        }}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      initials
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <div className="flex items-center gap-1.5 flex-wrap leading-tight">
+                      <span className="text-[13px] font-bold text-[#e7e9ea] truncate max-w-[180px]">
+                        {comment.author}
+                      </span>
+                      {comment.handle && comment.handle !== comment.author && (
+                        <span className="text-[12px] text-[#71767b] truncate max-w-[140px]">
+                          {comment.handle}
+                        </span>
+                      )}
+                      {timeLabel && (
+                        <span className="text-[12px] text-[#71767b] tabular-nums">· {timeLabel}</span>
+                      )}
+                    </div>
+                    {comment.text && (
+                      <p className="text-[13px] text-[#e7e9ea] leading-relaxed whitespace-pre-line break-words">
+                        {comment.text}
+                      </p>
+                    )}
+                    {imgs.length > 0 && (
+                      <div
+                        className={`grid gap-1.5 pt-1.5 ${
+                          imgs.length === 1 ? 'grid-cols-1 max-w-xs' : 'grid-cols-2 max-w-sm'
+                        }`}
+                      >
+                        {imgs.map((imgUrl, imgIdx) => (
+                          <VaultCommentImage
+                            key={`${imgUrl}-${imgIdx}`}
+                            url={imgUrl}
+                            alt={`Gambar balasan ${imgIdx + 1}`}
+                            onPreview={onPreviewImage}
+                          />
+                        ))}
+                      </div>
+                    )}
+                    {typeof comment.likesCount === 'number' && comment.likesCount > 0 && (
+                      <div className="inline-flex items-center gap-1 text-[11px] text-[#71767b] pt-1 tabular-nums">
+                        <Heart size={12} strokeWidth={1.75} />
+                        <span>{comment.likesCount.toLocaleString('id-ID')}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {remaining > 0 && (
+              <div className="p-4 text-center">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((prev) => prev + 60)}
+                  className="w-full py-2.5 rounded-full text-[13px] font-semibold text-[#1d9bf0] hover:bg-[#1d9bf0]/10 transition-colors cursor-pointer"
+                >
+                  Tampilkan {remaining} balasan lainnya
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
   );
 };
 
@@ -1879,12 +2312,13 @@ const VaultVerticalFeedModal = ({
   onArmLink: (id: string) => void;
   onDisarmLink: () => void;
   onRefreshItem: (item: SecretVaultItem) => void;
-  onFetchComments: (item: SecretVaultItem) => void;
+  onFetchComments: (item: SecretVaultItem, silent?: boolean) => void;
   onPlaybackFailed: (itemId: string) => void;
 }) => {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const slideRefs = useRef<(HTMLElement | null)[]>([]);
+  const prefetchedIdsRef = useRef<Set<string>>(new Set());
   const startIdx = Math.max(
     0,
     items.findIndex(
@@ -1897,40 +2331,35 @@ const VaultVerticalFeedModal = ({
   const [slideIndices, setSlideIndices] = useState<Record<string, number>>(() => ({
     [initialItemId]: initialSlideIndex,
   }));
-  const [openCommentsIds, setOpenCommentsIds] = useState<Set<string>>(() => new Set());
+  const [commentsPanelOpen, setCommentsPanelOpen] = useState<boolean>(false);
   const [previewCommentImg, setPreviewCommentImg] = useState<string | null>(null);
   const [isNativeFullscreen, setIsNativeFullscreen] = useState<boolean>(false);
 
-  const activeItemId = items[activeIndex]?.id || '';
-  const isActiveCommentsOpen = Boolean(activeItemId && openCommentsIds.has(activeItemId));
+  const activePost = items[activeIndex] || null;
+  const activePostComments = activePost && Array.isArray(activePost.comments) ? activePost.comments : [];
+
+  // Silent background prefetch for replies once per opened post so tapping Balasan feels instant
+  useEffect(() => {
+    if (!activePost) return;
+    if (prefetchedIdsRef.current.has(activePost.id)) return;
+    if (Array.isArray(activePost.comments) && activePost.comments.length > 0) return;
+    const src = activePost.sourceUrl || activePost.imageUrl;
+    if (!src || !isAllowedSocialExtractUrl(src)) return;
+    prefetchedIdsRef.current.add(activePost.id);
+    onFetchComments(activePost, true);
+  }, [activePost, onFetchComments]);
 
   const toggleComments = useCallback(
     (item: SecretVaultItem) => {
-      const opening = !openCommentsIds.has(item.id);
-      setOpenCommentsIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(item.id)) {
-          next.delete(item.id);
-        } else {
-          next.add(item.id);
+      setCommentsPanelOpen((prev) => {
+        const next = !prev;
+        if (next && (!item.comments || item.comments.length === 0)) {
+          onFetchComments(item, false);
         }
         return next;
       });
-
-      if (opening) {
-        if (!item.comments || item.comments.length === 0) {
-          onFetchComments(item);
-        }
-        window.requestAnimationFrame(() => {
-          const idx = items.findIndex((x) => x.id === item.id);
-          const node = idx >= 0 ? slideRefs.current[idx] : null;
-          if (node) {
-            node.scrollTo({ top: node.clientHeight * 0.48, behavior: 'smooth' });
-          }
-        });
-      }
     },
-    [items, onFetchComments, openCommentsIds]
+    [onFetchComments]
   );
 
   // Jump immediately to the clicked post when opening the feed
@@ -2011,15 +2440,17 @@ const VaultVerticalFeedModal = ({
       if (e.key === 'Escape') {
         if (previewCommentImg) {
           setPreviewCommentImg(null);
+        } else if (commentsPanelOpen) {
+          setCommentsPanelOpen(false);
         } else if (document.fullscreenElement) {
           document.exitFullscreen?.().catch(() => {});
         } else {
           onClose();
         }
-      } else if (!isActiveCommentsOpen && (e.key === 'ArrowDown' || e.key === 'PageDown')) {
+      } else if (!commentsPanelOpen && (e.key === 'ArrowDown' || e.key === 'PageDown')) {
         e.preventDefault();
         scrollToPost(activeIndex + 1);
-      } else if (!isActiveCommentsOpen && (e.key === 'ArrowUp' || e.key === 'PageUp')) {
+      } else if (!commentsPanelOpen && (e.key === 'ArrowUp' || e.key === 'PageUp')) {
         e.preventDefault();
         scrollToPost(activeIndex - 1);
       } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
@@ -2041,7 +2472,7 @@ const VaultVerticalFeedModal = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeIndex, items, onClose, scrollToPost, slideIndices, isActiveCommentsOpen, previewCommentImg]);
+  }, [activeIndex, items, onClose, scrollToPost, slideIndices, commentsPanelOpen, previewCommentImg]);
 
   if (items.length === 0) return null;
 
@@ -2052,242 +2483,301 @@ const VaultVerticalFeedModal = ({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.16 }}
-      className="fixed inset-0 z-[200010] bg-black text-[#e7e9ea] flex flex-col"
+      className="fixed inset-0 z-[200010] bg-black text-[#e7e9ea] flex flex-col lg:flex-row overflow-hidden"
     >
-      {/* Minimal X-style floating top bar */}
-      <div className="pointer-events-none absolute top-0 left-0 right-0 z-40 flex items-center justify-between px-3 sm:px-5 pt-3 pb-4 bg-gradient-to-b from-black/85 to-transparent">
-        <span className="pointer-events-auto text-[12px] font-medium tabular-nums text-[#e7e9ea]/80 px-2.5 py-1 rounded-full bg-black/60">
-          {Math.min(activeIndex + 1, items.length)} / {items.length}
-        </span>
-
-        <div className="pointer-events-auto flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onToggleMute}
-            aria-label={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
-            title={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
-            className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-[#e7e9ea] cursor-pointer transition-colors"
-          >
-            {isMuted ? <VolumeX size={18} strokeWidth={1.75} /> : <Volume2 size={18} strokeWidth={1.75} />}
-          </button>
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            aria-label={isNativeFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
-            title={isNativeFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
-            className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-[#e7e9ea] cursor-pointer transition-colors"
-          >
-            {isNativeFullscreen ? (
-              <Minimize2 size={17} strokeWidth={1.75} />
-            ) : (
-              <Maximize2 size={17} strokeWidth={1.75} />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (document.fullscreenElement) {
-                document.exitFullscreen?.().catch(() => {});
-              }
-              onClose();
-            }}
-            aria-label="Tutup"
-            title="Tutup"
-            className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-[#e7e9ea] cursor-pointer transition-colors"
-          >
-            <X size={19} strokeWidth={1.75} />
-          </button>
-        </div>
-      </div>
-
-      {/* Vertical Feed Container (snap pauses cleanly when comments are expanded on active post) */}
-      <div
-        ref={scrollerRef}
-        className={`w-full h-full overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
-          isActiveCommentsOpen ? '' : 'snap-y snap-mandatory'
-        }`}
-      >
-        {items.map((item, idx) => {
-          const itemMedia = getVaultItemMedia(item);
-          const isCurrentPost = idx === activeIndex;
-          const slideIdx = slideIndices[item.id] || 0;
-          const commentsList = Array.isArray(item.comments) ? item.comments : [];
-          const commentsOpen = openCommentsIds.has(item.id);
-          return (
-            <section
-              key={`${item.id}-${itemMedia[0]?.type || 'm'}-${idx}`}
-              data-feed-index={idx}
-              ref={(node) => {
-                slideRefs.current[idx] = node;
+      {/* Full-Height X Theater Video Stage */}
+      <div className="relative flex-1 min-w-0 h-full bg-black">
+        {/* Floating Minimal Top Bar */}
+        <div className="pointer-events-none absolute top-0 left-0 right-0 z-40 flex items-center justify-between px-3 sm:px-4 pt-3 pb-6 bg-gradient-to-b from-black/80 to-transparent">
+          <div className="pointer-events-auto flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (document.fullscreenElement) {
+                  document.exitFullscreen?.().catch(() => {});
+                }
+                onClose();
               }}
-              className={`w-full h-[100dvh] snap-start snap-always relative flex flex-col items-center pt-14 pb-4 px-3 sm:px-6 bg-black shrink-0 ${
-                commentsOpen ? 'overflow-y-auto [scrollbar-width:thin] scrollbar-thumb-zinc-800' : 'justify-between overflow-hidden'
-              }`}
+              aria-label="Kembali"
+              title="Kembali"
+              className="w-10 h-10 rounded-full hover:bg-white/15 flex items-center justify-center text-[#e7e9ea] cursor-pointer transition-colors"
             >
-              {/* Content Frame */}
-              <div
-                className={`w-full max-w-3xl flex items-center justify-center shrink-0 ${
-                  commentsOpen ? 'h-[58dvh] sm:h-[62dvh]' : 'flex-1 min-h-0'
-                } transition-[height] duration-200`}
+              <ArrowLeft size={20} strokeWidth={1.75} />
+            </button>
+            <span className="text-[13px] font-medium tabular-nums text-[#e7e9ea]/85">
+              {Math.min(activeIndex + 1, items.length)} / {items.length}
+            </span>
+          </div>
+
+          <div className="pointer-events-auto flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={onToggleMute}
+              aria-label={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
+              title={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
+              className="w-10 h-10 rounded-full hover:bg-white/15 flex items-center justify-center text-[#e7e9ea] cursor-pointer transition-colors"
+            >
+              {isMuted ? <VolumeX size={19} strokeWidth={1.75} /> : <Volume2 size={19} strokeWidth={1.75} />}
+            </button>
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              aria-label={isNativeFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
+              title={isNativeFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
+              className="w-10 h-10 rounded-full hover:bg-white/15 flex items-center justify-center text-[#e7e9ea] cursor-pointer transition-colors"
+            >
+              {isNativeFullscreen ? (
+                <Minimize2 size={18} strokeWidth={1.75} />
+              ) : (
+                <Maximize2 size={18} strokeWidth={1.75} />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (document.fullscreenElement) {
+                  document.exitFullscreen?.().catch(() => {});
+                }
+                onClose();
+              }}
+              aria-label="Tutup"
+              title="Tutup"
+              className="w-10 h-10 rounded-full hover:bg-white/15 flex items-center justify-center text-[#e7e9ea] cursor-pointer transition-colors"
+            >
+              <X size={20} strokeWidth={1.75} />
+            </button>
+          </div>
+        </div>
+
+        {/* Vertical Snap Feed */}
+        <div
+          ref={scrollerRef}
+          className="w-full h-full overflow-y-auto snap-y snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {items.map((item, idx) => {
+            const itemMedia = getVaultItemMedia(item);
+            const isCurrentPost = idx === activeIndex;
+            const slideIdx = slideIndices[item.id] || 0;
+            const commentsList = Array.isArray(item.comments) ? item.comments : [];
+            return (
+              <section
+                key={`${item.id}-${itemMedia[0]?.type || 'm'}-${idx}`}
+                data-feed-index={idx}
+                ref={(node) => {
+                  slideRefs.current[idx] = node;
+                }}
+                className="w-full h-[100dvh] snap-start snap-always relative flex flex-col justify-between bg-black shrink-0 overflow-hidden"
               >
-                <VaultMediaCarousel
-                  media={itemMedia}
-                  altPrefix={item.title || item.category || 'Media'}
-                  sourceUrl={item.sourceUrl}
-                  fullScreenSlide
-                  interactiveVideo
-                  isPostActive={isCurrentPost}
-                  isMuted={isMuted}
-                  onToggleMute={onToggleMute}
-                  activeIndex={slideIdx}
-                  onIndexChange={(next) =>
-                    setSlideIndices((prev) => ({ ...prev, [item.id]: next }))
-                  }
-                  showThumbStrip={itemMedia.length > 1}
-                  onExpiredOrBroken={() => onRefreshItem(item)}
-                  onPlaybackFailed={() => onPlaybackFailed(item.id)}
-                />
-              </div>
-
-              {/* Minimal X-style Post Footer & Action Bar */}
-              <div className="w-full max-w-3xl flex flex-col gap-2 pt-3 px-0.5 shrink-0">
-                {(item.accountName || item.title || item.category) && (
-                  <div className="flex items-center gap-2 min-w-0 flex-wrap text-[13px] leading-snug">
-                    {item.title && (
-                      <h4 className="font-bold text-[#e7e9ea] truncate max-w-[260px]">
-                        {item.title}
-                      </h4>
-                    )}
-                    {item.accountName && (
-                      <span className="text-[#71767b] truncate max-w-[180px]">
-                        {item.accountName}
-                      </span>
-                    )}
-                    {item.category && (
-                      <span className="text-[12px] text-[#71767b]">· {item.category}</span>
-                    )}
-                  </div>
-                )}
-
-                {item.caption && (
-                  <p className="text-[13px] sm:text-[14px] text-[#e7e9ea] leading-relaxed whitespace-pre-line break-words max-h-24 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                    {item.caption}
-                  </p>
-                )}
-
-                {/* X-style thin-line icon bar */}
-                <div className="flex items-center justify-between border-t border-[#2f3336] pt-2">
-                  <div className="flex items-center gap-1 sm:gap-2">
-                    <button
-                      type="button"
-                      onClick={() => toggleComments(item)}
-                      className={`group inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-xs transition-colors cursor-pointer ${
-                        commentsOpen
-                          ? 'text-[#1d9bf0] bg-[#1d9bf0]/10'
-                          : 'text-[#71767b] hover:text-[#1d9bf0] hover:bg-[#1d9bf0]/10'
-                      }`}
-                      aria-expanded={commentsOpen}
-                      aria-label="Tampilkan komentar"
-                      title="Komentar"
-                    >
-                      <MessageCircle size={17} strokeWidth={1.75} />
-                      <span className="tabular-nums text-[12px]">
-                        {commentsList.length > 0 ? commentsList.length : ''}
-                      </span>
-                    </button>
-
-                    {itemMedia[slideIdx] && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onDownload(
-                            itemMedia[slideIdx],
-                            item.title || item.accountName || item.category || 'media',
-                            slideIdx,
-                            `feed-${item.id}-${slideIdx}`
-                          )
-                        }
-                        disabled={downloadingKey === `feed-${item.id}-${slideIdx}`}
-                        className="inline-flex items-center justify-center w-8 h-8 rounded-full text-[#71767b] hover:text-[#00ba7c] hover:bg-[#00ba7c]/10 disabled:opacity-50 cursor-pointer transition-colors"
-                        aria-label="Unduh media"
-                        title="Unduh media ini"
-                      >
-                        {downloadingKey === `feed-${item.id}-${slideIdx}` ? (
-                          <Loader2 size={16} strokeWidth={1.75} className="animate-spin" />
-                        ) : downloadedKey === `feed-${item.id}-${slideIdx}` ? (
-                          <Check size={17} strokeWidth={1.75} className="text-[#00ba7c]" />
-                        ) : (
-                          <Download size={17} strokeWidth={1.75} />
-                        )}
-                      </button>
-                    )}
-
-                    {item.sourceUrl && (
-                      <button
-                        type="button"
-                        onClick={() => onCopy(item.id, item.sourceUrl)}
-                        className="inline-flex items-center justify-center w-8 h-8 rounded-full text-[#71767b] hover:text-[#1d9bf0] hover:bg-[#1d9bf0]/10 cursor-pointer transition-colors"
-                        aria-label="Salin link"
-                        title="Salin link asli"
-                      >
-                        {copiedId === item.id ? (
-                          <Check size={16} strokeWidth={1.75} className="text-[#00ba7c]" />
-                        ) : (
-                          <Link2 size={17} strokeWidth={1.75} />
-                        )}
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => onEdit(item)}
-                      className="inline-flex items-center justify-center w-8 h-8 rounded-full text-[#71767b] hover:text-[#e7e9ea] hover:bg-white/10 cursor-pointer transition-colors"
-                      aria-label="Edit"
-                      title="Edit item"
-                    >
-                      <Pencil size={16} strokeWidth={1.75} />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onDelete(item.id)}
-                      className="inline-flex items-center justify-center w-8 h-8 rounded-full text-[#71767b] hover:text-[#f91880] hover:bg-[#f91880]/10 cursor-pointer transition-colors"
-                      aria-label="Hapus"
-                      title="Hapus item"
-                    >
-                      <Trash2 size={16} strokeWidth={1.75} />
-                    </button>
-                  </div>
-
-                  <TwoStepLinkButtons
-                    itemId={item.id}
+                {/* Full-bleed Centered Media Canvas */}
+                <div className="flex-1 min-h-0 w-full flex items-center justify-center pt-12 pb-1">
+                  <VaultMediaCarousel
+                    media={itemMedia}
+                    altPrefix={item.title || item.category || 'Media'}
                     sourceUrl={item.sourceUrl}
-                    armedId={armedLinkId}
-                    onArm={onArmLink}
-                    onDisarm={onDisarmLink}
+                    fullScreenSlide
+                    interactiveVideo
+                    isPostActive={isCurrentPost}
+                    isMuted={isMuted}
+                    onToggleMute={onToggleMute}
+                    onFullscreen={toggleFullscreen}
+                    activeIndex={slideIdx}
+                    onIndexChange={(next) =>
+                      setSlideIndices((prev) => ({ ...prev, [item.id]: next }))
+                    }
+                    showThumbStrip={itemMedia.length > 1}
+                    onExpiredOrBroken={() => onRefreshItem(item)}
+                    onPlaybackFailed={() => onPlaybackFailed(item.id)}
                   />
                 </div>
 
-                {/* Expandable Comments Drawer opening smoothly downward under the content */}
-                <AnimatePresence initial={false}>
-                  {commentsOpen && (
-                    <VaultCommentsDrawer
-                      comments={commentsList}
-                      isRefreshing={refreshingCommentsId === item.id}
-                      onRefreshComments={
-                        item.sourceUrl && isAllowedSocialExtractUrl(item.sourceUrl)
-                          ? () => onFetchComments(item)
-                          : undefined
-                      }
-                      onPreviewImage={(src) => setPreviewCommentImg(src)}
-                    />
+                {/* X-style Bottom Metadata & Thin-Line Action Bar */}
+                <div className="w-full max-w-4xl mx-auto px-3 sm:px-5 pb-3 pt-2 shrink-0 bg-gradient-to-t from-black via-black/95 to-transparent space-y-1.5">
+                  {(item.title || item.accountName || item.category) && (
+                    <div className="flex items-center gap-2 min-w-0 flex-wrap text-[13px] leading-snug">
+                      {item.title && (
+                        <h4 className="font-bold text-[#e7e9ea] truncate max-w-[260px]">
+                          {item.title}
+                        </h4>
+                      )}
+                      {item.accountName && (
+                        <span className="text-[#71767b] truncate max-w-[180px]">
+                          {item.accountName}
+                        </span>
+                      )}
+                      {item.category && (
+                        <span className="text-[12px] text-[#71767b]">· {item.category}</span>
+                      )}
+                    </div>
                   )}
-                </AnimatePresence>
-              </div>
-            </section>
-          );
-        })}
+
+                  {item.caption && (
+                    <p className="text-[13px] text-[#e7e9ea]/90 leading-snug line-clamp-2 whitespace-pre-line break-words">
+                      {item.caption}
+                    </p>
+                  )}
+
+                  <div className="flex items-center justify-between border-t border-[#2f3336] pt-1.5">
+                    <div className="flex items-center gap-0.5 sm:gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleComments(item)}
+                        className={`inline-flex items-center gap-1.5 h-10 px-3 rounded-full text-xs transition-colors cursor-pointer ${
+                          commentsPanelOpen && isCurrentPost
+                            ? 'text-[#1d9bf0] bg-[#1d9bf0]/12'
+                            : 'text-[#71767b] hover:text-[#1d9bf0] hover:bg-[#1d9bf0]/10'
+                        }`}
+                        aria-expanded={commentsPanelOpen && isCurrentPost}
+                        aria-label="Tampilkan balasan"
+                        title="Balasan"
+                      >
+                        <MessageCircle size={18} strokeWidth={1.75} />
+                        <span className="tabular-nums text-[12px] font-medium">
+                          {commentsList.length > 0 ? commentsList.length : ''}
+                        </span>
+                      </button>
+
+                      {itemMedia[slideIdx] && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onDownload(
+                              itemMedia[slideIdx],
+                              item.title || item.accountName || item.category || 'media',
+                              slideIdx,
+                              `feed-${item.id}-${slideIdx}`
+                            )
+                          }
+                          disabled={downloadingKey === `feed-${item.id}-${slideIdx}`}
+                          className="inline-flex items-center justify-center w-10 h-10 rounded-full text-[#71767b] hover:text-[#00ba7c] hover:bg-[#00ba7c]/10 disabled:opacity-50 cursor-pointer transition-colors"
+                          aria-label="Unduh media"
+                          title="Unduh media ini"
+                        >
+                          {downloadingKey === `feed-${item.id}-${slideIdx}` ? (
+                            <Loader2 size={17} strokeWidth={1.75} className="animate-spin" />
+                          ) : downloadedKey === `feed-${item.id}-${slideIdx}` ? (
+                            <Check size={18} strokeWidth={1.75} className="text-[#00ba7c]" />
+                          ) : (
+                            <Download size={18} strokeWidth={1.75} />
+                          )}
+                        </button>
+                      )}
+
+                      {item.sourceUrl && (
+                        <button
+                          type="button"
+                          onClick={() => onCopy(item.id, item.sourceUrl)}
+                          className="inline-flex items-center justify-center w-10 h-10 rounded-full text-[#71767b] hover:text-[#1d9bf0] hover:bg-[#1d9bf0]/10 cursor-pointer transition-colors"
+                          aria-label="Salin link"
+                          title="Salin link asli"
+                        >
+                          {copiedId === item.id ? (
+                            <Check size={17} strokeWidth={1.75} className="text-[#00ba7c]" />
+                          ) : (
+                            <Link2 size={18} strokeWidth={1.75} />
+                          )}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => onEdit(item)}
+                        className="inline-flex items-center justify-center w-10 h-10 rounded-full text-[#71767b] hover:text-[#e7e9ea] hover:bg-white/10 cursor-pointer transition-colors"
+                        aria-label="Edit"
+                        title="Edit item"
+                      >
+                        <Pencil size={17} strokeWidth={1.75} />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onDelete(item.id)}
+                        className="inline-flex items-center justify-center w-10 h-10 rounded-full text-[#71767b] hover:text-[#f91880] hover:bg-[#f91880]/10 cursor-pointer transition-colors"
+                        aria-label="Hapus"
+                        title="Hapus item"
+                      >
+                        <Trash2 size={17} strokeWidth={1.75} />
+                      </button>
+                    </div>
+
+                    <TwoStepLinkButtons
+                      itemId={item.id}
+                      sourceUrl={item.sourceUrl}
+                      armedId={armedLinkId}
+                      onArm={onArmLink}
+                      onDisarm={onDisarmLink}
+                    />
+                  </div>
+                </div>
+              </section>
+            );
+          })}
+        </div>
       </div>
+
+      {/* Desktop Docked X-Style Right Replies Panel (keeps video full height) */}
+      <AnimatePresence initial={false}>
+        {commentsPanelOpen && activePost && (
+          <motion.aside
+            initial={{ opacity: 0, x: 24 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 24 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            className="hidden lg:flex flex-col w-[380px] xl:w-[420px] h-full shrink-0 border-l border-[#2f3336] bg-black z-30"
+          >
+            <VaultCommentsDrawer
+              comments={activePostComments}
+              isRefreshing={refreshingCommentsId === activePost.id}
+              onRefreshComments={
+                activePost.sourceUrl && isAllowedSocialExtractUrl(activePost.sourceUrl)
+                  ? () => onFetchComments(activePost, false)
+                  : undefined
+              }
+              onPreviewImage={(src) => setPreviewCommentImg(src)}
+              onClose={() => setCommentsPanelOpen(false)}
+            />
+          </motion.aside>
+        )}
+      </AnimatePresence>
+
+      {/* Mobile Slide-Up Bottom Sheet for Replies */}
+      <AnimatePresence>
+        {commentsPanelOpen && activePost && (
+          <div className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              onClick={() => setCommentsPanelOpen(false)}
+              className="absolute inset-0 bg-black/65"
+            />
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+              className="relative w-full h-[68dvh] max-h-[68dvh] rounded-t-3xl border-t border-[#2f3336] bg-black overflow-hidden flex flex-col"
+            >
+              <div className="flex justify-center pt-2.5 pb-1 shrink-0">
+                <span className="w-10 h-1 rounded-full bg-zinc-700" />
+              </div>
+              <div className="flex-1 min-h-0">
+                <VaultCommentsDrawer
+                  comments={activePostComments}
+                  isRefreshing={refreshingCommentsId === activePost.id}
+                  onRefreshComments={
+                    activePost.sourceUrl && isAllowedSocialExtractUrl(activePost.sourceUrl)
+                      ? () => onFetchComments(activePost, false)
+                      : undefined
+                  }
+                  onPreviewImage={(src) => setPreviewCommentImg(src)}
+                  onClose={() => setCommentsPanelOpen(false)}
+                />
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Inline Fullscreen Preview for Comment Image */}
       <AnimatePresence>
@@ -2304,9 +2794,9 @@ const VaultVerticalFeedModal = ({
               type="button"
               onClick={() => setPreviewCommentImg(null)}
               aria-label="Tutup gambar"
-              className="absolute top-4 right-4 w-9 h-9 rounded-full bg-black/70 hover:bg-white/15 flex items-center justify-center text-white cursor-pointer"
+              className="absolute top-4 right-4 w-10 h-10 rounded-full bg-black/70 hover:bg-white/15 flex items-center justify-center text-white cursor-pointer"
             >
-              <X size={19} strokeWidth={1.75} />
+              <X size={20} strokeWidth={1.75} />
             </button>
             <img
               src={previewCommentImg}
@@ -2705,10 +3195,10 @@ export default function SecretLockVault({
   );
 
   const handleFetchComments = useCallback(
-    async (item: SecretVaultItem) => {
+    async (item: SecretVaultItem, silent = false) => {
       const targetSource = item.sourceUrl || item.imageUrl;
       if (!targetSource || !isAllowedSocialExtractUrl(targetSource)) return;
-      setRefreshingCommentsId(item.id);
+      if (!silent) setRefreshingCommentsId(item.id);
       try {
         const res = await extractSocialPostMedia(targetSource);
         if (Array.isArray(res.comments) && res.comments.length > 0) {
@@ -2719,13 +3209,15 @@ export default function SecretLockVault({
           setActiveItem((prev) =>
             prev && prev.id === item.id ? { ...prev, comments: res.comments } : prev
           );
-        } else {
+        } else if (!silent) {
           showToast('Belum ada komentar publik yang bisa diambil dari postingan ini.', 'warn');
         }
       } catch {
         // Ignore network errors cleanly
       } finally {
-        setRefreshingCommentsId((prev) => (prev === item.id ? null : prev));
+        if (!silent) {
+          setRefreshingCommentsId((prev) => (prev === item.id ? null : prev));
+        }
       }
     },
     [persistItems, showToast]
@@ -3645,6 +4137,12 @@ export default function SecretLockVault({
     });
   }, [items, categoryFilter, searchTerm]);
 
+  const origItemById = useMemo(() => {
+    const map = new Map<string, SecretVaultItem>();
+    for (const it of items) map.set(it.id, it);
+    return map;
+  }, [items]);
+
   const platformCounts = useMemo(() => {
     const counts: Record<'all' | SocialPlatform, number> = {
       all: categoryAndSearchItems.length,
@@ -4034,9 +4532,9 @@ export default function SecretLockVault({
             {!publicMode && encryptedAtRest && (
               <span
                 title="Data Secret Lock terenkripsi AES-256-GCM (v2) menggunakan kombinasi username & kata sandi terbaru di backend"
-                className="hidden md:inline-flex items-center gap-1 ml-1 text-[10px] font-medium text-emerald-400/90 border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 rounded-full"
+                className="hidden md:inline-flex items-center gap-1 ml-1 text-[11px] font-medium text-emerald-400/90"
               >
-                <ShieldCheck size={11} strokeWidth={2} />
+                <ShieldCheck size={13} strokeWidth={1.75} />
                 <span>Terenkripsi</span>
               </span>
             )}
@@ -4308,30 +4806,29 @@ export default function SecretLockVault({
                 <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#2f3336]">
                   <div className="flex items-center gap-2 text-[#e7e9ea]">
                     <PlatformMarkIcon platform={group.platform} size={15} />
-                    <h2 className="text-xs font-bold tracking-wide uppercase">{group.label}</h2>
+                    <h2 className="text-sm font-semibold">{group.label}</h2>
                     <span className="text-xs text-[#71767b] tabular-nums">{group.items.length}</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setPlatformFilter(group.platform)}
-                    className="text-[11px] text-[#71767b] hover:text-[#1d9bf0] transition-colors cursor-pointer"
+                    className="text-xs text-[#71767b] hover:text-[#1d9bf0] transition-colors cursor-pointer"
                   >
                     Lihat semua
                   </button>
                 </div>
                 <div className="columns-2 sm:columns-3 lg:columns-4 gap-3 sm:gap-4 space-y-4">
                   {group.items.map((item) => {
-                    const isFailed = Boolean(item.videoFailed || failedVideoIds.has(item.id));
                     const hasVideo = getVaultItemMedia(item).some((m) => m.type === 'video');
                     return (
                       <VaultMasonryCard
                         key={`plat-${group.platform}-${item.id}-${hasVideo ? 'v' : 'i'}`}
                         item={item}
-                        originalItem={items.find((orig) => orig.id === item.id) || item}
+                        originalItem={origItemById.get(item.id) || item}
                         cardKey={`plat-card-${group.platform}-${item.id}-${hasVideo ? 'v' : 'i'}`}
-                        isPostActive={!isFailed && !activeItem && !isAddOpen}
+                        isPostActive={false}
                         isMuted={globalMuted}
-                        autoplayInView={hasVideo && !isFailed}
+                        autoplayInView={false}
                         downloadingKey={downloadingKey}
                         downloadedKey={downloadedKey}
                         onOpen={handleOpenCard}
@@ -4352,7 +4849,7 @@ export default function SecretLockVault({
               <section className="space-y-3">
                 <div className="flex items-center gap-2 text-[#e7e9ea]">
                   <Film size={15} strokeWidth={1.75} className="text-[#71767b]" />
-                  <h2 className="text-xs font-bold tracking-wide uppercase">Video</h2>
+                  <h2 className="text-sm font-semibold">Video</h2>
                   <span className="text-xs text-[#71767b] tabular-nums">{videoDisplayItems.length}</span>
                 </div>
                 <div className="columns-2 sm:columns-3 lg:columns-4 gap-3 sm:gap-4 space-y-4">
@@ -4360,11 +4857,11 @@ export default function SecretLockVault({
                     <VaultMasonryCard
                       key={`vid-${item.id}`}
                       item={item}
-                      originalItem={items.find((orig) => orig.id === item.id) || item}
+                      originalItem={origItemById.get(item.id) || item}
                       cardKey={`vid-card-${item.id}`}
-                      isPostActive={!activeItem && !isAddOpen}
+                      isPostActive={false}
                       isMuted={globalMuted}
-                      autoplayInView
+                      autoplayInView={false}
                       downloadingKey={downloadingKey}
                       downloadedKey={downloadedKey}
                       onOpen={handleOpenCard}
@@ -4382,7 +4879,7 @@ export default function SecretLockVault({
               <section className="space-y-3">
                 <div className="flex items-center gap-2 text-[#e7e9ea]">
                   <ImageIcon size={15} strokeWidth={1.75} className="text-[#71767b]" />
-                  <h2 className="text-xs font-bold tracking-wide uppercase">Gambar</h2>
+                  <h2 className="text-sm font-semibold">Gambar</h2>
                   <span className="text-xs text-[#71767b] tabular-nums">{imageDisplayItems.length}</span>
                 </div>
                 <div className="columns-2 sm:columns-3 lg:columns-4 gap-3 sm:gap-4 space-y-4">
@@ -4390,7 +4887,7 @@ export default function SecretLockVault({
                     <VaultMasonryCard
                       key={`img-${item.id}`}
                       item={item}
-                      originalItem={items.find((orig) => orig.id === item.id) || item}
+                      originalItem={origItemById.get(item.id) || item}
                       cardKey={`img-card-${item.id}`}
                       isPostActive={!activeItem && !isAddOpen}
                       isMuted={globalMuted}
@@ -4412,7 +4909,7 @@ export default function SecretLockVault({
               <section className="space-y-3">
                 <div className="flex items-center gap-2 text-[#e7e9ea]">
                   <ExternalLink size={15} strokeWidth={1.75} className="text-[#71767b]" />
-                  <h2 className="text-xs font-bold tracking-wide uppercase">Failed</h2>
+                  <h2 className="text-sm font-semibold">Failed</h2>
                   <span className="text-xs text-[#71767b] tabular-nums">{failedDisplayItems.length}</span>
                 </div>
                 <div className="columns-2 sm:columns-3 lg:columns-4 gap-3 sm:gap-4 space-y-4">
@@ -4420,7 +4917,7 @@ export default function SecretLockVault({
                     <VaultMasonryCard
                       key={`fail-${item.id}`}
                       item={item}
-                      originalItem={items.find((orig) => orig.id === item.id) || item}
+                      originalItem={origItemById.get(item.id) || item}
                       cardKey={`fail-card-${item.id}`}
                       isPostActive={false}
                       isMuted={globalMuted}
@@ -4736,7 +5233,7 @@ export default function SecretLockVault({
             onArmLink={handleArmLink}
             onDisarmLink={handleDisarmLink}
             onRefreshItem={(it) => void refreshItemFromSource(it)}
-            onFetchComments={(it) => void handleFetchComments(it)}
+            onFetchComments={(it, silent) => void handleFetchComments(it, silent)}
             onPlaybackFailed={handleMarkVideoFailed}
           />
         )}

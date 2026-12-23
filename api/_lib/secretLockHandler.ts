@@ -98,12 +98,12 @@ function sanitizeSecretItemInput(raw: any, forcedId?: string): SecretItemRecord 
     : undefined;
 
   const comments = Array.isArray(raw.comments)
-    ? raw.comments.slice(0, 100).map((c: any) => ({
+    ? raw.comments.slice(0, 200).map((c: any) => ({
         ...(typeof c?.id === 'string' ? { id: c.id.slice(0, 100) } : {}),
         author: String(c?.author || '').slice(0, 120),
         ...(typeof c?.handle === 'string' ? { handle: c.handle.slice(0, 120) } : {}),
         ...(typeof c?.avatarUrl === 'string' ? { avatarUrl: sanitizeUrlField(c.avatarUrl) } : {}),
-        text: String(c?.text || '').slice(0, 4000),
+        text: String(c?.text || '').slice(0, 2500),
         ...(typeof c?.createdAt === 'string' ? { createdAt: c.createdAt.slice(0, 64) } : {}),
         ...(typeof c?.likesCount === 'number' && Number.isFinite(c.likesCount)
           ? { likesCount: Math.max(0, Math.round(c.likesCount)) }
