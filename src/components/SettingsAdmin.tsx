@@ -1,13 +1,32 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { SiteSettings, defaultSettings, HeroBanner } from '../types/site';
 import { getStoredSettings, saveStoredSettings, fetchSettingsFromBlob } from '../lib/contentStorage';
-import { compressAndUpload, ensurePersistedAssetUrl } from '../lib/storageUploader';
+import { compressAndUpload, ensurePersistedAssetUrl, uploadImageToStorage } from '../lib/storageUploader';
 import { renderPdfFirstPageToImage } from '../lib/pdfHelper';
-import { Loader2, Check, Upload, Plus, Trash2, ArrowUp, ArrowDown, Eye, EyeOff, Tag, Image as ImageIcon, Download } from 'lucide-react';
+import { Loader2, Check, Upload, Plus, Trash2, ArrowUp, ArrowDown, Eye, EyeOff, Tag, Image as ImageIcon, Download, AlertCircle, X } from 'lucide-react';
 import { resolveImageUrl } from '../lib/imageResolver';
 import { useAdminSaveState } from '../hooks/useAdminSaveState';
 import { downloadMediaInAdmin } from '../lib/contentProtection';
+import ConfirmModal from './ConfirmModal';
+import HeroBannerCropModal, {
+  HERO_BANNER_TARGET_WIDTH,
+  HERO_BANNER_TARGET_HEIGHT,
+  HERO_BANNER_RATIO,
+  HERO_BANNER_EXPORT_WIDTH,
+  HERO_BANNER_EXPORT_HEIGHT,
+  HERO_BANNER_EXPORT_QUALITY,
+} from './HeroBannerCropModal';
+
+const HERO_BG_MAX_BYTES = 2 * 1024 * 1024; // 2 MB
+const HERO_BG_RATIO_TOLERANCE = 0.03; // ±3%
+const HERO_BG_ALLOWED_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+const HERO_BG_ALLOWED_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+
+interface HeroBannerCropSource {
+  url: string;
+  fileName: string;
+}
 
 export default function SettingsAdmin() {
  const [settings, setSettings] = useState<SiteSettings>(() => getStoredSettings());
@@ -16,6 +35,25 @@ export default function SettingsAdmin() {
  const [uploading, setUploading] = useState(false);
  const [toast, setToast] = useState<{msg: string, type: 'success' | 'error'} | null>(null);
  const { isSaved, markSaved } = useAdminSaveState(settings);
+
+ // State khusus Banner Beranda (belakang header)
+ const [cropSource, setCropSource] = useState<HeroBannerCropSource | null>(null);
+ const [heroBannerError, setHeroBannerError] = useState<string | null>(null);
+ const [savingHeroBanner, setSavingHeroBanner] = useState(false);
+ const [deletingHeroBanner, setDeletingHeroBanner] = useState(false);
+ const [showDeleteHeroBannerConfirm, setShowDeleteHeroBannerConfirm] = useState(false);
+ const [processingHeroBanner, setProcessingHeroBanner] = useState(false);
+ const heroBgInputRef = useRef<HTMLInputElement | null>(null);
+
+ useEffect(() => {
+   return () => {
+     if (cropSource?.url) {
+       try {
+         URL.revokeObjectURL(cropSource.url);
+       } catch {}
+     }
+   };
+ }, [cropSource]);
 
  useEffect(() => {
   let isMounted = true;
@@ -57,6 +95,275 @@ export default function SettingsAdmin() {
   } finally {
    setSaving(false);
   }
+ };
+
+ const hasActiveAdminSession = (): boolean => {
+   if (typeof window === 'undefined') return false;
+   try {
+     return Boolean(sessionStorage.getItem('admin_auth_user'));
+   } catch {
+     return false;
+   }
+ };
+
+ const clearCropSource = () => {
+   setCropSource((prev) => {
+     if (prev?.url) {
+       try {
+         URL.revokeObjectURL(prev.url);
+       } catch {}
+     }
+     return null;
+   });
+ };
+
+ const validateHeroBannerFile = (file: File): string | null => {
+   const lowerName = (file.name || '').toLowerCase();
+   const dotIdx = lowerName.lastIndexOf('.');
+   const ext = dotIdx !== -1 ? lowerName.slice(dotIdx) : '';
+   const mime = (file.type || '').toLowerCase();
+
+   const validMime = mime ? HERO_BG_ALLOWED_MIMES.has(mime) : false;
+   const validExt = ext ? HERO_BG_ALLOWED_EXTS.has(ext) : false;
+   if (!validMime && !validExt) {
+     return 'Format file tidak didukung. Gunakan gambar JPG, PNG, atau WebP.';
+   }
+   if (mime && !validMime) {
+     return 'Format file tidak didukung. Gunakan gambar JPG, PNG, atau WebP.';
+   }
+   if (file.size > HERO_BG_MAX_BYTES) {
+     const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+     return `Ukuran file (${sizeMb} MB) melebihi batas maksimal 2 MB.`;
+   }
+   return null;
+ };
+
+ const loadHeroBannerImage = (url: string): Promise<HTMLImageElement> => {
+   return new Promise((resolve, reject) => {
+     const img = new Image();
+     img.onload = () => resolve(img);
+     img.onerror = () => {
+       reject(new Error('File gagal dibaca sebagai gambar. Pastikan file JPG, PNG, atau WebP valid.'));
+     };
+     img.src = url;
+   });
+ };
+
+ const compressMatchedHeroBanner = (img: HTMLImageElement, fileName: string): Promise<File> => {
+   return new Promise((resolve, reject) => {
+     try {
+       const origW = img.naturalWidth || img.width;
+       const origH = img.naturalHeight || img.height;
+       if (!origW || !origH) {
+         reject(new Error('Dimensi gambar tidak valid.'));
+         return;
+       }
+
+       const targetW =
+         origW >= 1400
+           ? HERO_BANNER_EXPORT_WIDTH
+           : origW >= HERO_BANNER_TARGET_WIDTH
+           ? HERO_BANNER_TARGET_WIDTH
+           : origW;
+       const targetH =
+         origW >= 1400
+           ? HERO_BANNER_EXPORT_HEIGHT
+           : origW >= HERO_BANNER_TARGET_WIDTH
+           ? HERO_BANNER_TARGET_HEIGHT
+           : origH;
+
+       const canvas = document.createElement('canvas');
+       canvas.width = targetW;
+       canvas.height = targetH;
+       const ctx = canvas.getContext('2d');
+       if (!ctx) {
+         reject(new Error('Browser tidak mendukung pemrosesan canvas untuk kompresi gambar.'));
+         return;
+       }
+
+       ctx.imageSmoothingEnabled = true;
+       ctx.imageSmoothingQuality = 'high';
+       ctx.drawImage(img, 0, 0, targetW, targetH);
+
+       const baseName =
+         fileName.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') ||
+         'hero-banner';
+
+       const finishWithBlob = (blob: Blob | null, outMime: string, outExt: string) => {
+         if (!blob || blob.size === 0) {
+           reject(new Error('Gagal mengompres gambar banner. Coba gunakan file lain.'));
+           return;
+         }
+         if (blob.size > HERO_BG_MAX_BYTES) {
+           const outMb = (blob.size / (1024 * 1024)).toFixed(2);
+           reject(new Error(`Hasil kompresi masih ${outMb} MB (melebihi batas 2 MB). Pilih gambar beresolusi lebih kecil.`));
+           return;
+         }
+         resolve(
+           new File([blob], `${baseName}${outExt}`, {
+             type: outMime,
+             lastModified: Date.now(),
+           })
+         );
+       };
+
+       canvas.toBlob(
+         (webpBlob) => {
+           if (webpBlob && webpBlob.size > 0 && webpBlob.type === 'image/webp') {
+             finishWithBlob(webpBlob, 'image/webp', '.webp');
+           } else {
+             canvas.toBlob(
+               (jpegBlob) => finishWithBlob(jpegBlob, 'image/jpeg', '.jpg'),
+               'image/jpeg',
+               HERO_BANNER_EXPORT_QUALITY
+             );
+           }
+         },
+         'image/webp',
+         HERO_BANNER_EXPORT_QUALITY
+       );
+     } catch (err: any) {
+       reject(new Error(err?.message || 'Gagal memproses gambar banner.'));
+     }
+   });
+ };
+
+ const uploadAndPersistHeroBanner = async (file: File, successMessage: string) => {
+   setHeroBannerError(null);
+   if (!hasActiveAdminSession()) {
+     setHeroBannerError('Akses ditolak: Sesi admin tidak aktif. Silakan login ulang.');
+     return;
+   }
+
+   setSavingHeroBanner(true);
+   try {
+     const uploadedUrl = await uploadImageToStorage(
+       file,
+       file.name,
+       undefined,
+       'banners',
+       30000,
+       true
+     );
+     if (!uploadedUrl || uploadedUrl.startsWith('blob:') || uploadedUrl.startsWith('data:')) {
+       throw new Error('Gagal memperoleh URL banner yang valid dari server.');
+     }
+
+     const updated: SiteSettings = {
+       ...settings,
+       heroBackgroundBanner: uploadedUrl,
+       savedAt: Date.now(),
+     };
+     await saveStoredSettings(updated);
+     setSettings(updated);
+     markSaved(updated);
+     showToast(successMessage);
+   } catch (err: any) {
+     const msg = err?.message || 'Gagal menyimpan Banner Beranda.';
+     setHeroBannerError(msg);
+     showToast(msg, 'error');
+   } finally {
+     setSavingHeroBanner(false);
+   }
+ };
+
+ const handleSelectHeroBackgroundBanner = async (e: React.ChangeEvent<HTMLInputElement>) => {
+   const file = e.target.files?.[0];
+   if (e.target) e.target.value = '';
+   if (!file) return;
+
+   setHeroBannerError(null);
+   if (!hasActiveAdminSession()) {
+     setHeroBannerError('Sesi admin tidak aktif. Silakan login kembali terlebih dahulu.');
+     return;
+   }
+
+   const validationError = validateHeroBannerFile(file);
+   if (validationError) {
+     setHeroBannerError(validationError);
+     return;
+   }
+
+   setProcessingHeroBanner(true);
+   const sourceUrl = URL.createObjectURL(file);
+   try {
+     const img = await loadHeroBannerImage(sourceUrl);
+     const origW = img.naturalWidth || img.width;
+     const origH = img.naturalHeight || img.height;
+     if (!origW || !origH) {
+       throw new Error('File gambar tidak valid atau dimensi tidak terbaca.');
+     }
+
+     const imgRatio = origW / origH;
+     const ratioDiff = Math.abs(imgRatio - HERO_BANNER_RATIO) / HERO_BANNER_RATIO;
+
+     if (ratioDiff <= HERO_BG_RATIO_TOLERANCE) {
+       // Rasio sudah sesuai 957:500 (±3%) -> langsung kompres, unggah, dan simpan tanpa langkah crop
+       const compressedFile = await compressMatchedHeroBanner(img, file.name);
+       URL.revokeObjectURL(sourceUrl);
+       setProcessingHeroBanner(false);
+       await uploadAndPersistHeroBanner(
+         compressedFile,
+         'Rasio banner sudah pas (957:500). Banner langsung dipasang di Beranda!'
+       );
+       return;
+     }
+
+     // Rasio belum sesuai -> buka editor pemotong 957:500
+     setCropSource((prev) => {
+       if (prev?.url) {
+         try {
+           URL.revokeObjectURL(prev.url);
+         } catch {}
+       }
+       return { url: sourceUrl, fileName: file.name };
+     });
+   } catch (err: any) {
+     try {
+       URL.revokeObjectURL(sourceUrl);
+     } catch {}
+     setHeroBannerError(err?.message || 'Gagal memproses file banner.');
+   } finally {
+     setProcessingHeroBanner(false);
+   }
+ };
+
+ const handleApplyCroppedHeroBanner = async (croppedFile: File) => {
+   clearCropSource();
+   await uploadAndPersistHeroBanner(
+     croppedFile,
+     'Banner Beranda berhasil dipotong (957:500) dan disimpan!'
+   );
+ };
+
+ const handleConfirmDeleteHeroBackgroundBanner = async () => {
+   setHeroBannerError(null);
+   if (!hasActiveAdminSession()) {
+     setShowDeleteHeroBannerConfirm(false);
+     setHeroBannerError('Akses ditolak: Sesi admin tidak aktif. Silakan login ulang.');
+     return;
+   }
+
+   setDeletingHeroBanner(true);
+   try {
+     const updated: SiteSettings = {
+       ...settings,
+       heroBackgroundBanner: '',
+       savedAt: Date.now(),
+     };
+     await saveStoredSettings(updated);
+     setSettings(updated);
+     markSaved(updated);
+     clearCropSource();
+     setShowDeleteHeroBannerConfirm(false);
+     showToast('Banner Beranda dihapus. Halaman utama kembali ke latar polos.');
+   } catch (err: any) {
+     const msg = err?.message || 'Gagal menghapus Banner Beranda.';
+     setHeroBannerError(msg);
+     showToast(msg, 'error');
+   } finally {
+     setDeletingHeroBanner(false);
+   }
  };
 
   const compressImage = async (file: File): Promise<string> => {
@@ -499,6 +806,162 @@ export default function SettingsAdmin() {
      </div>
     </div>
 
+    {/* Banner Beranda (Latar Belakang Hero di Belakang Header) */}
+    <div className="pt-6 border-t border-zinc-200 dark:border-zinc-800">
+     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 border-b border-zinc-200 dark:border-zinc-800">
+      <div>
+       <div className="flex items-center gap-2">
+        <span className="p-2 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-black dark:text-white">
+         <ImageIcon size={18} />
+        </span>
+        <h3 className="text-lg font-semibold text-black dark:text-white">
+         Banner Beranda
+        </h3>
+       </div>
+       <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-2xl">
+        Gambar latar belakang di paling atas Beranda (di belakang header) dengan gradasi bawah yang menyatu otomatis ke tema gelap & terang. Ukuran ideal 957×500 px, format JPG/PNG/WebP, maksimal 2 MB.
+       </p>
+      </div>
+      <span
+       className={`self-start sm:self-auto px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 ${
+        settings.heroBackgroundBanner
+         ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+         : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400'
+       }`}
+      >
+       {settings.heroBackgroundBanner ? 'Aktif' : 'Nonaktif (Latar Polos)'}
+      </span>
+     </div>
+
+     <input
+      ref={heroBgInputRef}
+      type="file"
+      accept="image/jpeg,image/jpg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+      onChange={handleSelectHeroBackgroundBanner}
+      className="sr-only"
+      disabled={savingHeroBanner || deletingHeroBanner || processingHeroBanner}
+     />
+
+     {heroBannerError && (
+      <div
+       role="alert"
+       className="mb-4 flex items-start gap-2.5 rounded-2xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 px-4 py-3 text-xs text-red-700 dark:text-red-300"
+      >
+       <AlertCircle size={16} className="shrink-0 mt-0.5" />
+       <span className="leading-relaxed flex-1">{heroBannerError}</span>
+       <button
+        type="button"
+        onClick={() => setHeroBannerError(null)}
+        aria-label="Tutup pesan error"
+        className="text-red-500 hover:text-red-700 dark:hover:text-red-200 cursor-pointer"
+       >
+        <X size={14} />
+       </button>
+      </div>
+     )}
+
+     {(() => {
+      const isBusy = savingHeroBanner || deletingHeroBanner || processingHeroBanner;
+      const previewSrc = settings.heroBackgroundBanner
+       ? resolveImageUrl(settings.heroBackgroundBanner)
+       : '';
+
+      if (previewSrc) {
+       return (
+        <div className="space-y-4">
+         {/* Pratinjau Banner rasio 957:500 dengan simulasi overlay gelap & gradasi bawah */}
+         <div className="relative w-full max-w-[760px] aspect-[957/500] rounded-2xl overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-[var(--bg-main)] shadow-sm">
+          <img
+           src={previewSrc}
+           alt="Pratinjau Banner Beranda"
+           className="absolute inset-0 w-full h-full object-cover object-center"
+          />
+          <div className="absolute inset-0 bg-black/28 pointer-events-none" />
+          <div
+           className="absolute inset-0 pointer-events-none"
+           style={{
+            background: 'linear-gradient(to bottom, transparent 50%, var(--bg-main) 100%)',
+           }}
+          />
+          <div className="relative z-10 flex items-start justify-between p-3">
+           <span className="px-2.5 py-1 rounded-full text-[10px] font-semibold bg-black/55 text-white backdrop-blur-md">
+            Banner Aktif Saat Ini
+           </span>
+           <span className="px-2.5 py-1 rounded-full text-[10px] font-medium bg-black/55 text-white/90 backdrop-blur-md">
+            Rasio 957:500
+           </span>
+          </div>
+          {savingHeroBanner && (
+           <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/45 backdrop-blur-sm text-white text-xs font-medium">
+            <Loader2 size={20} className="animate-spin" />
+            <span>Mengunggah & Menyimpan Banner...</span>
+           </div>
+          )}
+         </div>
+
+         <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+          Jika rasio gambar yang dipilih sudah mendekati <strong>957:500 (±3%)</strong>, banner langsung dipasang otomatis. Jika berbeda, editor pemotong akan terbuka.
+         </p>
+
+         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+           type="button"
+           onClick={() => heroBgInputRef.current?.click()}
+           disabled={isBusy}
+           className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-semibold hover:opacity-85 transition-opacity disabled:opacity-50 cursor-pointer"
+          >
+           {processingHeroBanner || savingHeroBanner ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+           <span>
+            {savingHeroBanner
+             ? 'Menyimpan...'
+             : processingHeroBanner
+             ? 'Memproses...'
+             : 'Ganti Gambar'}
+           </span>
+          </button>
+          <button
+           type="button"
+           onClick={() => setShowDeleteHeroBannerConfirm(true)}
+           disabled={isBusy}
+           className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+          >
+           <Trash2 size={14} />
+           <span>Hapus Banner</span>
+          </button>
+         </div>
+        </div>
+       );
+      }
+
+      return (
+       <div className="w-full max-w-[760px] p-8 text-center border-2 border-dashed border-zinc-200 dark:border-zinc-800 rounded-2xl bg-zinc-50/60 dark:bg-zinc-900/30">
+        <ImageIcon className="w-10 h-10 mx-auto text-zinc-400 mb-3" />
+        <p className="text-sm font-semibold text-zinc-800 dark:text-zinc-200 mb-1">
+         Belum Ada Banner Beranda
+        </p>
+        <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-md mx-auto mb-4">
+         Ukuran ideal 957×500 px (±3% otomatis terpasang tanpa crop), format JPG/PNG/WebP, maksimal 2 MB. Saat kosong, Beranda tampil polos mengikuti tema.
+        </p>
+        <button
+         type="button"
+         onClick={() => heroBgInputRef.current?.click()}
+         disabled={isBusy}
+         className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-semibold hover:opacity-85 transition-opacity disabled:opacity-50 cursor-pointer"
+        >
+         {processingHeroBanner || savingHeroBanner ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+         <span>
+          {savingHeroBanner
+           ? 'Mengunggah & Menyimpan...'
+           : processingHeroBanner
+           ? 'Memproses...'
+           : 'Unggah Banner'}
+         </span>
+        </button>
+       </div>
+      );
+     })()}
+    </div>
+
     {/* Hero Carousel Banner Promosi (Rasio 3:1) */}
     <div className="pt-6 border-t border-zinc-200 dark:border-zinc-800">
      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-4 border-b border-zinc-200 dark:border-zinc-800">
@@ -920,6 +1383,34 @@ export default function SettingsAdmin() {
      </button>
     </div>
    </form>
+
+   <HeroBannerCropModal
+    isOpen={Boolean(cropSource)}
+    imageUrl={cropSource?.url || ''}
+    originalFileName={cropSource?.fileName || 'hero-banner.jpg'}
+    onCancel={() => clearCropSource()}
+    onReplaceImage={() => {
+     clearCropSource();
+     setTimeout(() => heroBgInputRef.current?.click(), 50);
+    }}
+    onApply={(croppedFile) => {
+     void handleApplyCroppedHeroBanner(croppedFile);
+    }}
+   />
+
+   <ConfirmModal
+    isOpen={showDeleteHeroBannerConfirm}
+    title="Hapus Banner Beranda?"
+    message="Banner di bagian belakang header Beranda akan dihapus. Tampilan Beranda akan kembali polos sesuai tema gelap dan terang."
+    confirmText="Hapus Banner"
+    cancelText="Batal"
+    variant="danger"
+    isProcessing={deletingHeroBanner}
+    onConfirm={handleConfirmDeleteHeroBackgroundBanner}
+    onClose={() => {
+     if (!deletingHeroBanner) setShowDeleteHeroBannerConfirm(false);
+    }}
+   />
   </div>
  );
 }

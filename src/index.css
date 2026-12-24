@@ -769,3 +769,145 @@ html:not([data-admin-mode="true"]) [data-protected-media="true"] {
     will-change: auto !important;
   }
 }
+
+/* =========================================================================
+   HERO BACKGROUND BANNER (CONSTRAINED TO .hero-top — HEADER, TITLE & BUTTONS)
+   ========================================================================= */
+:root {
+  /* Ubah nilai ini untuk menyetel titik awal gradasi & jarak bawah banner */
+  --hero-banner-fade-start: 50%;
+  --hero-banner-pad-bottom: clamp(24px, 4vw, 40px);
+}
+
+.hero-top {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  background-color: var(--bg-main);
+}
+
+/* Mobile: banner mengisi persis seluruh wadah .hero-top (header + judul + tombol + padding bawah) */
+.hero-bg-banner {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background-color: var(--bg-main);
+}
+
+/* Desktop: elemen banner tersendiri di paling atas halaman, tinggi dibatasi tepat sampai bawah baris tombol */
+.hero-bg-banner--desktop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: auto;
+  width: 100%;
+  /* Nilai fallback sebelum pengukuran dinamis JS */
+  height: clamp(290px, 34vh, 410px);
+}
+
+.hero-bg-banner-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+  background-position: center;
+  opacity: 0;
+  transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  user-select: none;
+  pointer-events: none;
+}
+
+.hero-bg-banner-img[data-loaded="true"] {
+  opacity: 1;
+}
+
+.hero-bg-banner-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-color: rgba(0, 0, 0, 0.28);
+  opacity: 0;
+  transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hero-bg-banner-scrim[data-loaded="true"] {
+  opacity: 1;
+}
+
+.hero-bg-banner-fade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  /* Mulai memudar tepat di area tombol (50%) dan menyatu penuh ke latar tema (100%) */
+  background: linear-gradient(
+    to bottom,
+    transparent var(--hero-banner-fade-start, 50%),
+    var(--bg-main) 100%
+  );
+}
+
+.hero-banner-text-shadow {
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.42), 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-bg-banner-img,
+  .hero-bg-banner-scrim {
+    transition: none;
+  }
+}
+
+/* Adaptive accent styles derived from the active Hero Background Banner */
+.hero-cta-primary--accent {
+  background-color: var(--banner-accent-bg);
+  color: var(--banner-accent-fg);
+  box-shadow: var(--banner-accent-shadow);
+  border: 1px solid transparent;
+}
+
+.hero-cta-primary--accent:hover {
+  background-color: var(--banner-accent-hover-bg);
+}
+
+.hero-cta-secondary--accent {
+  background-color: var(--banner-sec-bg-light);
+  color: var(--banner-sec-text-light);
+  border: 1.5px solid var(--banner-sec-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.hero-cta-secondary--accent:hover {
+  background-color: var(--banner-sec-hover-bg-light);
+}
+
+.dark .hero-cta-secondary--accent {
+  background-color: var(--banner-sec-bg-dark);
+  color: var(--banner-sec-text-dark);
+  border-color: var(--banner-sec-border);
+}
+
+.dark .hero-cta-secondary--accent:hover {
+  background-color: var(--banner-sec-hover-bg-dark);
+}
+
+.header-shell--accent {
+  border-color: var(--banner-header-border);
+  box-shadow: var(--banner-header-glow);
+}
+
+.header-shell--accent-scrolled {
+  border-color: var(--banner-header-border-scrolled);
+  box-shadow: var(--banner-header-glow);
+}
+
+

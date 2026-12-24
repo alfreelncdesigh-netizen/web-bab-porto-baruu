@@ -287,7 +287,8 @@ export async function uploadImageToStorage(
   filename?: string,
   _fallbackBase64Ignored?: string,
   folder = 'portfolio',
-  timeoutMs = 30000
+  timeoutMs = 30000,
+  skipRecompress = false
 ): Promise<string> {
   const targetFolder = normalizeStorageFolder(folder);
   const rawFileName = filename || (fileOrBlob instanceof File ? fileOrBlob.name : '');
@@ -300,14 +301,22 @@ export async function uploadImageToStorage(
     fileOrBlob.type === 'application/pdf' ||
     Boolean(filename && filename.toLowerCase().endsWith('.pdf'));
 
-  const ext = isSvg ? '.svg' : isPdf ? '.pdf' : '.webp';
+  const ext = isSvg
+    ? '.svg'
+    : isPdf
+    ? '.pdf'
+    : skipRecompress && fileOrBlob.type === 'image/jpeg'
+    ? '.jpg'
+    : skipRecompress && fileOrBlob.type === 'image/png'
+    ? '.png'
+    : '.webp';
   const baseOnly = rawFileName
     ? rawFileName.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_')
     : `img_${Date.now()}`;
   const cleanName = `${baseOnly}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}${ext}`;
 
   let uploadBlob: Blob = fileOrBlob;
-  if (!isSvg && !isPdf && fileOrBlob.type?.startsWith('image/') && fileOrBlob.size > 200 * 1024) {
+  if (!skipRecompress && !isSvg && !isPdf && fileOrBlob.type?.startsWith('image/') && fileOrBlob.size > 200 * 1024) {
     const comp = await compressImageToWebP(fileOrBlob as File, 1600, 0.84);
     uploadBlob = comp.blob;
   }

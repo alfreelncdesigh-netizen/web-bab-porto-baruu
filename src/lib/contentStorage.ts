@@ -580,6 +580,13 @@ export function cleanSettings(settings: Partial<SiteSettings>): Partial<SiteSett
     cleaned.heroImage = defaultSettings.heroImage;
   }
 
+  if (cleaned.heroBackgroundBanner !== undefined) {
+    const rawBgBanner = typeof cleaned.heroBackgroundBanner === 'string' ? cleaned.heroBackgroundBanner.trim() : '';
+    cleaned.heroBackgroundBanner = rawBgBanner ? sanitizeMediaUrl(rawBgBanner) : '';
+  } else {
+    cleaned.heroBackgroundBanner = '';
+  }
+
   if (cleaned.promoWidgetImage) {
     cleaned.promoWidgetImage = sanitizeMediaUrl(cleaned.promoWidgetImage);
   }
@@ -1050,6 +1057,10 @@ export async function saveStoredSettings(
       ...(savedSiteResp?.settings || {}),
       ...(savedCvResp || {}),
       heroImage: savedSiteResp?.settings?.heroImage || (isResetHero ? defaultSettings.heroImage : merged.heroImage),
+      heroBackgroundBanner:
+        savedSiteResp?.settings?.heroBackgroundBanner !== undefined
+          ? String(savedSiteResp.settings.heroBackgroundBanner || '')
+          : String(merged.heroBackgroundBanner || ''),
       savedAt: timestamp,
     };
 

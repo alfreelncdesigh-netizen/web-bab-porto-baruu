@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Phone,
@@ -292,6 +292,7 @@ export default function Store({ isOrderView = false }: StoreProps) {
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(() =>
     initialDraft.hasDraft ? readStepFromSession() : 1
   );
+  const step4EnteredAtRef = useRef<number>(0);
   const [isDraftLoaded, setIsDraftLoaded] = useState<boolean>(initialDraft.hasDraft);
   const [touched, setTouched] = useState<Partial<Record<FormFieldKey, boolean>>>({});
   const [hasSubmittedOnce, setHasSubmittedOnce] = useState(false);
@@ -664,6 +665,9 @@ export default function Store({ isOrderView = false }: StoreProps) {
         return;
       }
     }
+    if (targetStep === 4) {
+      step4EnteredAtRef.current = Date.now();
+    }
     setCurrentStep(targetStep);
     scrollToFormTop();
   };
@@ -681,7 +685,11 @@ export default function Store({ isOrderView = false }: StoreProps) {
       return;
     }
     if (currentStep < 4) {
-      setCurrentStep((currentStep + 1) as 1 | 2 | 3 | 4);
+      const next = (currentStep + 1) as 1 | 2 | 3 | 4;
+      if (next === 4) {
+        step4EnteredAtRef.current = Date.now();
+      }
+      setCurrentStep(next);
       scrollToFormTop();
     }
   };
@@ -693,12 +701,10 @@ export default function Store({ isOrderView = false }: StoreProps) {
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (currentStep < 4) {
-      handleNextStep();
-      return;
-    }
+  const handleSendToWhatsApp = () => {
+    // Guard against accidental click bleed-through immediately after transitioning from Step 3 to Step 4
+    if (currentStep !== 4) return;
+    if (Date.now() - step4EnteredAtRef.current < 450) return;
 
     setHasSubmittedOnce(true);
 
@@ -922,7 +928,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
         )}
       </AnimatePresence>
 
-      <div className="w-full max-w-2xl mx-auto px-4 sm:px-6">
+      <div className="w-full max-w-2xl mx-auto px-6 sm:px-8">
         {/* Clean Minimalist Header */}
         <motion.div
           initial={{ opacity: 0, y: 12 }}
@@ -1037,7 +1043,16 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
         </div>
 
         {/* Multi-Step Minimalist Order Form */}
-        <form onSubmit={handleSubmit} noValidate className="pb-28 sm:pb-6">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (currentStep < 4) {
+              handleNextStep();
+            }
+          }}
+          noValidate
+          className="pb-6"
+        >
           <AnimatePresence mode="wait">
             {/* STEP 1: DATA PEMESAN */}
             {currentStep === 1 && (
@@ -1627,15 +1642,16 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
             )}
           </AnimatePresence>
 
-          {/* Navigation Action Bar: sticky on mobile with safe-area bottom inset, inline on desktop */}
-          <div className="fixed bottom-0 left-0 right-0 z-40 px-4 pt-3 pb-[max(0.9rem,env(safe-area-inset-bottom))] bg-white/95 dark:bg-[#0A0A0A]/95 backdrop-blur-md border-t border-zinc-200/80 dark:border-zinc-800/80 sm:static sm:mt-8 sm:p-0 sm:bg-transparent sm:dark:bg-transparent sm:border-0 sm:backdrop-blur-none">
-            <div className="max-w-2xl mx-auto flex items-center gap-3">
+          {/* Navigation Action Bar: always positioned cleanly below the last field of each section */}
+          <div className="mt-8 pt-2">
+            <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-3">
               {currentStep > 1 && (
                 <button
+                  key="order-btn-prev"
                   type="button"
                   onClick={handlePrevStep}
                   disabled={isUploading || isSubmitting}
-                  className="min-h-[52px] px-4 sm:px-5 rounded-2xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 active:scale-[0.99] text-sm font-semibold flex items-center justify-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer shrink-0"
+                  className="min-h-[52px] px-5 rounded-2xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 active:scale-[0.99] text-sm font-semibold flex items-center justify-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer shrink-0"
                 >
                   <ArrowLeft className="w-4 h-4 shrink-0" />
                   <span>Sebelumnya</span>
@@ -1644,6 +1660,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
 
               {currentStep < 4 ? (
                 <button
+                  key="order-btn-next"
                   type="button"
                   onClick={handleNextStep}
                   disabled={isUploading}
@@ -1654,7 +1671,9 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                 </button>
               ) : (
                 <button
-                  type="submit"
+                  key="order-btn-send-wa"
+                  type="button"
+                  onClick={handleSendToWhatsApp}
                   disabled={isUploading || isSubmitting}
                   className="flex-1 min-h-[52px] px-6 rounded-2xl bg-[#25D366] hover:bg-[#20bd5a] active:scale-[0.99] text-white text-[15px] font-bold flex items-center justify-center gap-2.5 shadow-lg shadow-[#25D366]/20 transition-all disabled:opacity-60 cursor-pointer"
                 >
@@ -1664,7 +1683,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                       ? 'Mengunggah gambar...'
                       : isSubmitting
                       ? 'Membuka WhatsApp...'
-                      : 'Kirim lewat WhatsApp'}
+                      : 'Kirim ke WhatsApp'}
                   </span>
                 </button>
               )}
@@ -1689,7 +1708,7 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
         return (
           <div
             id="promo-posters-section"
-            className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 lg:px-14 mt-12 md:mt-16 pt-8 border-t border-zinc-200/70 dark:border-zinc-800/70"
+            className="w-full max-w-[1440px] mx-auto px-6 sm:px-8 md:px-10 lg:px-14 mt-12 md:mt-16 pt-8 border-t border-zinc-200/70 dark:border-zinc-800/70"
           >
             <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-6 md:mb-8 gap-3">
               <div>

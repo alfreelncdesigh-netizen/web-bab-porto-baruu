@@ -45,6 +45,7 @@ export interface SiteSettingsJsonData {
   aboutDescription2: string;
   aboutImage: string;
   heroImage: string;
+  heroBackgroundBanner?: string;
   heroBanners: any[];
   contactEmail: string;
   contactPhone: string;
@@ -128,6 +129,7 @@ export const DEFAULT_SITE_SETTINGS_SEED: SiteSettingsJsonData = {
     'Dengan pengalaman lebih dari 5 tahun di industri kreatif, saya telah bekerja dengan berbagai klien dari startup hingga perusahaan besar untuk merancang produk digital yang tidak hanya estetis, tetapi juga memecahkan masalah pengguna secara nyata.',
   aboutImage: '',
   heroImage: '/images/hero-albi.png',
+  heroBackgroundBanner: '',
   heroBanners: [
     {
       id: 'banner-1',

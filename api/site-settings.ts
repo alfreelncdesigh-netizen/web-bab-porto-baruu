@@ -200,6 +200,7 @@ async function handleSiteSettings(req: ApiRequest, res: ServerResponse): Promise
       const cleanSettings: SiteSettingsJsonData = {
         ...data,
         heroImage: sanitizeStoredMediaUrl(data?.heroImage) || DEFAULT_SITE_SETTINGS_SEED.heroImage,
+        heroBackgroundBanner: sanitizeStoredMediaUrl(data?.heroBackgroundBanner) || '',
         aboutImage: sanitizeStoredMediaUrl(data?.aboutImage),
         promoWidgetImage: sanitizeStoredMediaUrl(data?.promoWidgetImage),
         heroBanners: Array.isArray(data?.heroBanners)
@@ -262,6 +263,12 @@ async function handleSiteSettings(req: ApiRequest, res: ServerResponse): Promise
       } else if (sanitizedIncoming.heroImage !== undefined) {
         sanitizedIncoming.heroImage =
           sanitizeStoredMediaUrl(sanitizedIncoming.heroImage) || DEFAULT_SITE_SETTINGS_SEED.heroImage;
+      }
+      if (sanitizedIncoming.heroBackgroundBanner !== undefined) {
+        sanitizedIncoming.heroBackgroundBanner =
+          sanitizedIncoming.heroBackgroundBanner === '' || sanitizedIncoming.heroBackgroundBanner === null
+            ? ''
+            : sanitizeStoredMediaUrl(sanitizedIncoming.heroBackgroundBanner) || '';
       }
       if (sanitizedIncoming.aboutImage !== undefined) {
         sanitizedIncoming.aboutImage = sanitizeStoredMediaUrl(sanitizedIncoming.aboutImage);

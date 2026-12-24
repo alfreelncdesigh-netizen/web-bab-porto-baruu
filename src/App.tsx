@@ -1013,6 +1013,7 @@ export default function App() {
             unsub();
             const extraImgs: Promise<void>[] = [];
             if (finalSettings?.heroImage) extraImgs.push(preloadImage(finalSettings.heroImage));
+            if (finalSettings?.heroBackgroundBanner) extraImgs.push(preloadImage(finalSettings.heroBackgroundBanner));
             if (finalSettings?.aboutImage) extraImgs.push(preloadImage(finalSettings.aboutImage));
             if (finalSettings?.heroBanners) {
               finalSettings.heroBanners.forEach(b => { if (b?.image) extraImgs.push(preloadImage(b.image)); });

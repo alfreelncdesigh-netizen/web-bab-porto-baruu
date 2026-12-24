@@ -97,6 +97,10 @@ interface AddEditBottomSheetProps {
   extractError: string;
   titleInput: string;
   onTitleChange: (v: string) => void;
+  accountNameInput?: string;
+  onAccountNameChange?: (v: string) => void;
+  captionInput?: string;
+  onCaptionChange?: (v: string) => void;
   categoryInput: string;
   onCategoryChange: (v: string) => void;
   availableCategories: string[];
@@ -129,6 +133,10 @@ export function AddEditBottomSheet({
   extractError,
   titleInput,
   onTitleChange,
+  accountNameInput = '',
+  onAccountNameChange,
+  captionInput = '',
+  onCaptionChange,
   categoryInput,
   onCategoryChange,
   availableCategories,
@@ -333,6 +341,38 @@ export function AddEditBottomSheet({
                   className="w-full min-h-[48px] rounded-2xl border border-white/[0.14] focus:border-[#1d9bf0] bg-black px-4 text-[15px] text-white placeholder:text-zinc-600 outline-none transition-colors"
                 />
               </div>
+
+              {/* Account Name */}
+              {onAccountNameChange && (
+                <div className="space-y-1.5">
+                  <label className="block text-[13px] font-medium text-zinc-400">
+                    Nama akun
+                  </label>
+                  <input
+                    type="text"
+                    value={accountNameInput}
+                    onChange={(e) => onAccountNameChange(e.target.value)}
+                    placeholder="Contoh: @namaakun atau nama kreator"
+                    className="w-full min-h-[48px] rounded-2xl border border-white/[0.14] focus:border-[#1d9bf0] bg-black px-4 text-[15px] text-white placeholder:text-zinc-600 outline-none transition-colors"
+                  />
+                </div>
+              )}
+
+              {/* Caption */}
+              {onCaptionChange && (
+                <div className="space-y-1.5">
+                  <label className="block text-[13px] font-medium text-zinc-400">
+                    Caption
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={captionInput}
+                    onChange={(e) => onCaptionChange(e.target.value)}
+                    placeholder="Teks caption konten..."
+                    className="w-full rounded-2xl border border-white/[0.14] focus:border-[#1d9bf0] bg-black px-4 py-3 text-[15px] text-white placeholder:text-zinc-600 outline-none transition-colors resize-none"
+                  />
+                </div>
+              )}
 
               {/* Collapsible Manual Upload Fallback */}
               <div className="space-y-2.5 pt-1">

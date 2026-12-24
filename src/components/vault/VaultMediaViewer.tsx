@@ -4,18 +4,22 @@ import {
   useRef,
   useState,
   type TouchEvent as ReactTouchEvent,
+  type WheelEvent as ReactWheelEvent,
 } from 'react';
 import { motion } from 'motion/react';
 import Hls from 'hls.js';
 import {
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Copy,
   Download,
   ExternalLink,
   Loader2,
   Maximize2,
+  Minimize2,
   Pause,
   Pencil,
   Play,
@@ -51,6 +55,11 @@ interface VaultMediaViewerProps {
   copiedId: string | null;
   downloadingKey: string | null;
   downloadedKey: string | null;
+  hasPrevItem?: boolean;
+  hasNextItem?: boolean;
+  onPrevItem?: () => void;
+  onNextItem?: () => void;
+  queueInfo?: { index: number; total: number; mediaType: 'video' | 'image' };
   onToggleMute: () => void;
   onClose: () => void;
   onCopy: (id: string, url: string) => void;
@@ -59,6 +68,24 @@ interface VaultMediaViewerProps {
   onRequestDelete: (item: SecretVaultItem) => void;
   onSlideChange?: (idx: number) => void;
   onPlaybackFailed?: (itemId: string, mediaUrl: string) => void;
+}
+
+function formatViewerAccount(item: SecretVaultItem): string {
+  const raw = String(item.accountName || '').trim();
+  const host = String(item.hostname || '').trim();
+  const candidate = raw || host;
+  if (!candidate || candidate === 'lokal') return '';
+  const isSocial =
+    item.platform === 'instagram' || item.platform === 'threads' || item.platform === 'x';
+  if (
+    isSocial &&
+    !candidate.startsWith('@') &&
+    !candidate.includes(' ') &&
+    !candidate.includes('.')
+  ) {
+    return `@${candidate}`;
+  }
+  return candidate;
 }
 
 function formatVideoTime(seconds: number): string {
@@ -79,14 +106,18 @@ function ViewerVideoSlide({
   alt,
   isActive,
   isMuted,
+  isExpanded,
   onToggleMute,
+  onToggleExpand,
   onPlaybackFailed,
 }: {
   media: VaultMediaItem;
   alt: string;
   isActive: boolean;
   isMuted: boolean;
+  isExpanded: boolean;
   onToggleMute: () => void;
+  onToggleExpand: () => void;
   onPlaybackFailed?: (mediaUrl: string) => void;
 }) {
   const isLocal = isLocalVideoRefUrl(media.url);
@@ -289,21 +320,7 @@ function ViewerVideoSlide({
   };
 
   const handleFullscreen = () => {
-    const vid = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
-    const container = stageRef.current;
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
-      return;
-    }
-    if (container?.requestFullscreen) {
-      container.requestFullscreen().catch(() => {
-        if (vid?.webkitEnterFullscreen) {
-          try { vid.webkitEnterFullscreen(); } catch {}
-        }
-      });
-    } else if (vid?.webkitEnterFullscreen) {
-      try { vid.webkitEnterFullscreen(); } catch {}
-    }
+    onToggleExpand();
   };
 
   const handleVideoError = () => {
@@ -542,11 +559,10 @@ function ViewerVideoSlide({
               <button
                 type="button"
                 onClick={handleFullscreen}
-                aria-label="Layar penuh"
-                title="Layar penuh"
+                aria-label={isExpanded ? 'Keluar layar penuh' : 'Perlebar layar'}
                 className="w-10 h-10 rounded-full hover:bg-white/10 active:scale-95 text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
               >
-                <Maximize2 size={17} />
+                {isExpanded ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
               </button>
             </div>
           </div>
@@ -646,6 +662,11 @@ export function VaultMediaViewer({
   copiedId,
   downloadingKey,
   downloadedKey,
+  hasPrevItem = false,
+  hasNextItem = false,
+  onPrevItem,
+  onNextItem,
+  queueInfo,
   onToggleMute,
   onClose,
   onCopy,
@@ -664,17 +685,57 @@ export function VaultMediaViewer({
   // Gesture state for image zoom & pan
   const [scale, setScale] = useState<number>(1);
   const [translate, setTranslate] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  // Gesture state for swipe-down to close & swipe-horizontal carousel
+  // Gesture state for swipe-vertical feed navigation / close & swipe-horizontal carousel
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState<boolean>(false);
-  const [activeLabel, setActiveLabel] = useState<string | null>(null);
+  const [isExpanded, setIsExpanded] = useState<boolean>(false);
+  const [captionExpanded, setCaptionExpanded] = useState<boolean>(false);
 
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const pinchStartRef = useRef<{ dist: number; startScale: number } | null>(null);
   const panStartRef = useRef<{ x: number; y: number; origX: number; origY: number } | null>(null);
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const axisRef = useRef<'x' | 'y' | null>(null);
-  const labelTimerRef = useRef<number | null>(null);
+  const wheelLockUntilRef = useRef<number>(0);
+
+  // Reset slide, zoom, and caption expansion whenever item switches via vertical scroll
+  useEffect(() => {
+    setSlideIndex(Math.min(Math.max(0, initialSlideIndex), total - 1));
+    setScale(1);
+    setTranslate({ x: 0, y: 0 });
+    setDragOffset({ x: 0, y: 0 });
+    setIsDragging(false);
+    setCaptionExpanded(false);
+  }, [item.id, initialSlideIndex, total]);
+
+  // Sync expand state with native browser fullscreen
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsExpanded(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
+  const toggleExpand = useCallback(() => {
+    const el = rootRef.current;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+      setIsExpanded(false);
+      return;
+    }
+    if (isExpanded) {
+      setIsExpanded(false);
+      return;
+    }
+    setIsExpanded(true);
+    if (el?.requestFullscreen) {
+      el.requestFullscreen().catch(() => {
+        // Fallback: keep CSS-expanded clean view even if fullscreen API is unavailable (e.g. iOS Safari)
+      });
+    }
+  }, [isExpanded]);
 
   const activeMedia = mediaList[slideIndex] || mediaList[0];
   const isImageSlide = activeMedia?.type === 'image';
@@ -683,6 +744,8 @@ export function VaultMediaViewer({
   const isDownloading = downloadingKey === downloadKey;
   const isDownloaded = downloadedKey === downloadKey;
   const isCopied = copiedId === item.id;
+  const displayAccount = formatViewerAccount(item);
+  const displayCaption = (item.caption || item.title || item.note || '').trim();
 
   const resetZoom = useCallback(() => {
     setScale(1);
@@ -703,16 +766,27 @@ export function VaultMediaViewer({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onClose();
+        if (isExpanded) {
+          if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+          setIsExpanded(false);
+        } else {
+          onClose();
+        }
       } else if (e.key === 'ArrowRight' && slideIndex < total - 1) {
         goToSlide(slideIndex + 1);
       } else if (e.key === 'ArrowLeft' && slideIndex > 0) {
         goToSlide(slideIndex - 1);
+      } else if (e.key === 'ArrowDown' && hasNextItem && onNextItem) {
+        e.preventDefault();
+        onNextItem();
+      } else if (e.key === 'ArrowUp' && hasPrevItem && onPrevItem) {
+        e.preventDefault();
+        onPrevItem();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, slideIndex, total, goToSlide]);
+  }, [onClose, isExpanded, slideIndex, total, goToSlide, hasNextItem, hasPrevItem, onNextItem, onPrevItem]);
 
   // Lock body scroll while viewer is open
   useEffect(() => {
@@ -720,7 +794,9 @@ export function VaultMediaViewer({
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = prev;
-      if (labelTimerRef.current) window.clearTimeout(labelTimerRef.current);
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
     };
   }, []);
 
@@ -812,7 +888,15 @@ export function VaultMediaViewer({
       }
 
       if (axisRef.current === 'y') {
-        setDragOffset({ x: 0, y: Math.max(0, dy) });
+        if (dy < 0 && hasNextItem) {
+          setDragOffset({ x: 0, y: dy * 0.65 });
+        } else if (dy > 0 && hasPrevItem) {
+          setDragOffset({ x: 0, y: dy * 0.65 });
+        } else if (dy > 0) {
+          setDragOffset({ x: 0, y: dy });
+        } else {
+          setDragOffset({ x: 0, y: dy * 0.18 });
+        }
       } else if (axisRef.current === 'x' && total > 1) {
         setDragOffset({ x: dx * 0.65, y: 0 });
       }
@@ -826,11 +910,29 @@ export function VaultMediaViewer({
     if (touchStartRef.current) {
       const elapsed = Math.max(1, Date.now() - touchStartRef.current.time);
       const { x, y } = dragOffset;
-      const velocityY = y / elapsed;
+      const velocityY = Math.abs(y) / elapsed;
 
-      if (axisRef.current === 'y' && (y > 110 || (y > 55 && velocityY > 0.45))) {
-        onClose();
-        return;
+      if (axisRef.current === 'y') {
+        if (y < 0 && hasNextItem && onNextItem && (y < -65 || (y < -35 && velocityY > 0.38))) {
+          touchStartRef.current = null;
+          axisRef.current = null;
+          setIsDragging(false);
+          setDragOffset({ x: 0, y: 0 });
+          onNextItem();
+          return;
+        }
+        if (y > 0 && hasPrevItem && onPrevItem && (y > 65 || (y > 35 && velocityY > 0.38))) {
+          touchStartRef.current = null;
+          axisRef.current = null;
+          setIsDragging(false);
+          setDragOffset({ x: 0, y: 0 });
+          onPrevItem();
+          return;
+        }
+        if (!hasPrevItem && y > 0 && (y > 110 || (y > 55 && velocityY > 0.45))) {
+          onClose();
+          return;
+        }
       }
       if (axisRef.current === 'x' && total > 1) {
         if (x < -55 && slideIndex < total - 1) goToSlide(slideIndex + 1);
@@ -844,18 +946,29 @@ export function VaultMediaViewer({
     setDragOffset({ x: 0, y: 0 });
   };
 
-  const showHoldLabel = (label: string) => {
-    setActiveLabel(label);
-    if (labelTimerRef.current) window.clearTimeout(labelTimerRef.current);
-    labelTimerRef.current = window.setTimeout(() => setActiveLabel(null), 1300);
+  const handleWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
+    if (scale > 1.05) return;
+    if (!hasNextItem && !hasPrevItem) return;
+    const now = Date.now();
+    if (now < wheelLockUntilRef.current) return;
+    if (Math.abs(e.deltaY) < 28 || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+
+    if (e.deltaY > 0 && hasNextItem && onNextItem) {
+      wheelLockUntilRef.current = now + 460;
+      onNextItem();
+    } else if (e.deltaY < 0 && hasPrevItem && onPrevItem) {
+      wheelLockUntilRef.current = now + 460;
+      onPrevItem();
+    }
   };
 
-  const dismissProgress = Math.min(1, dragOffset.y / 300);
+  const dismissProgress = !hasPrevItem && dragOffset.y > 0 ? Math.min(1, dragOffset.y / 300) : 0;
   const viewerScale = 1 - dismissProgress * 0.16;
   const backdropOpacity = 1 - dismissProgress * 0.72;
 
   return (
     <motion.div
+      ref={rootRef}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -864,31 +977,52 @@ export function VaultMediaViewer({
       style={{ backgroundColor: `rgba(0, 0, 0, ${backdropOpacity})` }}
       role="dialog"
       aria-modal="true"
-      aria-label={item.title || 'Penampil media'}
+      aria-label={displayCaption || displayAccount || 'Penampil media'}
     >
-      {/* Top Safe-Area Bar: Close (top-left) & Counter ("2/5") */}
-      <div className="relative z-20 flex items-center justify-between px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2">
+      {/* Top Safe-Area Bar */}
+      <div className="relative z-30 flex items-center justify-between px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2">
         <button
           type="button"
-          onClick={onClose}
-          aria-label="Tutup"
-          title="Tutup"
-          className="w-12 h-12 rounded-full bg-black/55 hover:bg-white/15 active:scale-95 flex items-center justify-center text-white transition-colors cursor-pointer"
+          onClick={() => {
+            if (isExpanded) {
+              toggleExpand();
+            } else {
+              onClose();
+            }
+          }}
+          aria-label={isExpanded ? 'Keluar layar penuh' : 'Tutup'}
+          className="w-11 h-11 rounded-full bg-black/55 hover:bg-white/15 active:scale-95 flex items-center justify-center text-white transition-colors cursor-pointer"
         >
-          <X size={24} strokeWidth={2} />
+          {isExpanded ? <Minimize2 size={20} strokeWidth={2} /> : <X size={23} strokeWidth={2} />}
         </button>
 
-        {total > 1 ? (
-          <div className="rounded-full bg-black/65 border border-white/15 px-3.5 py-1.5 text-[13px] font-semibold tabular-nums text-white">
-            {slideIndex + 1}/{total}
+        {!isExpanded && (
+          <div className="flex items-center gap-2 min-w-0">
+            {total > 1 && (
+              <div className="rounded-full bg-black/65 border border-white/15 px-3 py-1 text-[12px] font-semibold tabular-nums text-white">
+                {slideIndex + 1}/{total}
+              </div>
+            )}
+            {queueInfo && queueInfo.total > 1 && (
+              <div className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium tabular-nums text-zinc-200">
+                {queueInfo.mediaType === 'video' ? 'Video' : 'Foto'} {queueInfo.index + 1}/{queueInfo.total}
+              </div>
+            )}
           </div>
-        ) : (
-          <span className="max-w-[60vw] truncate text-sm font-medium text-zinc-200">
-            {item.title || item.category || ''}
-          </span>
         )}
 
-        <div className="w-12 h-12 shrink-0" aria-hidden="true" />
+        {isImageSlide && !isExpanded ? (
+          <button
+            type="button"
+            onClick={toggleExpand}
+            aria-label="Perlebar layar"
+            className="w-11 h-11 rounded-full bg-black/55 hover:bg-white/15 active:scale-95 flex items-center justify-center text-white transition-colors cursor-pointer"
+          >
+            <Maximize2 size={19} strokeWidth={2} />
+          </button>
+        ) : (
+          <div className="w-11 h-11 shrink-0" aria-hidden="true" />
+        )}
       </div>
 
       {/* Main Gesture Media Stage */}
@@ -898,67 +1032,95 @@ export function VaultMediaViewer({
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
         onTouchCancel={handleTouchEnd}
+        onWheel={handleWheel}
       >
-        <div
-          className="w-full h-full flex items-center justify-center will-change-transform"
-          style={{
-            transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) scale(${viewerScale})`,
-            transition: isDragging ? 'none' : 'transform 180ms ease-out',
-          }}
+        <motion.div
+          key={item.id}
+          initial={{ opacity: 0.35, y: 18 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+          className="w-full h-full flex items-center justify-center"
         >
-          {activeMedia && activeMedia.type === 'video' ? (
-            <ViewerVideoSlide
-              key={`${item.id}-${slideIndex}`}
-              media={activeMedia}
-              alt={item.title || 'Video'}
-              isActive
-              isMuted={isMuted}
-              onToggleMute={onToggleMute}
-              onPlaybackFailed={(u) => onPlaybackFailed?.(item.id, u)}
-            />
-          ) : activeMedia ? (
-            <ViewerImageSlide
-              key={`${item.id}-${slideIndex}`}
-              media={activeMedia}
-              alt={item.title || 'Gambar'}
-              scale={scale}
-              translate={translate}
-            />
-          ) : null}
-        </div>
+          <div
+            className="w-full h-full flex items-center justify-center will-change-transform"
+            style={{
+              transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) scale(${viewerScale})`,
+              transition: isDragging ? 'none' : 'transform 180ms ease-out',
+            }}
+          >
+            {activeMedia && activeMedia.type === 'video' ? (
+              <ViewerVideoSlide
+                key={`${item.id}-${slideIndex}`}
+                media={activeMedia}
+                alt={displayCaption || displayAccount || 'Video'}
+                isActive
+                isMuted={isMuted}
+                isExpanded={isExpanded}
+                onToggleMute={onToggleMute}
+                onToggleExpand={toggleExpand}
+                onPlaybackFailed={(u) => onPlaybackFailed?.(item.id, u)}
+              />
+            ) : activeMedia ? (
+              <ViewerImageSlide
+                key={`${item.id}-${slideIndex}`}
+                media={activeMedia}
+                alt={displayCaption || displayAccount || 'Gambar'}
+                scale={scale}
+                translate={translate}
+              />
+            ) : null}
+          </div>
+        </motion.div>
 
         {/* Desktop Carousel Arrows */}
-        {total > 1 && slideIndex > 0 && (
+        {!isExpanded && total > 1 && slideIndex > 0 && (
           <button
             type="button"
             onClick={() => goToSlide(slideIndex - 1)}
             aria-label="Sebelumnya"
-            className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-black/65 border border-white/15 hover:bg-white/15 text-white items-center justify-center cursor-pointer transition-colors"
+            className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/65 border border-white/15 hover:bg-white/15 text-white items-center justify-center cursor-pointer transition-colors"
           >
-            <ChevronLeft size={24} />
+            <ChevronLeft size={22} />
           </button>
         )}
-        {total > 1 && slideIndex < total - 1 && (
+        {!isExpanded && total > 1 && slideIndex < total - 1 && (
           <button
             type="button"
             onClick={() => goToSlide(slideIndex + 1)}
             aria-label="Berikutnya"
-            className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-black/65 border border-white/15 hover:bg-white/15 text-white items-center justify-center cursor-pointer transition-colors"
+            className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/65 border border-white/15 hover:bg-white/15 text-white items-center justify-center cursor-pointer transition-colors"
           >
-            <ChevronRight size={24} />
+            <ChevronRight size={22} />
           </button>
+        )}
+
+        {/* Desktop Vertical Queue Arrows (matching media type only) */}
+        {!isExpanded && (hasPrevItem || hasNextItem) && (
+          <div className="hidden sm:flex flex-col gap-2 absolute right-4 bottom-24 z-20">
+            <button
+              type="button"
+              disabled={!hasPrevItem}
+              onClick={() => onPrevItem?.()}
+              aria-label="Konten sebelumnya"
+              className="w-10 h-10 rounded-full bg-black/65 border border-white/15 hover:bg-white/15 disabled:opacity-30 text-white flex items-center justify-center cursor-pointer transition-colors disabled:cursor-default"
+            >
+              <ChevronUp size={20} />
+            </button>
+            <button
+              type="button"
+              disabled={!hasNextItem}
+              onClick={() => onNextItem?.()}
+              aria-label="Konten berikutnya"
+              className="w-10 h-10 rounded-full bg-black/65 border border-white/15 hover:bg-white/15 disabled:opacity-30 text-white flex items-center justify-center cursor-pointer transition-colors disabled:cursor-default"
+            >
+              <ChevronDown size={20} />
+            </button>
+          </div>
         )}
       </div>
 
-      {/* Hold / Hover Action Tooltip */}
-      {activeLabel && (
-        <div className="pointer-events-none absolute bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-30 rounded-full bg-zinc-900 border border-white/15 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg">
-          {activeLabel}
-        </div>
-      )}
-
-      {/* Carousel Dots */}
-      {total > 1 && (
+      {/* Carousel Dots (hidden when enlarged/fullscreen) */}
+      {!isExpanded && total > 1 && (
         <div className="relative z-20 flex items-center justify-center gap-1.5 pb-1.5">
           {mediaList.map((_, i) => (
             <button
@@ -974,106 +1136,115 @@ export function VaultMediaViewer({
         </div>
       )}
 
-      {/* Bottom Action Bar (>= 48x48px evenly spaced, safe-area inset) */}
-      <div className="relative z-20 border-t border-white/[0.1] bg-black/90 px-2 pt-1 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-        <div className="max-w-[600px] mx-auto flex items-center justify-around">
-          {safeSource ? (
-            <a
-              href={safeSource}
-              target="_blank"
-              rel="noopener noreferrer nofollow"
-              referrerPolicy="no-referrer"
-              title="Buka sumber asli"
-              aria-label="Buka sumber asli"
-              onContextMenu={() => showHoldLabel('Buka sumber asli')}
-              onPointerEnter={() => setActiveLabel('Buka sumber asli')}
-              onPointerLeave={() => setActiveLabel(null)}
-              className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors"
-            >
-              <ExternalLink size={21} strokeWidth={1.85} />
-            </a>
-          ) : (
+      {/* Account Name & Caption at Bottom Front of Content (hidden when enlarged/fullscreen!) */}
+      {!isExpanded && (displayAccount || displayCaption) && (
+        <div
+          className="relative z-20 px-4 py-2 bg-black/85 border-t border-white/[0.06]"
+          onClick={() => {
+            if (displayCaption.length > 90) setCaptionExpanded((v) => !v);
+          }}
+        >
+          <div className="max-w-[600px] mx-auto space-y-0.5">
+            {displayAccount && (
+              <p className="text-[13px] font-semibold text-white truncate">
+                {displayAccount}
+              </p>
+            )}
+            {displayCaption && (
+              <p
+                className={`text-[12px] leading-relaxed text-zinc-300 ${
+                  captionExpanded ? 'max-h-36 overflow-y-auto whitespace-pre-line' : 'line-clamp-2'
+                }`}
+              >
+                {displayCaption}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Action Bar (hidden when enlarged/fullscreen; zero hover/tooltip text!) */}
+      {!isExpanded && (
+        <div className="relative z-20 border-t border-white/[0.1] bg-black/95 px-2 pt-1 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+          <div className="max-w-[600px] mx-auto flex items-center justify-around">
+            {safeSource ? (
+              <a
+                href={safeSource}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                referrerPolicy="no-referrer"
+                aria-label="Buka sumber asli"
+                className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors"
+              >
+                <ExternalLink size={21} strokeWidth={1.85} />
+              </a>
+            ) : (
+              <button
+                type="button"
+                disabled
+                aria-label="Sumber tidak tersedia"
+                className="w-12 h-12 rounded-full flex items-center justify-center text-zinc-700"
+              >
+                <ExternalLink size={21} strokeWidth={1.85} />
+              </button>
+            )}
+
             <button
               type="button"
-              disabled
-              aria-label="Sumber tidak tersedia"
-              className="w-12 h-12 rounded-full flex items-center justify-center text-zinc-700"
+              onClick={() => onCopy(item.id, safeSource || activeMedia?.url || '')}
+              aria-label="Salin link"
+              className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
             >
-              <ExternalLink size={21} strokeWidth={1.85} />
+              {isCopied ? (
+                <Check size={21} strokeWidth={2.2} className="text-[#1d9bf0]" />
+              ) : (
+                <Copy size={21} strokeWidth={1.85} />
+              )}
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={() => {
-              onCopy(item.id, safeSource || activeMedia?.url || '');
-              showHoldLabel('Link disalin');
-            }}
-            title="Salin link"
-            aria-label="Salin link"
-            onPointerEnter={() => setActiveLabel('Salin link')}
-            onPointerLeave={() => setActiveLabel(null)}
-            className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
-          >
-            {isCopied ? (
-              <Check size={21} strokeWidth={2.2} className="text-[#1d9bf0]" />
-            ) : (
-              <Copy size={21} strokeWidth={1.85} />
+            <button
+              type="button"
+              disabled={isDownloading || !activeMedia}
+              onClick={() => {
+                if (!activeMedia) return;
+                onDownload(activeMedia, displayCaption || displayAccount || 'media', slideIndex, downloadKey);
+              }}
+              aria-label="Unduh"
+              className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 disabled:opacity-40 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
+            >
+              {isDownloading ? (
+                <Loader2 size={21} className="animate-spin text-[#1d9bf0]" />
+              ) : isDownloaded ? (
+                <Check size={21} strokeWidth={2.2} className="text-emerald-400" />
+              ) : (
+                <Download size={21} strokeWidth={1.85} />
+              )}
+            </button>
+
+            {canModify && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onEdit(item)}
+                  aria-label="Edit"
+                  className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
+                >
+                  <Pencil size={20} strokeWidth={1.85} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onRequestDelete(item)}
+                  aria-label="Hapus"
+                  className="w-12 h-12 rounded-full hover:bg-rose-500/15 active:scale-95 flex items-center justify-center text-rose-400 hover:text-rose-300 transition-colors cursor-pointer"
+                >
+                  <Trash2 size={20} strokeWidth={1.85} />
+                </button>
+              </>
             )}
-          </button>
-
-          <button
-            type="button"
-            disabled={isDownloading || !activeMedia}
-            onClick={() => {
-              if (!activeMedia) return;
-              onDownload(activeMedia, item.title || item.category || 'media', slideIndex, downloadKey);
-              showHoldLabel('Mengunduh...');
-            }}
-            title="Unduh"
-            aria-label="Unduh"
-            onPointerEnter={() => setActiveLabel('Unduh')}
-            onPointerLeave={() => setActiveLabel(null)}
-            className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 disabled:opacity-40 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
-          >
-            {isDownloading ? (
-              <Loader2 size={21} className="animate-spin text-[#1d9bf0]" />
-            ) : isDownloaded ? (
-              <Check size={21} strokeWidth={2.2} className="text-emerald-400" />
-            ) : (
-              <Download size={21} strokeWidth={1.85} />
-            )}
-          </button>
-
-          {canModify && (
-            <>
-              <button
-                type="button"
-                onClick={() => onEdit(item)}
-                title="Edit"
-                aria-label="Edit"
-                onPointerEnter={() => setActiveLabel('Edit')}
-                onPointerLeave={() => setActiveLabel(null)}
-                className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
-              >
-                <Pencil size={20} strokeWidth={1.85} />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onRequestDelete(item)}
-                title="Hapus"
-                aria-label="Hapus"
-                onPointerEnter={() => setActiveLabel('Hapus')}
-                onPointerLeave={() => setActiveLabel(null)}
-                className="w-12 h-12 rounded-full hover:bg-rose-500/15 active:scale-95 flex items-center justify-center text-rose-400 hover:text-rose-300 transition-colors cursor-pointer"
-              >
-                <Trash2 size={20} strokeWidth={1.85} />
-              </button>
-            </>
-          )}
+          </div>
         </div>
-      </div>
+      )}
     </motion.div>
   );
 }

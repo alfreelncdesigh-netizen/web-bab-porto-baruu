@@ -28,13 +28,28 @@ function getCardImageSrc(rawUrl?: string): { src: string; proxied: boolean } {
   return { src: rawUrl, proxied: false };
 }
 
+function formatDisplayAccount(item: SecretVaultItem): string {
+  const raw = String(item.accountName || '').trim();
+  const host = String(item.hostname || '').trim();
+  const candidate = raw || host;
+  if (!candidate || candidate === 'lokal') return '';
+  const isSocial =
+    item.platform === 'instagram' || item.platform === 'threads' || item.platform === 'x';
+  if (
+    isSocial &&
+    !candidate.startsWith('@') &&
+    !candidate.includes(' ') &&
+    !candidate.includes('.')
+  ) {
+    return `@${candidate}`;
+  }
+  return candidate;
+}
+
 /**
- * X-style minimalist feed card:
- * - Pure black surface with subtle hairline bottom divider in Secret Lock
- * - Clean theme-aware card with 16:9 video framing when embedded in public Video menu
- * - Zero original social media account identity / header chrome
- * - Lazy-loaded image / poster-first video badge / carousel counter
- * - Title and small category chip below media
+ * Clean 2-column card for Secret Lock and Video menu:
+ * - Lazy-loaded thumbnail / poster-first video badge / carousel counter
+ * - Always displays account name and caption directly below the thumbnail
  */
 export const VaultFeedCard = memo(function VaultFeedCard({
   item,
@@ -52,7 +67,7 @@ export const VaultFeedCard = memo(function VaultFeedCard({
   const [usedProxy, setUsedProxy] = useState<boolean>(initial.proxied);
   const [loaded, setLoaded] = useState<boolean>(false);
   const [failed, setFailed] = useState<boolean>(false);
-  const [aspectRatio, setAspectRatio] = useState<number>(isVideo ? 16 / 9 : 4 / 5);
+  const [aspectRatio, setAspectRatio] = useState<number>(isVideo ? 4 / 5 : 4 / 5);
 
   useEffect(() => {
     let active = true;
@@ -83,30 +98,27 @@ export const VaultFeedCard = memo(function VaultFeedCard({
     setLoaded(true);
   };
 
-  const displayTitle = (item.title || '').trim();
+  const displayAccount = formatDisplayAccount(item);
+  const displayCaption = (item.caption || item.title || item.note || '').trim();
   const displayCategory = (item.category || '').trim();
   const hasMultiple = mediaList.length > 1;
   const clampedAspect = embeddedMode && isVideo
     ? 16 / 9
-    : Math.max(0.75, Math.min(1.91, aspectRatio));
+    : embeddedMode
+    ? Math.max(0.75, Math.min(1.91, aspectRatio))
+    : 4 / 5;
 
   return (
-    <article
-      className={
-        embeddedMode
-          ? 'flex flex-col transition-colors duration-150'
-          : 'border-b border-white/[0.09] px-4 py-3.5 bg-black transition-colors duration-150'
-      }
-    >
-      {/* Media frame (zero social account chrome) */}
+    <article className="flex flex-col min-w-0">
+      {/* Media Thumbnail */}
       <button
         type="button"
         onClick={() => onOpen(item, 0)}
-        aria-label={displayTitle ? `Buka ${displayTitle}` : 'Buka media'}
-        className={`group relative block w-full overflow-hidden rounded-2xl text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1d9bf0] cursor-pointer active:scale-[0.992] transition-transform duration-150 ${
+        aria-label={displayCaption || displayAccount || 'Buka media'}
+        className={`group relative block w-full overflow-hidden text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1d9bf0] cursor-pointer active:scale-[0.985] transition-transform duration-150 ${
           embeddedMode
-            ? 'border border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-100 dark:bg-zinc-950 max-h-[calc(100dvh-160px)]'
-            : 'border border-white/[0.1] bg-zinc-950'
+            ? 'rounded-2xl border border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-100 dark:bg-zinc-950'
+            : 'rounded-xl border border-white/[0.1] bg-zinc-950'
         }`}
         style={{ aspectRatio: String(clampedAspect) }}
       >
@@ -123,90 +135,110 @@ export const VaultFeedCard = memo(function VaultFeedCard({
         {src && !failed ? (
           <img
             src={src}
-            alt={displayTitle || displayCategory || 'Media tersimpan'}
+            alt={displayCaption || displayAccount || displayCategory || 'Media tersimpan'}
             loading="lazy"
             decoding="async"
             draggable={false}
             referrerPolicy="no-referrer"
             onLoad={(e) => {
               const el = e.currentTarget;
-              if (!embeddedMode && el.naturalWidth > 0 && el.naturalHeight > 0) {
-                setAspectRatio(el.naturalWidth / el.naturalHeight);
-              } else if (embeddedMode && !isVideo && el.naturalWidth > 0 && el.naturalHeight > 0) {
+              if (embeddedMode && !isVideo && el.naturalWidth > 0 && el.naturalHeight > 0) {
                 setAspectRatio(el.naturalWidth / el.naturalHeight);
               }
               setLoaded(true);
             }}
             onError={handleImgError}
-            className={`h-full w-full ${
-              embeddedMode && isVideo ? 'object-cover' : 'object-cover'
-            } block transition-opacity duration-200 ${loaded ? 'opacity-100' : 'opacity-0'}`}
+            className={`h-full w-full object-cover block transition-opacity duration-200 ${
+              loaded ? 'opacity-100' : 'opacity-0'
+            }`}
           />
         ) : (
           <div
-            className={`absolute inset-0 flex flex-col items-center justify-center gap-2 ${
+            className={`absolute inset-0 flex flex-col items-center justify-center gap-1.5 ${
               embeddedMode
                 ? 'bg-zinc-100 dark:bg-zinc-950 text-zinc-400 dark:text-zinc-600'
                 : 'bg-zinc-950 text-zinc-600'
             }`}
           >
-            <Film className="w-8 h-8" strokeWidth={1.5} />
+            <Film className="w-7 h-7" strokeWidth={1.5} />
             {isVideo && (
-              <span className="text-xs font-medium text-zinc-500">Video</span>
+              <span className="text-[11px] font-medium text-zinc-500">Video</span>
             )}
           </div>
         )}
 
-        {/* Centered clean play badge for videos (poster-first, zero decode lag) */}
+        {/* Centered clean play badge for videos */}
         {isVideo && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/15">
-            <div className="w-14 h-14 rounded-full bg-black/65 border border-white/25 flex items-center justify-center text-white transition-transform duration-150 group-hover:scale-105">
-              <Play className="w-6 h-6 translate-x-[1.5px] fill-white" strokeWidth={1.75} />
+            <div
+              className={`${
+                embeddedMode ? 'w-12 h-12 sm:w-14 sm:h-14' : 'w-10 h-10 sm:w-11 sm:h-11'
+              } rounded-full bg-black/65 border border-white/25 flex items-center justify-center text-white transition-transform duration-150 group-hover:scale-105`}
+            >
+              <Play
+                className={`${
+                  embeddedMode ? 'w-5 h-5 sm:w-6 sm:h-6' : 'w-4 h-4 sm:w-5 sm:h-5'
+                } translate-x-[1px] fill-white`}
+                strokeWidth={1.75}
+              />
             </div>
           </div>
         )}
 
         {/* Minimal carousel slide count badge */}
         {hasMultiple && (
-          <div className="pointer-events-none absolute top-3 right-3 inline-flex items-center gap-1 rounded-full bg-black/75 border border-white/15 px-2.5 py-1 text-[11px] font-semibold text-white tabular-nums">
-            <Layers className="w-3 h-3" strokeWidth={2} />
-            <span>1/{mediaList.length}</span>
+          <div className="pointer-events-none absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-black/75 border border-white/15 px-2 py-0.5 text-[10px] font-semibold text-white tabular-nums">
+            <Layers className="w-2.5 h-2.5" strokeWidth={2} />
+            <span>{mediaList.length}</span>
           </div>
         )}
       </button>
 
-      {/* Title & category chip below media */}
-      {(displayTitle || displayCategory) && (
-        <div className="mt-2.5 flex items-start justify-between gap-3">
-          {displayTitle ? (
-            <button
-              type="button"
-              onClick={() => onOpen(item, 0)}
-              className={`text-[15px] leading-snug font-medium text-left line-clamp-2 transition-colors cursor-pointer ${
-                embeddedMode
-                  ? 'text-zinc-900 dark:text-white hover:opacity-75'
-                  : 'text-white hover:text-zinc-200'
-              }`}
-            >
-              {displayTitle}
-            </button>
-          ) : (
-            <span />
-          )}
+      {/* Account Name & Caption clearly below every thumbnail */}
+      <button
+        type="button"
+        onClick={() => onOpen(item, 0)}
+        className="mt-2 px-0.5 text-left flex flex-col gap-0.5 cursor-pointer group min-w-0"
+      >
+        {displayAccount && (
+          <span
+            className={`text-[12px] sm:text-[13px] font-semibold truncate ${
+              embeddedMode ? 'text-zinc-900 dark:text-white' : 'text-white'
+            }`}
+          >
+            {displayAccount}
+          </span>
+        )}
+        {displayCaption ? (
+          <span
+            className={`text-[11px] sm:text-[12px] leading-snug line-clamp-2 ${
+              embeddedMode
+                ? 'text-zinc-600 dark:text-zinc-400'
+                : 'text-zinc-400 group-hover:text-zinc-200'
+            }`}
+          >
+            {displayCaption}
+          </span>
+        ) : (
+          !displayAccount && (
+            <span className="text-[11px] text-zinc-500 italic">Tanpa caption</span>
+          )
+        )}
+      </button>
 
-          {displayCategory && (
-            <button
-              type="button"
-              onClick={() => onCategoryClick?.(displayCategory)}
-              className={`shrink-0 max-w-[45%] truncate rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors duration-150 cursor-pointer border ${
-                embeddedMode
-                  ? 'border-zinc-200 dark:border-zinc-800 bg-zinc-100/80 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 hover:border-zinc-400 dark:hover:border-zinc-600'
-                  : 'border-white/[0.14] bg-white/[0.06] hover:bg-[#1d9bf0]/15 hover:border-[#1d9bf0]/50 hover:text-[#1d9bf0] text-zinc-300'
-              }`}
-            >
-              {displayCategory}
-            </button>
-          )}
+      {displayCategory && (
+        <div className="mt-1.5 px-0.5">
+          <button
+            type="button"
+            onClick={() => onCategoryClick?.(displayCategory)}
+            className={`max-w-full truncate rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors duration-150 cursor-pointer border ${
+              embeddedMode
+                ? 'border-zinc-200 dark:border-zinc-800 bg-zinc-100/80 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 hover:border-zinc-400 dark:hover:border-zinc-600'
+                : 'border-white/[0.12] bg-white/[0.05] hover:bg-[#1d9bf0]/15 hover:border-[#1d9bf0]/50 hover:text-[#1d9bf0] text-zinc-400'
+            }`}
+          >
+            {displayCategory}
+          </button>
         </div>
       )}
     </article>
@@ -216,34 +248,30 @@ export const VaultFeedCard = memo(function VaultFeedCard({
 export function VaultFeedSkeleton({ embeddedMode = false }: { embeddedMode?: boolean }) {
   if (embeddedMode) {
     return (
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6" aria-label="Memuat video">
-        {[0, 1, 2, 3].map((idx) => (
-          <div key={idx} className="space-y-2.5">
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6" aria-label="Memuat video">
+        {[0, 1, 2, 3, 4, 5].map((idx) => (
+          <div key={idx} className="space-y-2">
             <div
               className="w-full rounded-2xl bg-zinc-200 dark:bg-zinc-900 animate-pulse"
               style={{ aspectRatio: '16 / 9' }}
             />
-            <div className="flex items-center justify-between gap-4">
-              <div className="h-4 w-3/5 rounded-full bg-zinc-200 dark:bg-zinc-900 animate-pulse" />
-              <div className="h-6 w-20 rounded-full bg-zinc-200 dark:bg-zinc-900 animate-pulse" />
-            </div>
+            <div className="h-3.5 w-2/5 rounded-full bg-zinc-200 dark:bg-zinc-900 animate-pulse" />
+            <div className="h-3 w-4/5 rounded-full bg-zinc-200 dark:bg-zinc-900 animate-pulse" />
           </div>
         ))}
       </div>
     );
   }
   return (
-    <div className="divide-y divide-white/[0.08]" aria-label="Memuat media">
-      {[0, 1, 2].map((idx) => (
-        <div key={idx} className="px-4 py-3.5 space-y-2.5">
+    <div className="grid grid-cols-2 gap-2.5 sm:gap-3 px-3 py-3" aria-label="Memuat media">
+      {[0, 1, 2, 3, 4, 5].map((idx) => (
+        <div key={idx} className="space-y-2">
           <div
-            className="w-full rounded-2xl bg-zinc-900/90 border border-white/[0.06] animate-pulse"
-            style={{ aspectRatio: idx === 1 ? '16 / 9' : '4 / 5' }}
+            className="w-full rounded-xl bg-zinc-900/90 border border-white/[0.06] animate-pulse"
+            style={{ aspectRatio: '4 / 5' }}
           />
-          <div className="flex items-center justify-between gap-4">
-            <div className="h-4 w-3/5 rounded-full bg-zinc-900 animate-pulse" />
-            <div className="h-6 w-20 rounded-full bg-zinc-900 animate-pulse" />
-          </div>
+          <div className="h-3 w-1/2 rounded-full bg-zinc-900 animate-pulse" />
+          <div className="h-2.5 w-4/5 rounded-full bg-zinc-900 animate-pulse" />
         </div>
       ))}
     </div>

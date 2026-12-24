@@ -1230,15 +1230,56 @@ export default function SecretLockVault({
       }
       if (q) {
         return (
+          (it.accountName || '').toLowerCase().includes(q) ||
+          (it.caption || '').toLowerCase().includes(q) ||
           (it.title || '').toLowerCase().includes(q) ||
           (it.category || '').toLowerCase().includes(q) ||
-          (it.caption || '').toLowerCase().includes(q) ||
-          (it.note || '').toLowerCase().includes(q)
+          (it.note || '').toLowerCase().includes(q) ||
+          (it.hostname || '').toLowerCase().includes(q) ||
+          (it.sourceUrl || '').toLowerCase().includes(q)
         );
       }
       return true;
     });
   }, [items, categoryFilter, mediaTypeFilter, searchTerm]);
+
+  // Same-type vertical viewer queue: clicking a video scrolls ONLY videos, clicking a photo scrolls ONLY photos
+  const viewerQueueMeta = useMemo(() => {
+    if (!activeItem) {
+      return {
+        queue: [] as SecretVaultItem[],
+        index: -1,
+        mediaType: 'image' as 'video' | 'image',
+      };
+    }
+    const isItemVideo = (it: SecretVaultItem) =>
+      getVaultItemMedia(it).some((m) => m.type === 'video');
+    const targetIsVideo = isItemVideo(activeItem);
+    const queue = filteredItems.filter((it) => isItemVideo(it) === targetIsVideo);
+    const index = queue.findIndex((it) => it.id === activeItem.id);
+    return {
+      queue,
+      index,
+      mediaType: (targetIsVideo ? 'video' : 'image') as 'video' | 'image',
+    };
+  }, [activeItem, filteredItems]);
+
+  const handleViewerPrevItem = useCallback(() => {
+    if (viewerQueueMeta.index > 0) {
+      setActiveSlideIndex(0);
+      setActiveItem(viewerQueueMeta.queue[viewerQueueMeta.index - 1]);
+    }
+  }, [viewerQueueMeta]);
+
+  const handleViewerNextItem = useCallback(() => {
+    if (
+      viewerQueueMeta.index >= 0 &&
+      viewerQueueMeta.index < viewerQueueMeta.queue.length - 1
+    ) {
+      setActiveSlideIndex(0);
+      setActiveItem(viewerQueueMeta.queue[viewerQueueMeta.index + 1]);
+    }
+  }, [viewerQueueMeta]);
 
   // Reset pagination when filter/search changes
   useEffect(() => {
@@ -1613,7 +1654,7 @@ export default function SecretLockVault({
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6">
                 {pagedItems.map((it) => (
                   <VaultFeedCard
                     key={it.id}
@@ -1653,6 +1694,22 @@ export default function SecretLockVault({
               copiedId={copiedId}
               downloadingKey={downloadingKey}
               downloadedKey={downloadedKey}
+              hasPrevItem={viewerQueueMeta.index > 0}
+              hasNextItem={
+                viewerQueueMeta.index >= 0 &&
+                viewerQueueMeta.index < viewerQueueMeta.queue.length - 1
+              }
+              onPrevItem={handleViewerPrevItem}
+              onNextItem={handleViewerNextItem}
+              queueInfo={
+                viewerQueueMeta.index >= 0
+                  ? {
+                      index: viewerQueueMeta.index,
+                      total: viewerQueueMeta.queue.length,
+                      mediaType: viewerQueueMeta.mediaType,
+                    }
+                  : undefined
+              }
               onToggleMute={() => setGlobalMuted((m) => !m)}
               onClose={() => setActiveItem(null)}
               onCopy={handleCopy}
@@ -1679,6 +1736,10 @@ export default function SecretLockVault({
           extractError={extractError}
           titleInput={titleInput}
           onTitleChange={setTitleInput}
+          accountNameInput={resolvedAccount}
+          onAccountNameChange={setResolvedAccount}
+          captionInput={captionInput}
+          onCaptionChange={setCaptionInput}
           categoryInput={categoryInput}
           onCategoryChange={setCategoryInput}
           availableCategories={availableCategories}
@@ -1862,7 +1923,7 @@ export default function SecretLockVault({
                 </div>
               ) : (
                 <>
-                  <div>
+                  <div className="grid grid-cols-2 gap-2.5 sm:gap-3 px-3 py-3">
                     {pagedItems.map((it) => (
                       <VaultFeedCard
                         key={it.id}
@@ -1905,7 +1966,7 @@ export default function SecretLockVault({
                     type="search"
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="Cari judul atau kategori..."
+                    placeholder="Cari akun, caption, judul, atau kategori..."
                     autoFocus
                     className="w-full min-h-[48px] rounded-full border border-white/[0.14] focus:border-[#1d9bf0] bg-zinc-950 pl-11 pr-10 text-[15px] text-white placeholder:text-zinc-500 outline-none transition-colors"
                   />
@@ -1986,7 +2047,8 @@ export default function SecretLockVault({
                   Tidak ada hasil untuk filter ini.
                 </p>
               ) : (
-                <div>
+                <>
+                  <div className="grid grid-cols-2 gap-2.5 sm:gap-3 px-3 py-3">
                   {pagedItems.map((it) => (
                     <VaultFeedCard
                       key={it.id}
@@ -1995,8 +2057,9 @@ export default function SecretLockVault({
                       onCategoryClick={(cat) => setCategoryFilter(cat)}
                     />
                   ))}
-                  {hasMoreItems && (
-                    <div ref={sentinelRef} className="px-4 py-6 flex justify-center">
+                </div>
+                {hasMoreItems && (
+                  <div ref={sentinelRef} className="px-4 py-6 flex justify-center">
                       <button
                         type="button"
                         onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
@@ -2005,8 +2068,8 @@ export default function SecretLockVault({
                         Muat lebih banyak
                       </button>
                     </div>
-                  )}
-                </div>
+                )}
+              </>
               )}
             </div>
           )}
@@ -2159,6 +2222,22 @@ export default function SecretLockVault({
             copiedId={copiedId}
             downloadingKey={downloadingKey}
             downloadedKey={downloadedKey}
+            hasPrevItem={viewerQueueMeta.index > 0}
+            hasNextItem={
+              viewerQueueMeta.index >= 0 &&
+              viewerQueueMeta.index < viewerQueueMeta.queue.length - 1
+            }
+            onPrevItem={handleViewerPrevItem}
+            onNextItem={handleViewerNextItem}
+            queueInfo={
+              viewerQueueMeta.index >= 0
+                ? {
+                    index: viewerQueueMeta.index,
+                    total: viewerQueueMeta.queue.length,
+                    mediaType: viewerQueueMeta.mediaType,
+                  }
+                : undefined
+            }
             onToggleMute={() => setGlobalMuted((m) => !m)}
             onClose={() => setActiveItem(null)}
             onCopy={handleCopy}
@@ -2185,6 +2264,10 @@ export default function SecretLockVault({
         extractError={extractError}
         titleInput={titleInput}
         onTitleChange={setTitleInput}
+        accountNameInput={resolvedAccount}
+        onAccountNameChange={setResolvedAccount}
+        captionInput={captionInput}
+        onCaptionChange={setCaptionInput}
         categoryInput={categoryInput}
         onCategoryChange={setCategoryInput}
         availableCategories={availableCategories}

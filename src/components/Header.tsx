@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, type CSSProperties } from 'react';
 import { Menu, X, Sun, Moon, Search, Compass, ChevronRight, ChevronDown, ArrowRight, Globe, Check, Lock, LayoutGrid, Palette, Image as ImageIcon, Layers, Type } from 'lucide-react';
 import { useTheme } from '../contexts/ThemeContext';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -12,6 +12,7 @@ import { GoogleGIcon } from './SectionInsight';
 import { getStoredQuickFilterItems } from '../lib/quickFilterStorage';
 import { QuickFilterItem } from '../types/quickFilter';
 import { useAnyOverlayOpen } from '../lib/overlayVisibility';
+import { useBannerAccent } from '../lib/bannerAccent';
 
 interface HeaderProps {
  setView: (view: string) => void;
@@ -72,6 +73,17 @@ export default function Header({ setView, currentView }: HeaderProps) {
 
   const isAdminLockedMode = currentView === 'admin' && isAdminAuth;
   const hideHeaderForOverlay = useAnyOverlayOpen();
+  const rawHeroBanner = (settings.heroBackgroundBanner || '').trim();
+  const heroBannerUrl = currentView === 'home' && rawHeroBanner ? resolveImageUrl(rawHeroBanner) : '';
+  const hasHeroBanner = Boolean(heroBannerUrl);
+  const bannerAccent = useBannerAccent(heroBannerUrl);
+  const headerAccentStyle: CSSProperties | undefined = bannerAccent
+    ? ({
+        '--banner-header-border': bannerAccent.headerBorder,
+        '--banner-header-border-scrolled': bannerAccent.headerBorderScrolled,
+        '--banner-header-glow': bannerAccent.headerGlow,
+      } as CSSProperties)
+    : undefined;
 
   useEffect(() => {
     try {
@@ -373,10 +385,17 @@ export default function Header({ setView, currentView }: HeaderProps) {
      className="pointer-events-auto relative w-full rounded-2xl sm:rounded-full"
     >
      <div
-      className={`relative z-10 flex items-center justify-between w-full rounded-2xl sm:rounded-full px-4 py-2 sm:px-6 sm:py-2.5 md:px-7 md:py-3 border border-zinc-200/70 dark:border-zinc-800/80 transition-all duration-300 ${
+      style={headerAccentStyle}
+      className={`relative z-10 flex items-center justify-between w-full rounded-2xl sm:rounded-full px-4 py-2 sm:px-6 sm:py-2.5 md:px-7 md:py-3 border transition-all duration-300 ${
        isScrolled 
-        ? 'bg-white/95 dark:bg-[#111113]/95 backdrop-blur-xl shadow-xs' 
-        : 'bg-white/92 dark:bg-[#0A0A0C]/92 backdrop-blur-md'
+        ? `bg-white/95 dark:bg-[#111113]/95 backdrop-blur-xl ${
+           bannerAccent ? 'header-shell--accent-scrolled' : 'shadow-xs border-zinc-200/70 dark:border-zinc-800/80'
+          }` 
+        : hasHeroBanner
+        ? `bg-white/75 dark:bg-[#0A0A0C]/65 backdrop-blur-xl ${
+           bannerAccent ? 'header-shell--accent' : 'shadow-xs border-white/45 dark:border-white/15'
+          }`
+        : 'bg-white/92 dark:bg-[#0A0A0C]/92 backdrop-blur-md border-zinc-200/70 dark:border-zinc-800/80'
       }`}
      >
      {/* Logo ALFREELNC & Logo Kolaborasi (jika aktif) */}

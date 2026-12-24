@@ -86,6 +86,7 @@ export interface SiteSettings {
   aboutDescription2: string;
   aboutImage: string;
   heroImage: string;
+  heroBackgroundBanner?: string;
   heroBanners?: HeroBanner[];
   contactEmail: string;
   contactPhone: string;
@@ -167,6 +168,7 @@ export const defaultSettings: SiteSettings = {
     'Dengan pengalaman lebih dari 5 tahun di industri kreatif, saya telah bekerja dengan berbagai klien dari startup hingga perusahaan besar untuk merancang produk digital yang tidak hanya estetis, tetapi juga memecahkan masalah pengguna secara nyata.',
   aboutImage: '',
   heroImage: '/images/hero-albi.png',
+  heroBackgroundBanner: '',
   heroBanners: [
     {
       id: 'banner-1',
