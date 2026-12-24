@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ExternalLink, AlertCircle, Loader2, RefreshCw } from 'lucide-react';
+import { ArrowLeft, ExternalLink, AlertCircle, Loader2, RefreshCw, Share2 } from 'lucide-react';
+import ShareProjectModal from './ShareProjectModal';
 import {
   Project,
   getInvitationUrl,
@@ -29,6 +30,7 @@ export default function UndanganViewerPage({
   const [status, setStatus] = useState<ViewerStatus>('checking');
   const [blockReason, setBlockReason] = useState<string>('');
   const [iframeKey, setIframeKey] = useState(0);
+  const [isShareOpen, setIsShareOpen] = useState(false);
   const loadTimeoutRef = useRef<number | null>(null);
   const resolvedOnceRef = useRef(false);
 
@@ -172,24 +174,38 @@ export default function UndanganViewerPage({
           </h1>
         </div>
 
-        {safeUrl && status !== 'invalid' && (
-          <div className="flex items-center gap-1.5 shrink-0">
-            {hostname && (
-              <span className="hidden md:inline text-[11px] text-zinc-500 dark:text-zinc-400 mr-1 truncate max-w-[180px]">
-                {hostname}
-              </span>
-            )}
+        <div className="flex items-center gap-1 shrink-0">
+          {project && (
             <button
               type="button"
-              onClick={handleRetry}
-              aria-label="Muat ulang undangan"
-              title="Muat ulang undangan"
-              className="w-10 h-10 rounded-full flex items-center justify-center text-zinc-500 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              onClick={() => setIsShareOpen(true)}
+              aria-label={`Bagikan ${project.title}`}
+              title="Bagikan"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-full text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
             >
-              <RefreshCw className="w-3.5 h-3.5" />
+              <Share2 className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Bagikan</span>
             </button>
-          </div>
-        )}
+          )}
+          {safeUrl && status !== 'invalid' && (
+            <>
+              {hostname && (
+                <span className="hidden md:inline text-[11px] text-zinc-500 dark:text-zinc-400 mr-1 truncate max-w-[160px]">
+                  {hostname}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={handleRetry}
+                aria-label="Muat ulang undangan"
+                title="Muat ulang undangan"
+                className="w-10 h-10 rounded-full flex items-center justify-center text-zinc-500 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Main Viewer Area */}
@@ -289,6 +305,12 @@ export default function UndanganViewerPage({
           </>
         )}
       </div>
+
+      <ShareProjectModal
+        project={project}
+        isOpen={isShareOpen}
+        onClose={() => setIsShareOpen(false)}
+      />
     </div>
   );
 }

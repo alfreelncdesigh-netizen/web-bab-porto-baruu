@@ -127,6 +127,18 @@
       "destination": "/api/og-image?project=:id&v=:version"
     },
     {
+      "source": "/sitemap.xml",
+      "destination": "/api/og-html?sitemap=1"
+    },
+    {
+      "source": "/karya/undangan/:id",
+      "destination": "/api/og-html?project=:id"
+    },
+    {
+      "source": "/karya/:id",
+      "destination": "/api/og-html?project=:id"
+    },
+    {
       "source": "/project/:id",
       "destination": "/api/og-html?project=:id"
     },

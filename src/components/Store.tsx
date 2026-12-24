@@ -1,19 +1,232 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { User, Phone, Instagram, LayoutTemplate, PenTool, Layers, Maximize, Hash, Calendar, DollarSign, ArrowRight, ArrowLeft, Send, CheckCircle2, FileText, UploadCloud, Info, Wallet, FileEdit, X, ChevronDown, CreditCard, ShieldCheck, Clock, ExternalLink, Tag, ShoppingBag, Download } from 'lucide-react';
+import {
+  Phone,
+  LayoutTemplate,
+  Send,
+  CheckCircle2,
+  UploadCloud,
+  Info,
+  X,
+  ChevronDown,
+  CreditCard,
+  ShieldCheck,
+  ExternalLink,
+  Tag,
+  ArrowLeft,
+  ArrowRight,
+  AlertCircle,
+  Check,
+  RotateCcw,
+} from 'lucide-react';
 import { FastInput, FastTextarea } from './FastInput';
 import { ServiceSelectModal, servicesList } from './ServiceSelectModal';
 import { getStoredSettings, subscribeSettingsRealtime } from '../lib/contentStorage';
 import { resolveImageUrl, handleImageError } from '../lib/imageResolver';
-import { defaultPromoPosters, PromoPosterItem } from '../types/site';
-import { PAYMENT_METHODS, BriLogo, BrimoLogo, DanaLogo, GopayLogo, OvoLogo, ShopeePayLogo, LinkAjaLogo } from './PaymentLogos';
-import { getCookie, setCookie, deleteCookie } from '../lib/cookies';
+import { PromoPosterItem } from '../types/site';
+import {
+  BriLogo,
+  BrimoLogo,
+  DanaLogo,
+  GopayLogo,
+  OvoLogo,
+  ShopeePayLogo,
+  LinkAjaLogo,
+} from './PaymentLogos';
+import { deleteCookie } from '../lib/cookies';
 import { compressAndUpload } from '../lib/storageUploader';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useHideHeaderWhileOpen } from '../lib/overlayVisibility';
 
 interface StoreProps {
   isOrderView?: boolean;
+}
+
+const ORDER_DRAFT_SESSION_KEY = 'order_draft_session_v1';
+const ORDER_STEP_SESSION_KEY = 'order_step_session_v1';
+
+interface OrderStepDef {
+  id: 1 | 2 | 3 | 4;
+  shortLabel: string;
+  title: string;
+  subtitle: string;
+}
+
+const ORDER_STEPS: OrderStepDef[] = [
+  {
+    id: 1,
+    shortLabel: 'Pemesan',
+    title: 'Data Pemesan',
+    subtitle: 'Identitas dan kontak untuk konfirmasi pesanan.',
+  },
+  {
+    id: 2,
+    shortLabel: 'Pesanan',
+    title: 'Detail Pesanan',
+    subtitle: 'Pilih layanan, target deadline, dan spesifikasi desain.',
+  },
+  {
+    id: 3,
+    shortLabel: 'Materi',
+    title: 'Catatan & Materi',
+    subtitle: 'Briefing, link aset, gambar referensi, dan catatan tambahan.',
+  },
+  {
+    id: 4,
+    shortLabel: 'Kirim',
+    title: 'Konfirmasi & Estimasi',
+    subtitle: 'Periksa ringkasan pesanan sebelum kirim lewat WhatsApp.',
+  },
+];
+
+interface OrderFormData {
+  nama: string;
+  whatsapp: string;
+  email: string;
+  sosmed: string;
+  jenisLayanan: string;
+  layananLainnya: string;
+  tujuan: string;
+  gaya: string;
+  format: string;
+  jumlah: string;
+  deadline: string;
+  budget: string;
+  materi: string;
+  materiPendukung: string;
+  referensiUrl: string;
+  catatan: string;
+}
+
+const EMPTY_FORM: OrderFormData = {
+  nama: '',
+  whatsapp: '',
+  email: '',
+  sosmed: '',
+  jenisLayanan: '',
+  layananLainnya: '',
+  tujuan: '',
+  gaya: '',
+  format: '',
+  jumlah: '',
+  deadline: '',
+  budget: '',
+  materi: '',
+  materiPendukung: '',
+  referensiUrl: '',
+  catatan: '',
+};
+
+type FormFieldKey = keyof OrderFormData;
+type ValidationErrors = Partial<Record<FormFieldKey, string>>;
+
+function readDraftFromSession(): { data: OrderFormData; hasDraft: boolean } {
+  if (typeof window === 'undefined') {
+    return { data: { ...EMPTY_FORM }, hasDraft: false };
+  }
+  try {
+    const raw = window.sessionStorage.getItem(ORDER_DRAFT_SESSION_KEY);
+    if (!raw) return { data: { ...EMPTY_FORM }, hasDraft: false };
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      const merged: OrderFormData = { ...EMPTY_FORM, ...parsed };
+      const hasAnyValue = Object.values(merged).some(
+        (v) => typeof v === 'string' && v.trim().length > 0
+      );
+      return { data: merged, hasDraft: hasAnyValue };
+    }
+  } catch {
+    // Ignore storage read error
+  }
+  return { data: { ...EMPTY_FORM }, hasDraft: false };
+}
+
+function getMinDate(daysToAdd: number): string {
+  const today = new Date();
+  today.setDate(today.getDate() + daysToAdd);
+  return today.toISOString().split('T')[0];
+}
+
+function readStepFromSession(): 1 | 2 | 3 | 4 {
+  if (typeof window === 'undefined') return 1;
+  try {
+    const raw = Number(window.sessionStorage.getItem(ORDER_STEP_SESSION_KEY));
+    if (raw === 1 || raw === 2 || raw === 3 || raw === 4) return raw;
+  } catch {
+    // Ignore storage read error
+  }
+  return 1;
+}
+
+function getStepFields(step: 1 | 2 | 3 | 4): FormFieldKey[] {
+  if (step === 1) return ['nama', 'whatsapp', 'email', 'sosmed'];
+  if (step === 2)
+    return [
+      'jenisLayanan',
+      'layananLainnya',
+      'deadline',
+      'jumlah',
+      'format',
+      'gaya',
+      'tujuan',
+      'budget',
+    ];
+  if (step === 3) return ['materi', 'materiPendukung', 'referensiUrl', 'catatan'];
+  return [];
+}
+
+function getStepErrors(step: 1 | 2 | 3 | 4, allErrors: ValidationErrors): ValidationErrors {
+  const fields = getStepFields(step);
+  const subset: ValidationErrors = {};
+  for (const key of fields) {
+    if (allErrors[key]) subset[key] = allErrors[key];
+  }
+  return subset;
+}
+
+function validateOrderForm(data: OrderFormData): ValidationErrors {
+  const errors: ValidationErrors = {};
+
+  if (!data.nama.trim()) {
+    errors.nama = 'Nama lengkap wajib diisi.';
+  }
+
+  const digits = data.whatsapp.replace(/\D/g, '');
+  if (!data.whatsapp.trim()) {
+    errors.whatsapp = 'Nomor WhatsApp wajib diisi.';
+  } else if (digits.length < 9 || digits.length > 15) {
+    errors.whatsapp = 'Masukkan nomor WhatsApp yang valid (9–15 digit).';
+  }
+
+  if (data.email.trim()) {
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailPattern.test(data.email.trim())) {
+      errors.email = 'Format email tidak valid.';
+    }
+  }
+
+  if (!data.jenisLayanan.trim()) {
+    errors.jenisLayanan = 'Pilih jenis layanan terlebih dahulu.';
+  }
+
+  if (data.jenisLayanan === 'Lainnya' && !data.layananLainnya.trim()) {
+    errors.layananLainnya = 'Sebutkan layanan yang dibutuhkan.';
+  }
+
+  if (data.jumlah.trim()) {
+    const qty = Number(data.jumlah);
+    if (!Number.isFinite(qty) || qty < 1) {
+      errors.jumlah = 'Jumlah minimal 1.';
+    }
+  }
+
+  if (!data.deadline.trim()) {
+    errors.deadline = 'Pilih tanggal deadline pengerjaan.';
+  } else if (data.deadline < getMinDate(1)) {
+    errors.deadline = 'Deadline minimal 1 hari dari hari ini.';
+  }
+
+  return errors;
 }
 
 export default function Store({ isOrderView = false }: StoreProps) {
@@ -44,7 +257,10 @@ export default function Store({ isOrderView = false }: StoreProps) {
     return deduplicatePosters(raw);
   });
 
-  // Sinkronisasi realtime jika poster diubah dari admin dashboard atau database Firestore
+  const [whatsappNumber, setWhatsappNumber] = useState(() => {
+    return getCleanPhone(getStoredSettings().contactPhone);
+  });
+
   useEffect(() => {
     const handleSettingsUpdate = (e: any) => {
       if (e.detail?.promoPosters) {
@@ -71,70 +287,66 @@ export default function Store({ isOrderView = false }: StoreProps) {
     };
   }, []);
 
-  const [step, setStep] = useState(1);
-  const [whatsappNumber, setWhatsappNumber] = useState(() => {
-    return getCleanPhone(getStoredSettings().contactPhone);
-  });
+  const initialDraft = useMemo(() => readDraftFromSession(), []);
+  const [formData, setFormData] = useState<OrderFormData>(initialDraft.data);
+  const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(() =>
+    initialDraft.hasDraft ? readStepFromSession() : 1
+  );
+  const [isDraftLoaded, setIsDraftLoaded] = useState<boolean>(initialDraft.hasDraft);
+  const [touched, setTouched] = useState<Partial<Record<FormFieldKey, boolean>>>({});
+  const [hasSubmittedOnce, setHasSubmittedOnce] = useState(false);
+
   const [isUploading, setIsUploading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [showServiceModal, setShowServiceModal] = useState(false);
-  const [isDesktop, setIsDesktop] = useState(true);
-
-  // Responsive Layout detection
-  useEffect(() => {
-    const checkScreen = () => {
-      setIsDesktop(window.innerWidth >= 768);
-    };
-    checkScreen();
-    window.addEventListener('resize', checkScreen);
-    return () => window.removeEventListener('resize', checkScreen);
-  }, []);
-
-  // Reset step if layout changes
-  useEffect(() => {
-    setStep(1);
-  }, [isDesktop]);
-
-  // Form State (draft form sementara disimpan di cookie sesi saja)
-  const getInitialFormData = () => {
-    try {
-      const fromCookie = getCookie('order_draft');
-      if (fromCookie) {
-        return {
-          nama: '',
-          whatsapp: '',
-          sosmed: '',
-          jenisLayanan: '',
-          layananLainnya: '',
-          tujuan: '',
-          gaya: '',
-          format: '',
-          jumlah: '',
-          deadline: '',
-          budget: '',
-          materi: '',
-          materiPendukung: '',
-          referensiUrl: '',
-          catatan: '',
-          ...JSON.parse(fromCookie),
-        };
-      }
-    } catch {}
-    return {
-      nama: '', whatsapp: '', sosmed: '', jenisLayanan: '', layananLainnya: '', tujuan: '', gaya: '', format: '', jumlah: '', deadline: '', budget: '', materi: '', materiPendukung: '', referensiUrl: '', catatan: '',
-    };
-  };
-  const [formData, setFormData] = useState(getInitialFormData);
-  const [isDraftLoaded, setIsDraftLoaded] = useState(() => !!getCookie('order_draft'));
   const [showCancelPopup, setShowCancelPopup] = useState(false);
   const [showNavPopup, setShowNavPopup] = useState(false);
   const [pendingNavView, setPendingNavView] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
   useHideHeaderWhileOpen(
     showPaymentModal || showServiceModal || showCancelPopup || showNavPopup,
     'store-modal'
   );
+
+  // Clean up any legacy draft cookie on mount
+  useEffect(() => {
+    deleteCookie('order_draft');
+  }, []);
+
+  // Auto-save form draft to sessionStorage whenever form values change
+  const hasAnyContent = useMemo(
+    () =>
+      Object.values(formData).some(
+        (v) => typeof v === 'string' && v.trim().length > 0
+      ),
+    [formData]
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (hasAnyContent) {
+        window.sessionStorage.setItem(ORDER_DRAFT_SESSION_KEY, JSON.stringify(formData));
+        window.sessionStorage.setItem(ORDER_STEP_SESSION_KEY, String(currentStep));
+      } else {
+        window.sessionStorage.removeItem(ORDER_DRAFT_SESSION_KEY);
+        window.sessionStorage.removeItem(ORDER_STEP_SESSION_KEY);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [formData, currentStep, hasAnyContent]);
+
+  const errors = useMemo(() => validateOrderForm(formData), [formData]);
+
+  const showFieldError = (field: FormFieldKey): string | undefined => {
+    if (hasSubmittedOnce || touched[field]) {
+      return errors[field];
+    }
+    return undefined;
+  };
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -151,17 +363,6 @@ export default function Store({ isOrderView = false }: StoreProps) {
     };
     window.addEventListener('requestChangeView', handleNavRequest);
     return () => window.removeEventListener('requestChangeView', handleNavRequest);
-  }, [formData.jenisLayanan, formData]);
-
-  useEffect(() => {
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (formData.jenisLayanan) {
-        e.preventDefault();
-        e.returnValue = '';
-      }
-    };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [formData.jenisLayanan]);
 
   useEffect(() => {
@@ -170,36 +371,50 @@ export default function Store({ isOrderView = false }: StoreProps) {
     } else {
       document.body.style.overflow = 'unset';
     }
-    return () => { document.body.style.overflow = 'unset'; };
+    return () => {
+      document.body.style.overflow = 'unset';
+    };
   }, [showCancelPopup, showNavPopup, showPaymentModal, showServiceModal]);
 
   const clearForm = () => {
-    setFormData({ nama: '', whatsapp: '', sosmed: '', jenisLayanan: '', layananLainnya: '', tujuan: '', gaya: '', format: '', jumlah: '', deadline: '', budget: '', materi: '', materiPendukung: '', referensiUrl: '', catatan: '' });
-    setStep(1);
+    setFormData({ ...EMPTY_FORM });
+    setCurrentStep(1);
+    setTouched({});
+    setHasSubmittedOnce(false);
     setIsDraftLoaded(false);
+    try {
+      window.sessionStorage.removeItem(ORDER_DRAFT_SESSION_KEY);
+      window.sessionStorage.removeItem(ORDER_STEP_SESSION_KEY);
+    } catch {}
     deleteCookie('order_draft');
   };
 
   const confirmCancelOrder = () => {
     clearForm();
     setShowCancelPopup(false);
+    showToast('Isian formulir telah dikosongkan.');
   };
 
   const navDiscard = () => {
     clearForm();
     setShowNavPopup(false);
     if (pendingNavView) {
-      window.dispatchEvent(new CustomEvent('forceChangeView', { detail: { view: pendingNavView } }));
+      window.dispatchEvent(
+        new CustomEvent('forceChangeView', { detail: { view: pendingNavView } })
+      );
     }
   };
 
-  const navDraft = () => {
-    const draftJson = JSON.stringify(formData);
-    setCookie('order_draft', draftJson, { days: 30 });
+  const navKeepDraft = () => {
+    try {
+      window.sessionStorage.setItem(ORDER_DRAFT_SESSION_KEY, JSON.stringify(formData));
+    } catch {}
     setIsDraftLoaded(true);
     setShowNavPopup(false);
     if (pendingNavView) {
-      window.dispatchEvent(new CustomEvent('forceChangeView', { detail: { view: pendingNavView } }));
+      window.dispatchEvent(
+        new CustomEvent('forceChangeView', { detail: { view: pendingNavView } })
+      );
     }
   };
 
@@ -208,10 +423,19 @@ export default function Store({ isOrderView = false }: StoreProps) {
     setPendingNavView(null);
   };
 
+  const handleChange = (
+    e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>
+  ) => {
+    const field = e.target.name as FormFieldKey;
+    const val = e.target.value;
+    setFormData((prev) => ({ ...prev, [field]: val }));
+  };
 
-
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
+  const handleBlur = (
+    e: React.FocusEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>
+  ) => {
+    const field = e.target.name as FormFieldKey;
+    setTouched((prev) => ({ ...prev, [field]: true }));
   };
 
   const toAbsoluteReferenceUrl = (rawUrl?: string): string => {
@@ -233,81 +457,83 @@ export default function Store({ isOrderView = false }: StoreProps) {
       const url = await compressAndUpload(file, 'orders');
       const finalUrl = toAbsoluteReferenceUrl(url);
       if (finalUrl) {
-        setFormData(prev => ({ ...prev, referensiUrl: finalUrl }));
-        showToast("Gambar referensi berhasil diunggah ke Vercel Blob!");
+        setFormData((prev) => ({ ...prev, referensiUrl: finalUrl }));
+        showToast('Gambar referensi berhasil diunggah.');
       } else {
-        throw new Error("URL upload kosong");
+        throw new Error('URL upload kosong');
       }
     } catch (error) {
-      console.warn("Upload error:", error);
-      showToast("Gagal mengunggah file. Anda dapat mengirimnya langsung via WhatsApp.");
+      console.warn('Upload error:', error);
+      showToast('Gagal mengunggah file. Anda dapat mengirimnya langsung via WhatsApp.');
     } finally {
       setIsUploading(false);
       e.target.value = '';
     }
   };
 
-  const totalSteps = isDesktop ? 3 : 5;
-  const mobileStepTitles = [
-    'Kontak Klien',
-    'Detail Produk',
-    'Jadwal & Biaya',
-    'Materi & Lampiran',
-    'Konfirmasi Akhir'
-  ];
-  const nextStep = () => setStep((prev) => Math.min(prev + 1, totalSteps));
-  const prevStep = () => setStep((prev) => Math.max(prev - 1, 1));
-
-  const getMinDate = (daysToAdd: number) => {
-    const today = new Date();
-    today.setDate(today.getDate() + daysToAdd);
-    return today.toISOString().split('T')[0];
-  };
-
   const getPriceBreakdown = () => {
     let total = 0;
-    const breakdown = [];
-    
-    // 1. Jenis Layanan
+    const breakdown: Array<{ label: string; price: number }> = [];
+
     const layanan = formData.jenisLayanan?.toLowerCase() || '';
     if (layanan === 'poster') {
-      const jumlahPoster = Math.max(1, parseInt(formData.jumlah) || 1);
-      let posterPrice = 20000;
-      if (jumlahPoster <= 5) {
-        posterPrice = jumlahPoster * 20000;
-      } else {
-        posterPrice = (5 * 20000) + ((jumlahPoster - 5) * 10000);
-      }
+      const jumlahPoster = Math.max(1, parseInt(formData.jumlah, 10) || 1);
+      const posterPrice =
+        jumlahPoster <= 5 ? jumlahPoster * 20000 : 5 * 20000 + (jumlahPoster - 5) * 10000;
       total += posterPrice;
-      const label = jumlahPoster > 1 
-        ? `Layanan (Poster - ${jumlahPoster} Desain${jumlahPoster > 5 ? ' [Hemat >5 pcs]' : ''})` 
-        : 'Layanan (Poster)';
+      const label =
+        jumlahPoster > 1
+          ? `Layanan (Poster - ${jumlahPoster} Desain${jumlahPoster > 5 ? ' [Hemat >5 pcs]' : ''})`
+          : 'Layanan (Poster)';
       breakdown.push({ label, price: posterPrice });
+    } else if (layanan === 'feed & story instagram') {
+      total += 20000;
+      breakdown.push({ label: 'Layanan (Feed & Story)', price: 20000 });
+    } else if (layanan === 'sertifikat') {
+      total += 35000;
+      breakdown.push({ label: 'Layanan (Sertifikat)', price: 35000 });
+    } else if (layanan === 'undangan') {
+      total += 15000;
+      breakdown.push({ label: 'Layanan (Undangan)', price: 15000 });
+    } else if (layanan === 'banner') {
+      total += 30000;
+      breakdown.push({ label: 'Layanan (Banner)', price: 30000 });
+    } else if (layanan === 'powerpoint') {
+      total += 5000;
+      breakdown.push({ label: 'Layanan (PowerPoint)', price: 5000 });
+    } else if (layanan !== '') {
+      total += 5000;
+      breakdown.push({
+        label: `Layanan (${
+          formData.jenisLayanan === 'Lainnya'
+            ? formData.layananLainnya || 'Lainnya'
+            : formData.jenisLayanan
+        })`,
+        price: 5000,
+      });
     }
-    else if (layanan === 'feed & story instagram') { total += 20000; breakdown.push({ label: 'Layanan (Feed & Story)', price: 20000 }); }
-    else if (layanan === 'sertifikat') { total += 35000; breakdown.push({ label: 'Layanan (Sertifikat)', price: 35000 }); }
-    else if (layanan === 'undangan') { total += 15000; breakdown.push({ label: 'Layanan (Undangan)', price: 15000 }); }
-    else if (layanan === 'banner') { total += 30000; breakdown.push({ label: 'Layanan (Banner)', price: 30000 }); }
-    else if (layanan === 'powerpoint') { total += 5000; breakdown.push({ label: 'Layanan (PowerPoint)', price: 5000 }); }
-    else if (layanan !== '') { total += 5000; breakdown.push({ label: `Layanan (${formData.jenisLayanan === 'Lainnya' ? formData.layananLainnya : formData.jenisLayanan})`, price: 5000 }); }
 
-    // 2. Tujuan Desain
     const tujuanLen = (formData.tujuan || '').length;
     if (tujuanLen > 0) {
-      if (tujuanLen < 100) { total += 5000; breakdown.push({ label: 'Tujuan (Singkat)', price: 5000 }); }
-      else { total += 10000; breakdown.push({ label: 'Tujuan (Detail)', price: 10000 }); }
+      if (tujuanLen < 100) {
+        total += 5000;
+        breakdown.push({ label: 'Tujuan (Singkat)', price: 5000 });
+      } else {
+        total += 10000;
+        breakdown.push({ label: 'Tujuan (Detail)', price: 10000 });
+      }
     }
 
-    // 3. Gaya Desain
     const gayaStr = formData.gaya || '';
-    const gayaCount = gayaStr ? gayaStr.split(',').filter((s: string) => s.trim().length > 0).length : 0;
+    const gayaCount = gayaStr
+      ? gayaStr.split(',').filter((s: string) => s.trim().length > 0).length
+      : 0;
     if (gayaCount > 0) {
       total += gayaCount * 2000;
       breakdown.push({ label: `Gaya Desain (${gayaCount})`, price: gayaCount * 2000 });
     }
 
-    // 4. Jumlah
-    const jumlahVal = parseInt(formData.jumlah) || 0; 
+    const jumlahVal = parseInt(formData.jumlah, 10) || 0;
     if (layanan === 'feed & story instagram' && jumlahVal > 0) {
       total += jumlahVal * 3000;
       breakdown.push({ label: `Jumlah (${jumlahVal})`, price: jumlahVal * 3000 });
@@ -316,28 +542,40 @@ export default function Store({ isOrderView = false }: StoreProps) {
       breakdown.push({ label: `Jumlah Slide (${jumlahVal})`, price: jumlahVal * 5000 });
     }
 
-    // 5. Deadline
     if (formData.deadline) {
       const today = new Date();
-      today.setHours(0,0,0,0);
+      today.setHours(0, 0, 0, 0);
       const deadlineDate = new Date(formData.deadline);
-      deadlineDate.setHours(0,0,0,0);
-      
-      const diffTime = deadlineDate.getTime() - today.getTime();
-      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)); 
-      
-      if (diffDays <= 1) { total += 30000; breakdown.push({ label: 'Deadline (1 Hari)', price: 30000 }); }
-      else if (diffDays === 2) { total += 20000; breakdown.push({ label: 'Deadline (2 Hari)', price: 20000 }); }
-      else if (diffDays === 3) { total += 10000; breakdown.push({ label: 'Deadline (3 Hari)', price: 10000 }); }
-      else if (diffDays === 4) { total += 5000; breakdown.push({ label: 'Deadline (4 Hari)', price: 5000 }); }
+      deadlineDate.setHours(0, 0, 0, 0);
+
+      const diffDays = Math.ceil(
+        (deadlineDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)
+      );
+
+      if (diffDays <= 1) {
+        total += 30000;
+        breakdown.push({ label: 'Deadline (1 Hari)', price: 30000 });
+      } else if (diffDays === 2) {
+        total += 20000;
+        breakdown.push({ label: 'Deadline (2 Hari)', price: 20000 });
+      } else if (diffDays === 3) {
+        total += 10000;
+        breakdown.push({ label: 'Deadline (3 Hari)', price: 10000 });
+      } else if (diffDays === 4) {
+        total += 5000;
+        breakdown.push({ label: 'Deadline (4 Hari)', price: 5000 });
+      }
     }
 
     return { total, breakdown };
   };
 
-  const formatIDR = (val: number) => {
-    return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(val);
-  };
+  const formatIDR = (val: number) =>
+    new Intl.NumberFormat('id-ID', {
+      style: 'currency',
+      currency: 'IDR',
+      maximumFractionDigits: 0,
+    }).format(val);
 
   const formatDeadlineIndonesia = (deadlineStr?: string): string => {
     const raw = String(deadlineStr || '').trim();
@@ -364,7 +602,9 @@ export default function Store({ isOrderView = false }: StoreProps) {
       const deadlineDate = new Date(`${raw}T00:00:00`);
       deadlineDate.setHours(0, 0, 0, 0);
       if (Number.isNaN(deadlineDate.getTime())) return 'Menyesuaikan konfirmasi';
-      const diffDays = Math.ceil((deadlineDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+      const diffDays = Math.ceil(
+        (deadlineDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)
+      );
       if (diffDays <= 1) return '1 Hari (Prioritas Kilat)';
       return `${diffDays} Hari Kerja`;
     } catch {
@@ -372,17 +612,122 @@ export default function Store({ isOrderView = false }: StoreProps) {
     }
   };
 
+  const scrollToFirstError = (errs: ValidationErrors) => {
+    const fieldOrder: FormFieldKey[] = [
+      'nama',
+      'whatsapp',
+      'email',
+      'jenisLayanan',
+      'layananLainnya',
+      'jumlah',
+      'deadline',
+    ];
+    const firstKey = fieldOrder.find((k) => Boolean(errs[k]));
+    if (!firstKey) return;
+    const target = document.getElementById(`order-field-${firstKey}`);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (typeof (target as HTMLInputElement).focus === 'function') {
+        setTimeout(() => (target as HTMLInputElement).focus({ preventScroll: true }), 250);
+      }
+    }
+  };
+
+  const scrollToFormTop = () => {
+    const storeEl = document.getElementById('order-stepper-top') || document.getElementById('store');
+    if (storeEl) {
+      storeEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const goToStep = (targetStep: 1 | 2 | 3 | 4) => {
+    if (targetStep === currentStep) return;
+    // Allow moving backwards freely
+    if (targetStep < currentStep) {
+      setCurrentStep(targetStep);
+      scrollToFormTop();
+      return;
+    }
+    // Validate every step before the target step when advancing forward
+    for (let s = 1 as number; s < targetStep; s++) {
+      const stepNum = s as 1 | 2 | 3 | 4;
+      const stepErrs = getStepErrors(stepNum, errors);
+      if (Object.keys(stepErrs).length > 0) {
+        const nextTouched: Partial<Record<FormFieldKey, boolean>> = {};
+        for (const key of getStepFields(stepNum)) {
+          nextTouched[key] = true;
+        }
+        setTouched((prev) => ({ ...prev, ...nextTouched }));
+        setCurrentStep(stepNum);
+        showToast('Lengkapi kolom wajib terlebih dahulu sebelum melanjutkan.');
+        setTimeout(() => scrollToFirstError(stepErrs), 80);
+        return;
+      }
+    }
+    setCurrentStep(targetStep);
+    scrollToFormTop();
+  };
+
+  const handleNextStep = () => {
+    const stepErrs = getStepErrors(currentStep, errors);
+    if (Object.keys(stepErrs).length > 0) {
+      const nextTouched: Partial<Record<FormFieldKey, boolean>> = {};
+      for (const key of getStepFields(currentStep)) {
+        nextTouched[key] = true;
+      }
+      setTouched((prev) => ({ ...prev, ...nextTouched }));
+      showToast('Periksa kembali kolom wajib pada langkah ini.');
+      scrollToFirstError(stepErrs);
+      return;
+    }
+    if (currentStep < 4) {
+      setCurrentStep((currentStep + 1) as 1 | 2 | 3 | 4);
+      scrollToFormTop();
+    }
+  };
+
+  const handlePrevStep = () => {
+    if (currentStep > 1) {
+      setCurrentStep((currentStep - 1) as 1 | 2 | 3 | 4);
+      scrollToFormTop();
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (currentStep < 4) {
+      handleNextStep();
+      return;
+    }
+
+    setHasSubmittedOnce(true);
+
+    const currentErrors = validateOrderForm(formData);
+    if (Object.keys(currentErrors).length > 0) {
+      const firstBadStep: 1 | 2 | 3 =
+        Object.keys(getStepErrors(1, currentErrors)).length > 0
+          ? 1
+          : Object.keys(getStepErrors(2, currentErrors)).length > 0
+          ? 2
+          : 3;
+      setCurrentStep(firstBadStep);
+      showToast('Periksa kembali kolom yang ditandai sebelum mengirim.');
+      setTimeout(() => scrollToFirstError(currentErrors), 100);
+      return;
+    }
+
     if (isUploading) {
-      showToast('Tunggu sebentar, gambar referensi sedang diunggah ke Vercel Blob...');
+      showToast('Tunggu sebentar, gambar referensi sedang diunggah...');
       return;
     }
     if (isSubmitting) return;
 
     setIsSubmitting(true);
     try {
-      const layanan = formData.jenisLayanan === 'Lainnya' ? (formData.layananLainnya || 'Lainnya') : formData.jenisLayanan;
+      const layanan =
+        formData.jenisLayanan === 'Lainnya'
+          ? formData.layananLainnya || 'Lainnya'
+          : formData.jenisLayanan;
       const selectedService = servicesList.find((s) => s.name === formData.jenisLayanan);
       const kategoriDesain =
         selectedService?.category ||
@@ -399,29 +744,30 @@ export default function Store({ isOrderView = false }: StoreProps) {
       const estimasiWaktuPengerjaan = getEstimatedWorkDuration(formData.deadline);
       const deadlineFormatted = formatDeadlineIndonesia(formData.deadline);
 
-      // Simpan data order via API /api/orders secara non-blocking (keepalive) agar tidak memblokir user-gesture WhatsApp
+      // Background sync ke /api/orders tanpa memblokir buka WhatsApp
       const orderId = `order_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
       const orderRecord = {
         id: orderId,
-        nama: formData.nama,
-        whatsapp: formData.whatsapp,
-        sosmed: formData.sosmed || '',
+        nama: formData.nama.trim(),
+        whatsapp: formData.whatsapp.trim(),
+        email: formData.email.trim() || '',
+        sosmed: formData.sosmed.trim() || '',
         layanan,
         kategori: kategoriDesain,
-        tujuan: formData.tujuan || '',
-        gaya: formData.gaya || '',
-        format: formData.format || '',
-        jumlah: formData.jumlah || '1',
+        tujuan: formData.tujuan.trim() || '',
+        gaya: formData.gaya.trim() || '',
+        format: formData.format.trim() || '',
+        jumlah: formData.jumlah.trim() || '1',
         deadline: formData.deadline || '',
         estimasiWaktu: estimasiWaktuPengerjaan,
-        budget: formData.budget || '',
+        budget: formData.budget.trim() || '',
         referensiUrl: referensiLink,
-        materi: formData.materi || '',
-        materiPendukung: formData.materiPendukung || '',
-        catatan: formData.catatan || '',
+        materi: formData.materi.trim() || '',
+        materiPendukung: formData.materiPendukung.trim() || '',
+        catatan: formData.catatan.trim() || '',
         totalEstimasi: total,
         status: 'pending' as const,
-        createdAt: new Date().toISOString()
+        createdAt: new Date().toISOString(),
       };
 
       void fetch('/api/orders', {
@@ -437,14 +783,28 @@ export default function Store({ isOrderView = false }: StoreProps) {
       const now = new Date();
       const hariList = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
       const bulanList = [
-        'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-        'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+        'Januari',
+        'Februari',
+        'Maret',
+        'April',
+        'Mei',
+        'Juni',
+        'Juli',
+        'Agustus',
+        'September',
+        'Oktober',
+        'November',
+        'Desember',
       ];
       const hariNama = hariList[now.getDay()];
       const tanggalStr = String(now.getDate()).padStart(2, '0');
       const bulanNama = bulanList[now.getMonth()];
       const tahunStr = String(now.getFullYear());
-      const waktuPemesanan = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const waktuPemesanan = `${String(now.getHours()).padStart(2, '0')}:${String(
+        now.getMinutes()
+      ).padStart(2, '0')}`;
+
+      const emailLine = formData.email.trim() ? `\nEmail: ${formData.email.trim()}` : '';
 
       const message = `━━━━━━━━━━━━━━━━━━━━
 FORMULIR PEMESANAN
@@ -453,7 +813,7 @@ JASA DESAIN ALFREELNC
 Mohon lengkapi format pemesanan berikut untuk memudahkan proses konsultasi dan pengerjaan desain.
 1. INFORMASI PEMESAN
 Nama: ${formData.nama.trim() || '-'}
-Nomor WhatsApp: ${formData.whatsapp.trim() || '-'}
+Nomor WhatsApp: ${formData.whatsapp.trim() || '-'}${emailLine}
 Nama Brand/Instansi: ${formData.sosmed.trim() || '-'}
 2. DETAIL PEMESANAN
 Jenis Layanan: ${layanan || '-'}
@@ -489,8 +849,9 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
 ━━━━━━━━━━━━━━━━━━━━`;
 
       const targetPhone = getCleanPhone(whatsappNumber);
-      const encodedMessage = encodeURIComponent(message);
-      const waUrl = `https://api.whatsapp.com/send?phone=${targetPhone}&text=${encodedMessage}`;
+      const waUrl = `https://api.whatsapp.com/send?phone=${targetPhone}&text=${encodeURIComponent(
+        message
+      )}`;
 
       try {
         const opened = window.open(waUrl, '_blank', 'noopener,noreferrer');
@@ -501,6 +862,10 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
         window.location.href = waUrl;
       }
 
+      try {
+        window.sessionStorage.removeItem(ORDER_DRAFT_SESSION_KEY);
+        window.sessionStorage.removeItem(ORDER_STEP_SESSION_KEY);
+      } catch {}
       deleteCookie('order_draft');
       setIsDraftLoaded(false);
     } catch (error: any) {
@@ -510,29 +875,46 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
     }
   };
 
-  // Validations
-  const isValidDataDiri = formData.nama.trim() !== '' && formData.whatsapp.trim() !== '';
-  const isValidDetailProduk = formData.jenisLayanan !== '' && (formData.jenisLayanan !== 'Lainnya' || formData.layananLainnya.trim() !== '');
-  const isValidDeadline = formData.deadline !== '';
-
-  const isDesktopStep1Valid = isValidDataDiri && isValidDetailProduk;
-  const isDesktopStep3Valid = isValidDeadline;
-
-  // Render Helpers
-  const selectedServiceObj = servicesList.find(s => s.name === formData.jenisLayanan);
+  const selectedServiceObj = servicesList.find((s) => s.name === formData.jenisLayanan);
   const SelectedServiceIcon = selectedServiceObj ? selectedServiceObj.icon : LayoutTemplate;
+  const priceSummary = getPriceBreakdown();
+  const isExpressDeadline = formData.deadline === getMinDate(1);
 
-  const inputClassMobile = "w-full pl-8 pr-2.5 py-2 bg-white/90 dark:bg-[#121212]/90 border border-zinc-200/90 dark:border-zinc-800 rounded-xl focus:border-black dark:focus:border-white focus:ring-1 focus:ring-black/10 dark:focus:ring-white/10 outline-none transition-all text-zinc-950 dark:text-zinc-50 text-xs font-semibold placeholder:text-zinc-400 dark:placeholder:text-zinc-500 shadow-2xs";
-  const inputClassDesktop = "w-full pl-11 lg:pl-12 pr-4 py-3.5 bg-white/70 dark:bg-black/40 backdrop-blur-xs hover:bg-white/90 dark:hover:bg-black/60 focus:bg-white dark:focus:bg-black/80 border border-zinc-200/80 dark:border-white/10 rounded-xl focus:ring-2 focus:ring-black dark:focus:ring-white outline-none transition-all dark:text-white text-sm font-medium placeholder:text-zinc-400 dark:placeholder:text-zinc-500";
+  const fieldBaseClass =
+    'w-full min-h-[48px] px-4 py-3 rounded-xl bg-white dark:bg-zinc-900/90 border text-zinc-950 dark:text-zinc-50 text-[15px] font-medium placeholder:text-zinc-400 dark:placeholder:text-zinc-500 outline-none transition-colors focus:ring-2 focus:ring-zinc-900/15 dark:focus:ring-white/20';
+
+  const getFieldBorderClass = (field: FormFieldKey) =>
+    showFieldError(field)
+      ? 'border-red-500 dark:border-red-500/80 focus:border-red-500'
+      : 'border-zinc-200 dark:border-zinc-800 focus:border-zinc-900 dark:focus:border-white';
+
+  const renderFieldError = (field: FormFieldKey) => {
+    const err = showFieldError(field);
+    if (!err) return null;
+    return (
+      <p
+        role="alert"
+        className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400"
+      >
+        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+        <span>{err}</span>
+      </p>
+    );
+  };
 
   return (
-    <section id="store" className={`pt-5 md:pt-8 ${isOrderView ? 'pb-16 min-h-screen' : 'pb-4 md:pb-6 min-h-0'} bg-transparent relative scroll-mt-24 md:scroll-mt-32`}>
+    <section
+      id="store"
+      className={`pt-6 md:pt-10 ${
+        isOrderView ? 'pb-16 min-h-screen' : 'pb-10 md:pb-12'
+      } bg-transparent relative scroll-mt-24 md:scroll-mt-32`}
+    >
       <AnimatePresence>
         {toastMsg && (
           <motion.div
-            initial={{ opacity: 0, y: -20 }}
+            initial={{ opacity: 0, y: -16 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
+            exit={{ opacity: 0, y: -16 }}
             className="fixed top-6 left-1/2 -translate-x-1/2 z-[99999] px-5 py-3 rounded-2xl bg-zinc-900/95 text-white dark:bg-white/95 dark:text-black shadow-2xl backdrop-blur-md text-xs font-semibold max-w-[90vw] text-center pointer-events-none"
           >
             {toastMsg}
@@ -540,1321 +922,976 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
         )}
       </AnimatePresence>
 
-      <div className="w-full mx-auto px-3 sm:px-6 md:px-8 lg:px-12 xl:px-16">
-        
-        {/* Header */}
-        <motion.div 
-          initial={{ opacity: 0, y: 16 }}
+      <div className="w-full max-w-2xl mx-auto px-4 sm:px-6">
+        {/* Clean Minimalist Header */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          className="text-center mb-4 md:mb-8"
+          className="text-left sm:text-center mb-8 md:mb-10"
         >
-          <div className="flex items-center justify-center gap-3 mb-2 md:mb-3 w-full relative">
-            <span className="text-[10px] md:text-xs font-mono font-semibold text-zinc-500 dark:text-zinc-400 tracking-[0.18em] uppercase">
+          <div className="flex flex-wrap items-center sm:justify-center gap-2.5 mb-2">
+            <span className="text-[11px] font-mono font-semibold text-zinc-500 dark:text-zinc-400 tracking-[0.18em] uppercase">
               {t('nav.order')}
             </span>
-            {isDraftLoaded && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-[10px] font-mono font-semibold text-zinc-700 dark:text-zinc-300 tracking-wider uppercase">
-                Draft Tersimpan
+            {(isDraftLoaded || hasAnyContent) && (
+              <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                · Draft tersimpan otomatis
               </span>
             )}
           </div>
-          <h2 className="text-2xl md:text-5xl font-black text-black dark:text-white tracking-tight mb-2 md:mb-3 leading-[1.15]">
+          <h2 className="text-2xl sm:text-3xl md:text-4xl font-black text-zinc-950 dark:text-white tracking-tight leading-[1.15]">
             {t('store.title')}
           </h2>
-          <div className="mt-3 sm:mt-4 flex justify-center">
+          <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-2 leading-relaxed">
+            Isi singkat di bawah ini, lalu kirim langsung dalam format struk ke WhatsApp.
+          </p>
+
+          <div className="mt-4 flex flex-wrap items-center sm:justify-center gap-3">
             <a
               href={`https://api.whatsapp.com/send?phone=${getCleanPhone(whatsappNumber)}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 text-xs font-bold transition-all shadow-2xs active:scale-95 cursor-pointer"
+              className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl text-xs font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/15 transition-colors"
             >
-              <Phone className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span>Butuh Konsultasi Cepat? Chat WhatsApp Kami</span>
+              <Phone className="w-3.5 h-3.5" />
+              <span>Konsultasi cepat via WhatsApp</span>
             </a>
+            {hasAnyContent && (
+              <button
+                type="button"
+                onClick={() => setShowCancelPopup(true)}
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl text-xs font-medium text-zinc-500 hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset form</span>
+              </button>
+            )}
           </div>
         </motion.div>
 
+        {/* Minimalist Step Progress Indicator */}
+        <div id="order-stepper-top" className="mb-8 scroll-mt-24">
+          <div className="relative flex items-center justify-between">
+            {/* Base Track */}
+            <div className="absolute left-4 right-4 top-4 h-[2px] bg-zinc-200 dark:bg-zinc-800 rounded-full" />
+            {/* Active Progress Track */}
+            <div
+              className="absolute left-4 top-4 h-[2px] bg-zinc-950 dark:bg-white rounded-full transition-all duration-300 ease-out"
+              style={{
+                width: `calc((100% - 2rem) * ${(currentStep - 1) / (ORDER_STEPS.length - 1)})`,
+              }}
+            />
 
-        {/* Interactive Stepper Indicator */}
-        <div className="flex flex-col items-center justify-center mb-5 md:mb-8">
-          <div className="flex items-center justify-center overflow-x-auto pb-1.5 hide-scrollbar max-w-full">
-            {Array.from({ length: totalSteps }).map((_, index) => {
-              const s = index + 1;
-              const desktopLabels = ['Data & Layanan', 'Materi & Referensi', 'Jadwal & Konfirmasi'];
-              const canJumpToStep =
-                s <= step ||
-                (isDesktop
-                  ? (s === 2 && isDesktopStep1Valid) || (s === 3 && isDesktopStep1Valid)
-                  : (s === 2 && isValidDataDiri) ||
-                    (s === 3 && isValidDataDiri && isValidDetailProduk) ||
-                    (s >= 4 && isValidDataDiri && isValidDetailProduk && isValidDeadline));
-
+            {ORDER_STEPS.map((step) => {
+              const isCompleted = currentStep > step.id;
+              const isActive = currentStep === step.id;
               return (
-                <div key={s} className="flex items-center shrink-0">
-                  <button
-                    type="button"
-                    disabled={!canJumpToStep}
-                    onClick={() => canJumpToStep && setStep(s)}
-                    className={`flex items-center gap-2 rounded-full transition-all duration-200 ${
-                      isDesktop
-                        ? `px-3 py-1.5 border ${
-                            step === s
-                              ? 'bg-black text-white dark:bg-white dark:text-black border-black dark:border-white shadow-xs'
-                              : step > s
-                              ? 'bg-zinc-100 dark:bg-zinc-900 text-black dark:text-white border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
-                              : 'bg-zinc-50 dark:bg-zinc-950 text-zinc-400 dark:text-zinc-600 border-zinc-200/70 dark:border-zinc-800/70'
-                          }`
-                        : `justify-center w-7 h-7 font-bold ${
-                            step >= s
-                              ? 'bg-black text-white dark:bg-white dark:text-black scale-105 shadow-2xs'
-                              : 'bg-zinc-100 text-zinc-400 dark:bg-zinc-900 dark:text-zinc-600'
-                          } text-[11px]`
-                    } ${canJumpToStep ? 'cursor-pointer' : 'cursor-not-allowed opacity-70'}`}
+                <button
+                  key={step.id}
+                  type="button"
+                  onClick={() => goToStep(step.id)}
+                  aria-current={isActive ? 'step' : undefined}
+                  aria-label={`Langkah ${step.id}: ${step.title}`}
+                  className="relative z-10 flex flex-col items-center gap-2 group cursor-pointer"
+                >
+                  <span
+                    className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold tabular-nums transition-all duration-200 ${
+                      isCompleted
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : isActive
+                        ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 ring-4 ring-zinc-950/10 dark:ring-white/15'
+                        : 'bg-white dark:bg-[#0A0A0A] text-zinc-400 dark:text-zinc-500 border border-zinc-300 dark:border-zinc-700 group-hover:border-zinc-500'
+                    }`}
                   >
-                    <span className={`flex items-center justify-center rounded-full font-bold text-xs ${isDesktop ? 'w-5 h-5' : ''}`}>
-                      {step > s ? <CheckCircle2 className="w-4 h-4" /> : s}
-                    </span>
-                    {isDesktop && (
-                      <span className="text-xs font-semibold whitespace-nowrap pr-1">
-                        {desktopLabels[index]}
-                      </span>
-                    )}
-                  </button>
-                  {index < totalSteps - 1 && (
-                    <div className={`w-5 sm:w-8 md:w-10 h-[2px] mx-1 md:mx-2 rounded-full transition-colors duration-300 ${step > s ? 'bg-black dark:bg-white' : 'bg-zinc-200 dark:bg-zinc-800'}`} />
-                  )}
-                </div>
+                    {isCompleted ? <Check className="w-3.5 h-3.5" strokeWidth={3} /> : step.id}
+                  </span>
+                  <span
+                    className={`text-[11px] font-semibold tracking-tight transition-colors ${
+                      isActive
+                        ? 'text-zinc-950 dark:text-white'
+                        : isCompleted
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-zinc-400 dark:text-zinc-500'
+                    }`}
+                  >
+                    {step.shortLabel}
+                  </span>
+                </button>
               );
             })}
           </div>
-          {/* Mobile Current Step Tag */}
-          {!isDesktop && (
-            <div className="mt-1.5 inline-flex items-center px-2.5 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-[10px] font-semibold text-zinc-700 dark:text-zinc-300 select-none">
-              <span>Langkah {step} dari 5 · {mobileStepTitles[step - 1]}</span>
+
+          <div className="mt-5 pt-4 border-t border-zinc-200/80 dark:border-zinc-800/80 flex items-baseline justify-between gap-3">
+            <div>
+              <h3 className="text-lg sm:text-xl font-bold tracking-tight text-zinc-950 dark:text-white">
+                {ORDER_STEPS[currentStep - 1].title}
+              </h3>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                {ORDER_STEPS[currentStep - 1].subtitle}
+              </p>
             </div>
-          )}
+            <span className="text-[11px] font-mono font-semibold tabular-nums text-zinc-400 dark:text-zinc-500 shrink-0">
+              {currentStep}/{ORDER_STEPS.length}
+            </span>
+          </div>
         </div>
 
-        {/* Form Container */}
-        <div className={`frosted-glass-container border ${isDraftLoaded ? 'border-blue-400 dark:border-blue-600 shadow-blue-500/10' : 'border-zinc-200/60 dark:border-zinc-800/60 shadow-black/5'} rounded-2xl md:rounded-[2.5rem] p-3 sm:p-6 md:p-8 lg:p-10 shadow-xl w-full transition-colors`}>
-          <form onSubmit={handleSubmit}>
-            
-            {/* DESKTOP RENDER (3 Steps) */}
-            {isDesktop ? (
-              <AnimatePresence mode="wait">
-                
-                {/* DESKTOP STEP 1: Data Diri & Detail Produk */}
-                {step === 1 && (
-                  <motion.div key="d-step1" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-8">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 mb-6">
-                      <div>
-                        <span className="text-[11px] font-mono font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">Langkah 1 dari 3</span>
-                        <h3 className="text-xl md:text-2xl lg:text-3xl font-black text-black dark:text-white tracking-tight mt-0.5">Data Diri & Detail Produk</h3>
-                      </div>
-                    </div>
+        {/* Multi-Step Minimalist Order Form */}
+        <form onSubmit={handleSubmit} noValidate className="pb-28 sm:pb-6">
+          <AnimatePresence mode="wait">
+            {/* STEP 1: DATA PEMESAN */}
+            {currentStep === 1 && (
+              <motion.fieldset
+                key="order-step-1"
+                initial={{ opacity: 0, x: 14 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -14 }}
+                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-5"
+              >
+                <legend className="sr-only">Data Pemesan</legend>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8 items-stretch">
-                      
-                      {/* Kolom 1: Informasi Klien (Data Diri) */}
-                      <div className="frosted-glass-card rounded-2xl md:rounded-[1.75rem] p-6 lg:p-7 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all flex flex-col justify-between">
-                        <div>
-                          <div className="flex items-center pb-2 mb-5">
-                            <div className="flex items-center gap-3">
-                              <div className="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
-                                <User className="w-5 h-5" />
-                              </div>
-                              <div>
-                                <h4 className="text-base font-bold text-black dark:text-white leading-tight">Informasi Klien</h4>
-                                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">Detail kontak & identitas Anda</p>
-                              </div>
-                            </div>
-                          </div>
+                <div>
+                  <label
+                    htmlFor="order-field-nama"
+                    className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100 mb-1.5"
+                  >
+                    Nama lengkap <span className="text-red-500">*</span>
+                  </label>
+                  <FastInput
+                    id="order-field-nama"
+                    type="text"
+                    name="nama"
+                    autoComplete="name"
+                    value={formData.nama}
+                    onChange={handleChange}
+                    onBlur={handleBlur}
+                    placeholder="Contoh: Budi Santoso"
+                    aria-invalid={Boolean(showFieldError('nama'))}
+                    className={`${fieldBaseClass} ${getFieldBorderClass('nama')}`}
+                  />
+                  {renderFieldError('nama')}
+                </div>
 
-                          <div className="space-y-4">
-                            <div>
-                              <label className="flex items-center justify-between text-xs font-bold text-zinc-800 dark:text-zinc-200 mb-1.5">
-                                <span>Nama Lengkap</span>
-                                <span className="text-[10px] font-semibold text-rose-500 bg-rose-50 dark:bg-rose-950/40 px-2 py-0.5 rounded-md border border-rose-200/40 dark:border-rose-900/40">Wajib</span>
-                              </label>
-                              <div className="relative">
-                                <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
-                                <FastInput required type="text" name="nama" value={formData.nama} onChange={handleChange} className={inputClassDesktop} placeholder="Masukkan nama Anda" />
-                              </div>
-                            </div>
+                <div>
+                  <label
+                    htmlFor="order-field-whatsapp"
+                    className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100 mb-1.5"
+                  >
+                    Nomor WhatsApp <span className="text-red-500">*</span>
+                  </label>
+                  <FastInput
+                    id="order-field-whatsapp"
+                    type="tel"
+                    inputMode="tel"
+                    name="whatsapp"
+                    autoComplete="tel"
+                    value={formData.whatsapp}
+                    onChange={handleChange}
+                    onBlur={handleBlur}
+                    placeholder="081234567890"
+                    aria-invalid={Boolean(showFieldError('whatsapp'))}
+                    className={`${fieldBaseClass} ${getFieldBorderClass('whatsapp')}`}
+                  />
+                  {renderFieldError('whatsapp')}
+                </div>
 
-                            <div>
-                              <label className="flex items-center justify-between text-xs font-bold text-zinc-800 dark:text-zinc-200 mb-1.5">
-                                <span>Nomor WhatsApp</span>
-                                <span className="text-[10px] font-semibold text-rose-500 bg-rose-50 dark:bg-rose-950/40 px-2 py-0.5 rounded-md border border-rose-200/40 dark:border-rose-900/40">Wajib</span>
-                              </label>
-                              <div className="relative">
-                                <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
-                                <FastInput required type="tel" name="whatsapp" value={formData.whatsapp} onChange={handleChange} className={inputClassDesktop} placeholder="Contoh: 08123456789" />
-                              </div>
-                            </div>
+                <div>
+                  <label
+                    htmlFor="order-field-email"
+                    className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100 mb-1.5"
+                  >
+                    Email{' '}
+                    <span className="text-xs font-normal text-zinc-400">(opsional)</span>
+                  </label>
+                  <FastInput
+                    id="order-field-email"
+                    type="email"
+                    inputMode="email"
+                    name="email"
+                    autoComplete="email"
+                    value={formData.email}
+                    onChange={handleChange}
+                    onBlur={handleBlur}
+                    placeholder="nama@email.com"
+                    aria-invalid={Boolean(showFieldError('email'))}
+                    className={`${fieldBaseClass} ${getFieldBorderClass('email')}`}
+                  />
+                  {renderFieldError('email')}
+                </div>
 
-                            <div>
-                              <label className="flex items-center justify-between text-xs font-bold text-zinc-800 dark:text-zinc-200 mb-1.5">
-                                <span>Nama Brand / Instansi</span>
-                                <span className="text-[10px] font-medium text-zinc-400 dark:text-zinc-500 bg-zinc-100 dark:bg-zinc-800/60 px-2 py-0.5 rounded-md">Opsional</span>
-                              </label>
-                              <div className="relative">
-                                <Instagram className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
-                                <FastInput type="text" name="sosmed" value={formData.sosmed} onChange={handleChange} className={inputClassDesktop} placeholder="Nama Brand, Instansi, atau @sosmed" />
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="mt-6 pt-2 text-[11px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5">
-                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                          <span>Data kontak Anda hanya digunakan untuk konfirmasi proyek.</span>
-                        </div>
-                      </div>
-
-                      {/* Kolom 2: Spesifikasi Pesanan (Detail Produk) */}
-                      <div className="frosted-glass-card rounded-2xl md:rounded-[1.75rem] p-6 lg:p-7 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all flex flex-col justify-between">
-                        <div>
-                          <div className="flex items-center pb-2 mb-5">
-                            <div className="flex items-center gap-3">
-                              <div className="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
-                                <LayoutTemplate className="w-5 h-5" />
-                              </div>
-                              <div>
-                                <h4 className="text-base font-bold text-black dark:text-white leading-tight">Spesifikasi Pesanan</h4>
-                                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">Pilih detail desain yang ingin dibuat</p>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="space-y-4">
-                            <div>
-                              <label className="flex items-center justify-between text-xs font-bold text-zinc-800 dark:text-zinc-200 mb-1.5">
-                                <span>Jenis Layanan</span>
-                                <span className="text-[10px] font-semibold text-rose-500 bg-rose-50 dark:bg-rose-950/40 px-2 py-0.5 rounded-md border border-rose-200/40 dark:border-rose-900/40">Wajib</span>
-                              </label>
-                              <button
-                                type="button"
-                                onClick={() => setShowServiceModal(true)}
-                                className={`${inputClassDesktop} text-left flex items-center justify-between cursor-pointer group hover:border-black dark:hover:border-white transition-all`}
-                              >
-                                <div className="flex items-center gap-3 min-w-0 pr-2">
-                                  <SelectedServiceIcon className="w-4 h-4 text-zinc-400 group-hover:text-black dark:group-hover:text-white transition-colors shrink-0" />
-                                  <span className={`truncate ${formData.jenisLayanan ? "text-black dark:text-white font-semibold" : "text-zinc-400"}`}>
-                                    {formData.jenisLayanan || "Pilih Jenis Layanan Desain..."}
-                                  </span>
-                                </div>
-                                <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-500 group-hover:text-black dark:group-hover:text-white transition-colors shrink-0">
-                                  <span className="px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-[11px]">{formData.jenisLayanan ? "Ganti" : "Pilih"}</span>
-                                  <ChevronDown className="w-3.5 h-3.5 text-zinc-400 group-hover:translate-y-0.5 transition-transform" />
-                                </div>
-                              </button>
-                            </div>
-
-                            {formData.jenisLayanan === 'Lainnya' && (
-                              <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }}>
-                                <label className="flex items-center justify-between text-xs font-bold text-zinc-800 dark:text-zinc-200 mb-1.5">
-                                  <span>Tuliskan Layanan Lainnya</span>
-                                  <span className="text-[10px] font-semibold text-rose-500 bg-rose-50 dark:bg-rose-950/40 px-2 py-0.5 rounded-md">Wajib</span>
-                                </label>
-                                <FastInput required type="text" name="layananLainnya" value={formData.layananLainnya} onChange={handleChange} className={inputClassDesktop} placeholder="Sebutkan jenis layanan..." />
-                              </motion.div>
-                            )}
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                              <div>
-                                <label className="flex items-center justify-between text-xs font-bold text-zinc-800 dark:text-zinc-200 mb-1.5">
-                                  <span>Tujuan Desain</span>
-                                  <span className="text-[10px] font-normal text-zinc-400">Opsional</span>
-                                </label>
-                                <div className="relative">
-                                  <PenTool className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
-                                  <FastInput type="text" name="tujuan" value={formData.tujuan} onChange={handleChange} className={inputClassDesktop} placeholder="Contoh: Promosi Produk" />
-                                </div>
-                              </div>
-                              <div>
-                                <label className="flex items-center justify-between text-xs font-bold text-zinc-800 dark:text-zinc-200 mb-1.5">
-                                  <span>Gaya Desain</span>
-                                  <span className="text-[10px] font-normal text-zinc-400">Opsional</span>
-                                </label>
-                                <div className="relative">
-                                  <Layers className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
-                                  <FastInput type="text" name="gaya" value={formData.gaya} onChange={handleChange} className={inputClassDesktop} placeholder="Contoh: Elegan & Bersih" />
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3.5">
-                              <div>
-                                <label className="flex items-center justify-between text-xs font-bold text-zinc-800 dark:text-zinc-200 mb-1.5">
-                                  <span>Format Ukuran</span>
-                                  <span className="text-[10px] font-normal text-zinc-400">Opsional</span>
-                                </label>
-                                <div className="relative">
-                                  <Maximize className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
-                                  <FastInput type="text" name="format" value={formData.format} onChange={handleChange} className={inputClassDesktop} placeholder="1080x1080px / A4" />
-                                </div>
-                              </div>
-                              <div>
-                                <label className="flex items-center justify-between text-xs font-bold text-zinc-800 dark:text-zinc-200 mb-1.5">
-                                  <span>Jumlah</span>
-                                  <span className="text-[10px] font-normal text-zinc-400">Default: 1</span>
-                                </label>
-                                <div className="relative">
-                                  <Hash className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
-                                  <FastInput type="number" min="1" name="jumlah" value={formData.jumlah} onChange={handleChange} className={inputClassDesktop} placeholder="Misal: 1" />
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="mt-6 pt-2 text-[11px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5">
-                          <Info className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                          <span>Format & varian dapat disesuaikan kembali saat konsultasi.</span>
-                        </div>
-                      </div>
-
-                    </div>
-                    <div className="pt-6 flex justify-end gap-3">
-                      {formData.jenisLayanan && (
-                        <button type="button" onClick={() => setShowCancelPopup(true)} className="flex items-center justify-center gap-2 bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400 px-6 md:px-8 py-3.5 rounded-xl text-sm font-bold hover:bg-red-200 dark:hover:bg-red-900/50 transition-colors w-full sm:w-auto sm:min-w-[160px]">
-                          Batal Order
-                        </button>
-                      )}
-                      <button type="button" disabled={!isDesktopStep1Valid} onClick={nextStep} className="flex items-center justify-center gap-2 bg-black text-white dark:bg-white dark:text-black px-6 md:px-8 py-3.5 rounded-xl text-sm font-bold hover:scale-105 active:scale-95 transition-all disabled:opacity-50 disabled:hover:scale-100 w-full sm:w-auto sm:min-w-[160px]">
-                        Selanjutnya <ArrowRight className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </motion.div>
-                )}
-
-                {/* DESKTOP STEP 2: Materi & Referensi */}
-                {step === 2 && (
-                  <motion.div key="d-step2" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-8">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 mb-6">
-                      <div>
-                        <span className="text-[11px] font-mono font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">Langkah 2 dari 3</span>
-                        <h3 className="text-xl md:text-2xl lg:text-3xl font-black text-black dark:text-white tracking-tight mt-0.5">Materi & Referensi Desain</h3>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8 items-stretch">
-                      
-                      {/* Kolom 1: Materi Klien */}
-                      <div className="frosted-glass-card rounded-2xl md:rounded-[1.75rem] p-6 lg:p-7 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all flex flex-col justify-between">
-                        <div className="flex flex-col h-full">
-                          <div className="flex items-center pb-2 mb-5">
-                            <div className="flex items-center gap-3">
-                              <div className="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
-                                <FileText className="w-5 h-5" />
-                              </div>
-                              <div>
-                                <h4 className="text-base font-bold text-black dark:text-white leading-tight">Materi Klien</h4>
-                                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">Teks materi atau link Google Drive</p>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex flex-col flex-grow space-y-4">
-                            <div>
-                              <label className="flex items-center justify-between text-xs font-bold text-zinc-800 dark:text-zinc-200 mb-2">
-                                <span>Briefing / Deskripsi Desain</span>
-                                <span className="text-[10px] font-medium text-zinc-400 dark:text-zinc-500 bg-zinc-100 dark:bg-zinc-800/60 px-2 py-0.5 rounded-md">Opsional</span>
-                              </label>
-                              <div className="relative">
-                                <FileText className="absolute left-3.5 top-3.5 w-4 h-4 text-zinc-400" />
-                                <FastTextarea 
-                                  name="materi" 
-                                  value={formData.materi} 
-                                  onChange={handleChange} 
-                                  className="w-full pl-10 pr-4 py-3 bg-white/70 dark:bg-black/40 backdrop-blur-xs hover:bg-white/90 dark:hover:bg-black/60 focus:bg-white dark:focus:bg-black/80 border border-zinc-200 dark:border-zinc-800/90 rounded-xl focus:ring-2 focus:ring-black dark:focus:ring-white outline-none transition-all dark:text-white resize-y text-sm min-h-[120px] placeholder:text-zinc-400 dark:placeholder:text-zinc-500" 
-                                  placeholder="Tuliskan konsep, briefing desain, teks konten, atau tagline yang diinginkan..." 
-                                />
-                              </div>
-                            </div>
-
-                            <div>
-                              <label className="flex items-center justify-between text-xs font-bold text-zinc-800 dark:text-zinc-200 mb-1.5">
-                                <span>Materi Pendukung</span>
-                                <span className="text-[10px] font-medium text-zinc-400 dark:text-zinc-500 bg-zinc-100 dark:bg-zinc-800/60 px-2 py-0.5 rounded-md">Opsional</span>
-                              </label>
-                              <div className="relative">
-                                <ExternalLink className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
-                                <FastInput
-                                  type="text"
-                                  name="materiPendukung"
-                                  value={formData.materiPendukung || ''}
-                                  onChange={handleChange}
-                                  className={inputClassDesktop}
-                                  placeholder="Link Google Drive, aset logo, atau materi tambahan..."
-                                />
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="mt-6 pt-2 text-[11px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5">
-                          <Info className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                          <span>Materi juga dapat dikirimkan secara fleksibel via WhatsApp saat konsultasi.</span>
-                        </div>
-                      </div>
-                      
-                      {/* Kolom 2: Upload Gambar Referensi */}
-                      <div className="frosted-glass-card rounded-2xl md:rounded-[1.75rem] p-6 lg:p-7 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all flex flex-col justify-between">
-                        <div className="flex flex-col h-full">
-                          <div className="flex items-center pb-2 mb-5">
-                            <div className="flex items-center gap-3">
-                              <div className="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
-                                <UploadCloud className="w-5 h-5" />
-                              </div>
-                              <div>
-                                <h4 className="text-base font-bold text-black dark:text-white leading-tight">Gambar Referensi</h4>
-                                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">Contoh gaya visual yang Anda sukai</p>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex flex-col flex-grow">
-                            <label className="flex items-center justify-between text-xs font-bold text-zinc-800 dark:text-zinc-200 mb-2">
-                              <span>Upload Lampiran Gambar</span>
-                              <span className="text-[10px] font-medium text-zinc-400 dark:text-zinc-500 bg-zinc-100 dark:bg-zinc-800/60 px-2 py-0.5 rounded-md">Opsional</span>
-                            </label>
-                            
-                            <div className="relative border-2 border-dashed border-zinc-200 dark:border-zinc-800 hover:border-black dark:hover:border-white rounded-2xl p-6 text-center bg-zinc-50/50 dark:bg-[#0c0c0c]/50 hover:bg-zinc-50 dark:hover:bg-[#111111] transition-all flex-grow flex items-center justify-center min-h-[170px] group cursor-pointer">
-                              <input type="file" accept="image/*" onChange={handleFileUpload} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" title="Upload Referensi" />
-                              {isUploading ? (
-                                <div className="flex flex-col items-center justify-center text-zinc-500">
-                                  <UploadCloud className="w-8 h-8 animate-bounce mb-2 text-black dark:text-white" />
-                                  <span className="text-sm font-semibold text-black dark:text-white">Mengunggah ke Vercel Blob...</span>
-                                </div>
-                              ) : formData.referensiUrl ? (
-                                <div className="flex flex-col items-center justify-center relative z-0 max-w-full px-2">
-                                  <div className="relative mb-2">
-                                    <div className="w-24 h-24 rounded-2xl overflow-hidden border-2 border-emerald-500 bg-zinc-100 dark:bg-zinc-800 shadow-sm">
-                                      <img src={resolveImageUrl(formData.referensiUrl)} alt="Referensi" className="w-full h-full object-cover" onError={handleImageError} />
-                                    </div>
-                                    <div className="absolute -top-2 -right-2 bg-emerald-500 rounded-full p-1 shadow-md border border-white dark:border-zinc-900">
-                                      <CheckCircle2 className="w-4 h-4 text-white" />
-                                    </div>
-                                  </div>
-                                  <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">Tersimpan di Vercel Blob &amp; Siap Dikirim ke WA!</span>
-                                  <span className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400 mt-1 max-w-[230px] truncate block">
-                                    {toAbsoluteReferenceUrl(formData.referensiUrl)}
-                                  </span>
-                                  <span className="text-[11px] text-zinc-400 mt-0.5">Klik area untuk mengganti gambar referensi</span>
-                                </div>
-                              ) : (
-                                <div className="flex flex-col items-center justify-center text-zinc-500">
-                                  <div className="w-11 h-11 rounded-xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center mb-2.5 group-hover:scale-105 transition-transform">
-                                    <UploadCloud className="w-5 h-5 text-black dark:text-white" />
-                                  </div>
-                                  <span className="text-sm font-bold text-black dark:text-white">Pilih atau Seret Gambar ke Sini</span>
-                                  <span className="text-xs text-zinc-400 mt-1">Mendukung PNG, JPG, JPEG, WebP (Maks. 5MB)</span>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="mt-6 pt-2 text-[11px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                          <span>Contoh gambar referensi mempermudah keselarasan hasil visual.</span>
-                        </div>
-                      </div>
-
-                    </div>
-                    <div className="pt-6 flex justify-between gap-3">
-                      <button type="button" onClick={prevStep} className="flex items-center justify-center gap-2 bg-zinc-200 text-black dark:bg-zinc-800 dark:text-white px-6 py-3.5 rounded-xl text-sm font-bold hover:bg-zinc-300 dark:hover:bg-zinc-700 transition-all">
-                        <ArrowLeft className="w-4 h-4" /> Sebelumnya
-                      </button>
-                      <div className="flex gap-3">
-                        {formData.jenisLayanan && (
-                          <button type="button" onClick={() => setShowCancelPopup(true)} className="flex items-center justify-center gap-2 bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400 px-6 md:px-8 py-3.5 rounded-xl text-sm font-bold hover:bg-red-200 dark:hover:bg-red-900/50 transition-colors w-full sm:w-auto sm:min-w-[160px]">
-                            Batal Order
-                          </button>
-                        )}
-                        <button type="button" onClick={nextStep} className="flex items-center justify-center gap-2 bg-black text-white dark:bg-white dark:text-black px-6 md:px-8 py-3.5 rounded-xl text-sm font-bold hover:scale-105 active:scale-95 transition-all w-full sm:w-auto sm:min-w-[160px]">
-                          Selanjutnya <ArrowRight className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  </motion.div>
-                )}
-
-                {/* DESKTOP STEP 3: Waktu & Konfirmasi */}
-                {step === 3 && (
-                  <motion.div key="d-step3" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-8">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 mb-6">
-                      <div>
-                        <span className="text-[11px] font-mono font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">Langkah 3 dari 3</span>
-                        <h3 className="text-xl md:text-2xl lg:text-3xl font-black text-black dark:text-white tracking-tight mt-0.5">Waktu & Konfirmasi Pesanan</h3>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8 items-stretch">
-                      
-                      {/* Kolom 1: Pengaturan Waktu & Harga */}
-                      <div className="frosted-glass-card rounded-2xl md:rounded-[1.75rem] p-6 lg:p-7 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all flex flex-col justify-between">
-                        <div>
-                          <div className="flex items-center pb-2 mb-5">
-                            <div className="flex items-center gap-3">
-                              <div className="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
-                                <Calendar className="w-5 h-5" />
-                              </div>
-                              <div>
-                                <h4 className="text-base font-bold text-black dark:text-white leading-tight">Jadwal & Anggaran</h4>
-                                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">Target selesai & ekspektasi budget</p>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="space-y-4">
-                            <div>
-                              <label className="flex items-center justify-between text-xs font-bold text-zinc-800 dark:text-zinc-200 mb-1.5">
-                                <span>Deadline Pengerjaan</span>
-                                <span className="text-[10px] font-semibold text-rose-500 bg-rose-50 dark:bg-rose-950/40 px-2 py-0.5 rounded-md border border-rose-200/40 dark:border-rose-900/40">Wajib</span>
-                              </label>
-                              <p className="text-[11px] text-zinc-400 mb-2">Pilih tanggal target selesai (minimal 1 hari dari sekarang)</p>
-                              <div className="relative">
-                                <Calendar className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
-                                <input required type="date" min={getMinDate(1)} name="deadline" value={formData.deadline} onChange={handleChange} className={inputClassDesktop} />
-                              </div>
-                              {formData.deadline === getMinDate(1) && (
-                                <motion.p initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }} className="text-amber-600 dark:text-amber-400 text-xs font-semibold mt-2 flex items-center gap-1.5 bg-amber-50 dark:bg-amber-950/30 p-2.5 rounded-xl border border-amber-200/60 dark:border-amber-900/40">
-                                  <Info className="w-4 h-4 shrink-0" />
-                                  <span>Pengerjaan kilat 1 hari, biaya mungkin disesuaikan dengan prioritas pengerjaan.</span>
-                                </motion.p>
-                              )}
-                            </div>
-
-                            <div>
-                              <label className="flex items-center justify-between text-xs font-bold text-zinc-800 dark:text-zinc-200 mb-1.5">
-                                <span>Budget / Perkiraan Harga</span>
-                                <span className="text-[10px] font-medium text-zinc-400 dark:text-zinc-500 bg-zinc-100 dark:bg-zinc-800/60 px-2 py-0.5 rounded-md">Opsional</span>
-                              </label>
-                              <div className="relative">
-                                <DollarSign className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
-                                <FastInput type="text" name="budget" value={formData.budget} onChange={handleChange} className={inputClassDesktop} placeholder="Contoh: Rp 150.000 s/d Rp 300.000" />
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="mt-6 pt-2 text-[11px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5">
-                          <Clock className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                          <span>Pengerjaan dimulai segera setelah detail pesanan disepakati bersama.</span>
-                        </div>
-                      </div>
-
-                      {/* Kolom 2: Konfirmasi & Pembayaran */}
-                      <div className="frosted-glass-card rounded-2xl md:rounded-[1.75rem] p-6 lg:p-7 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all flex flex-col justify-between">
-                        <div>
-                          <div className="flex items-center pb-2 mb-5">
-                            <div className="flex items-center gap-3">
-                              <div className="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
-                                <Wallet className="w-5 h-5" />
-                              </div>
-                              <div>
-                                <h4 className="text-base font-bold text-black dark:text-white leading-tight">Konfirmasi Pesanan</h4>
-                                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">Pembayaran & rincian estimasi</p>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="space-y-4">
-                            {/* Kartu Pembayaran */}
-                            <button type="button" onClick={() => setShowPaymentModal(true)} className="w-full flex flex-col gap-2.5 bg-zinc-50/90 hover:bg-zinc-100/80 dark:bg-zinc-900/40 dark:hover:bg-zinc-900/80 border border-zinc-200/80 dark:border-zinc-800 p-4 rounded-xl transition-all group text-left shadow-2xs">
-                              <div className="w-full flex items-center justify-between">
-                                <div className="flex items-center gap-3">
-                                  <div className="w-9 h-9 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
-                                    <CreditCard className="w-4 h-4" />
-                                  </div>
-                                  <div>
-                                    <span className="block text-sm font-bold text-black dark:text-white">Metode Pembayaran Resmi</span>
-                                    <span className="block text-[11px] text-zinc-500 dark:text-zinc-400">Transfer Bank & E-Wallet (7 Metode)</span>
-                                  </div>
-                                </div>
-                                <div className="flex items-center gap-1 text-xs font-bold text-blue-600 dark:text-blue-400 group-hover:translate-x-0.5 transition-transform">
-                                  <span>Detail</span>
-                                  <ArrowRight className="w-3.5 h-3.5" />
-                                </div>
-                              </div>
-                              <div className="pt-2 flex items-center flex-wrap gap-2 text-[10px]">
-                                <span className="font-semibold text-zinc-400">Tersedia:</span>
-                                <span className="font-bold text-[#00529C] dark:text-blue-400">BRI</span>
-                                <span className="w-1 h-1 rounded-full bg-zinc-300 dark:bg-zinc-700"></span>
-                                <span className="font-bold text-[#118EEA] dark:text-sky-400">DANA</span>
-                                <span className="w-1 h-1 rounded-full bg-zinc-300 dark:bg-zinc-700"></span>
-                                <span className="font-bold text-[#00AED6] dark:text-cyan-400">GoPay</span>
-                                <span className="w-1 h-1 rounded-full bg-zinc-300 dark:bg-zinc-700"></span>
-                                <span className="font-bold text-[#4C2A86] dark:text-purple-400">OVO</span>
-                                <span className="w-1 h-1 rounded-full bg-zinc-300 dark:bg-zinc-700"></span>
-                                <span className="font-bold text-[#EE4D2D] dark:text-orange-400">ShopeePay</span>
-                              </div>
-                            </button>
-
-                            {/* Estimasi Harga Sistem */}
-                            <div className="bg-zinc-50/90 dark:bg-[#0c0c0c] rounded-xl p-4 border border-zinc-200/80 dark:border-zinc-800">
-                              <div className="flex items-center justify-between mb-2.5">
-                                <h5 className="text-xs font-bold text-black dark:text-white uppercase tracking-wider">Estimasi Harga Sistem</h5>
-                                <span className="text-[10px] text-zinc-400">Otomatis</span>
-                              </div>
-                              <div className="space-y-1.5 mb-3">
-                                {getPriceBreakdown().breakdown.map((item, idx) => (
-                                  <div key={idx} className="flex justify-between items-center text-xs text-zinc-600 dark:text-zinc-400">
-                                    <span>{item.label}</span>
-                                    <span className="font-medium text-black dark:text-white">{formatIDR(item.price)}</span>
-                                  </div>
-                                ))}
-                                {getPriceBreakdown().breakdown.length === 0 && (
-                                  <div className="text-xs text-zinc-400 italic">Pilih jenis layanan untuk melihat estimasi...</div>
-                                )}
-                              </div>
-                              <div className="pt-2.5 flex justify-between items-center">
-                                <span className="text-xs font-bold text-black dark:text-white">Total Estimasi</span>
-                                <span className={`text-base font-black ${!formData.deadline ? 'text-zinc-400 dark:text-zinc-500 text-xs italic' : 'text-blue-600 dark:text-blue-400'}`}>
-                                  {!formData.deadline ? "Pilih deadline dahulu" : formatIDR(getPriceBreakdown().total)}
-                                </span>
-                              </div>
-                              <p className="text-[10px] text-zinc-400 mt-2 italic">*Harga akhir akan dikonfirmasi kembali saat diskusi di WhatsApp.</p>
-                            </div>
-                            
-                            {/* Catatan Tambahan */}
-                            <div>
-                              <label className="flex items-center justify-between text-xs font-bold text-zinc-800 dark:text-zinc-200 mb-1.5">
-                                <span>Catatan Tambahan</span>
-                                <span className="text-[10px] font-medium text-zinc-400 dark:text-zinc-500 bg-zinc-100 dark:bg-zinc-800/60 px-2 py-0.5 rounded-md">Opsional</span>
-                              </label>
-                              <div className="relative">
-                                <FileEdit className="absolute left-3.5 top-3 w-4 h-4 text-zinc-400" />
-                                <FastTextarea rows={2} name="catatan" value={formData.catatan} onChange={handleChange} className="w-full pl-10 pr-4 py-2.5 bg-zinc-50/80 dark:bg-[#0c0c0c] hover:bg-white dark:hover:bg-[#121212] focus:bg-white dark:focus:bg-[#121212] border border-zinc-200 dark:border-zinc-800/90 rounded-xl focus:ring-2 focus:ring-black dark:focus:ring-white outline-none transition-all dark:text-white resize-y text-xs placeholder:text-zinc-400 dark:placeholder:text-zinc-600" placeholder="Ada request warna spesifik, format output, atau catatan penting lainnya?" />
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="mt-6 pt-2 text-[11px] text-zinc-400 dark:text-zinc-500 flex items-center gap-1.5">
-                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                          <span>Pemesanan terintegrasi langsung ke WhatsApp resmi Alfreelnc.</span>
-                        </div>
-                      </div>
-
-                    </div>
-                    <div className="pt-8 flex flex-row justify-between gap-3 md:gap-4">
-                      <button type="button" onClick={prevStep} className="flex justify-center items-center gap-2 bg-zinc-200 text-black dark:bg-zinc-800 dark:text-white px-8 py-3.5 rounded-xl text-sm font-bold hover:bg-zinc-300 dark:hover:bg-zinc-700 transition-all">
-                        <ArrowLeft className="w-4 h-4" /> Sebelumnya
-                      </button>
-                      <button type="submit" disabled={!isDesktopStep3Valid || isUploading || isSubmitting} className="flex-1 flex justify-center items-center gap-2 bg-[#25D366] text-white px-10 py-3.5 rounded-xl text-sm md:text-base font-extrabold hover:scale-[1.02] active:scale-95 transition-all shadow-lg shadow-[#25D366]/20 disabled:opacity-50 disabled:hover:scale-100 disabled:shadow-none">
-                        <Send className="w-5 h-5" /> {isUploading ? 'Mengunggah Gambar...' : isSubmitting ? 'Memproses Pesanan...' : 'Lanjutkan di WhatsApp'}
-                      </button>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            ) : (
-
-              /* MOBILE RENDER (5 Steps) */
-              <AnimatePresence mode="wait">
-                
-                {/* MOBILE STEP 1: Data Diri */}
-                {step === 1 && (
-                  <motion.div key="m-step1" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="frosted-glass-card rounded-2xl p-3.5 sm:p-5 space-y-3.5 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all">
-                    <div className="flex items-center justify-between pb-2">
-                      <div className="flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
-                          <User className="w-3.5 h-3.5" />
-                        </div>
-                        <div>
-                          <h3 className="text-xs sm:text-sm font-bold text-black dark:text-white leading-tight">Informasi Klien</h3>
-                          <p className="text-[10px] text-zinc-400">Langkah 1 dari 5</p>
-                        </div>
-                      </div>
-                      <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
-                        Kontak
-                      </span>
-                    </div>
-
-                    <div className="space-y-2.5">
-                      <div>
-                        <label className="flex items-center justify-between text-[11px] font-bold text-zinc-800 dark:text-zinc-200 mb-1">
-                          <span>Nama Lengkap</span>
-                          <span className="text-[9px] font-semibold text-rose-500 bg-rose-50 dark:bg-rose-950/40 px-1.5 py-0.5 rounded">Wajib</span>
-                        </label>
-                        <div className="relative">
-                          <User className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-400 pointer-events-none" />
-                          <FastInput required type="text" name="nama" value={formData.nama} onChange={handleChange} className={inputClassMobile} placeholder="Masukkan nama Anda" />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="flex items-center justify-between text-[11px] font-bold text-zinc-800 dark:text-zinc-200 mb-1">
-                          <span>Nomor WhatsApp</span>
-                          <span className="text-[9px] font-semibold text-rose-500 bg-rose-50 dark:bg-rose-950/40 px-1.5 py-0.5 rounded">Wajib</span>
-                        </label>
-                        <div className="relative">
-                          <Phone className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-400 pointer-events-none" />
-                          <FastInput required type="tel" name="whatsapp" value={formData.whatsapp} onChange={handleChange} className={inputClassMobile} placeholder="Contoh: 08123456789" />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="flex items-center justify-between text-[11px] font-bold text-zinc-800 dark:text-zinc-200 mb-1">
-                          <span>Nama Brand / Instansi</span>
-                          <span className="text-[9px] font-medium text-zinc-400 bg-zinc-100 dark:bg-zinc-800/60 px-1.5 py-0.5 rounded">Opsional</span>
-                        </label>
-                        <div className="relative">
-                          <Instagram className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-400 pointer-events-none" />
-                          <FastInput type="text" name="sosmed" value={formData.sosmed} onChange={handleChange} className={inputClassMobile} placeholder="Nama Brand, Instansi, atau @sosmed" />
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="pt-2 flex items-center gap-2">
-                      {formData.jenisLayanan && (
-                        <button type="button" onClick={() => setShowCancelPopup(true)} className="h-9 px-3 flex items-center justify-center gap-1 bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-400 border border-red-200/50 dark:border-red-900/40 rounded-xl text-xs font-bold hover:bg-red-100 transition-colors shrink-0">
-                          Batal Order
-                        </button>
-                      )}
-                      <button type="button" disabled={!isValidDataDiri} onClick={nextStep} className="h-9 px-4 flex-1 flex items-center justify-center gap-1.5 bg-black text-white dark:bg-white dark:text-black rounded-xl text-xs font-bold hover:opacity-90 active:scale-95 transition-all disabled:opacity-50 shadow-2xs">
-                        Selanjutnya <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </motion.div>
-                )}
-
-                {/* MOBILE STEP 2: Detail Produk */}
-                {step === 2 && (
-                  <motion.div key="m-step2" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="frosted-glass-card rounded-2xl p-3.5 sm:p-5 space-y-3.5 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all">
-                    <div className="flex items-center justify-between pb-2">
-                      <div className="flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
-                          <LayoutTemplate className="w-3.5 h-3.5" />
-                        </div>
-                        <div>
-                          <h3 className="text-xs sm:text-sm font-bold text-black dark:text-white leading-tight">Detail Produk</h3>
-                          <p className="text-[10px] text-zinc-400">Langkah 2 dari 5</p>
-                        </div>
-                      </div>
-                      <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
-                        Spesifikasi
-                      </span>
-                    </div>
-
-                    <div className="space-y-2.5">
-                      <div>
-                        <label className="flex items-center justify-between text-[11px] font-bold text-zinc-800 dark:text-zinc-200 mb-1">
-                          <span>Jenis Layanan</span>
-                          <span className="text-[9px] font-semibold text-rose-500 bg-rose-50 dark:bg-rose-950/40 px-1.5 py-0.5 rounded">Wajib</span>
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => setShowServiceModal(true)}
-                          className={`${inputClassMobile} text-left flex items-center justify-between cursor-pointer group active:scale-[0.99] h-9.5 px-3`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0 pr-1">
-                            <SelectedServiceIcon className="w-3.5 h-3.5 text-zinc-400 group-hover:text-black dark:group-hover:text-white transition-colors shrink-0" />
-                            <span className={`text-xs truncate ${formData.jenisLayanan ? "text-zinc-950 dark:text-zinc-50 font-bold" : "text-zinc-400 dark:text-zinc-500 font-normal"}`}>
-                              {formData.jenisLayanan || "Pilih Jenis Layanan Desain..."}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1 text-[9px] font-bold text-zinc-500 group-hover:text-black dark:group-hover:text-white transition-colors shrink-0">
-                            <span className="px-1.5 py-0.5 bg-zinc-100 dark:bg-zinc-800 rounded">{formData.jenisLayanan ? "Ganti" : "Pilih"}</span>
-                            <ChevronDown className="w-3 h-3 text-zinc-400" />
-                          </div>
-                        </button>
-                      </div>
-
-                      {formData.jenisLayanan === 'Lainnya' && (
-                        <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }}>
-                          <label className="flex items-center justify-between text-[11px] font-bold text-zinc-800 dark:text-zinc-200 mb-1">
-                            <span>Tuliskan Layanan Lainnya</span>
-                            <span className="text-[9px] font-semibold text-rose-500">Wajib</span>
-                          </label>
-                          <FastInput required type="text" name="layananLainnya" value={formData.layananLainnya} onChange={handleChange} className={inputClassMobile} placeholder="Sebutkan jenis layanan..." />
-                        </motion.div>
-                      )}
-
-                      {/* 4 Kolom Spesifikasi Desain (Grid 2 Kolom Kompak & Proporsional) */}
-                      <div className="grid grid-cols-2 gap-2 pt-0.5">
-                        <div>
-                          <label className="block text-[10.5px] font-bold text-zinc-800 dark:text-zinc-200 mb-1 truncate">Tujuan Desain</label>
-                          <div className="relative">
-                            <PenTool className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-400 pointer-events-none" />
-                            <FastInput type="text" name="tujuan" value={formData.tujuan} onChange={handleChange} className={`${inputClassMobile} pl-7.5 pr-2 py-1.5 text-[11px] font-semibold`} placeholder="Misal: Promosi" />
-                          </div>
-                        </div>
-                        <div>
-                          <label className="block text-[10.5px] font-bold text-zinc-800 dark:text-zinc-200 mb-1 truncate">Gaya Desain</label>
-                          <div className="relative">
-                            <Layers className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-400 pointer-events-none" />
-                            <FastInput type="text" name="gaya" value={formData.gaya} onChange={handleChange} className={`${inputClassMobile} pl-7.5 pr-2 py-1.5 text-[11px] font-semibold`} placeholder="Misal: Elegan" />
-                          </div>
-                        </div>
-                        <div>
-                          <label className="block text-[10.5px] font-bold text-zinc-800 dark:text-zinc-200 mb-1 truncate">Format Ukuran</label>
-                          <div className="relative">
-                            <Maximize className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-400 pointer-events-none" />
-                            <FastInput type="text" name="format" value={formData.format} onChange={handleChange} className={`${inputClassMobile} pl-7.5 pr-2 py-1.5 text-[11px] font-semibold`} placeholder="Misal: 1:1 / A4" />
-                          </div>
-                        </div>
-                        <div>
-                          <label className="block text-[10.5px] font-bold text-zinc-800 dark:text-zinc-200 mb-1 truncate">Jumlah Desain</label>
-                          <div className="relative">
-                            <Hash className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-400 pointer-events-none" />
-                            <FastInput type="number" min="1" name="jumlah" value={formData.jumlah} onChange={handleChange} className={`${inputClassMobile} pl-7.5 pr-2 py-1.5 text-[11px] font-semibold`} placeholder="Misal: 1" />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="pt-2 flex items-center justify-between gap-2">
-                      <button type="button" onClick={prevStep} className="h-9 px-3 flex items-center justify-center gap-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded-xl text-xs font-bold transition-all shrink-0">
-                        <ArrowLeft className="w-3.5 h-3.5" /> Sebelumnya
-                      </button>
-                      <div className="flex items-center gap-2 flex-1 justify-end">
-                        {formData.jenisLayanan && (
-                          <button type="button" onClick={() => setShowCancelPopup(true)} className="h-9 px-3 flex items-center justify-center gap-1 bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-400 border border-red-200/50 rounded-xl text-xs font-bold hover:bg-red-100 transition-colors shrink-0">
-                            Batal
-                          </button>
-                        )}
-                        <button type="button" disabled={!isValidDetailProduk} onClick={nextStep} className="h-9 px-4 flex-1 flex items-center justify-center gap-1.5 bg-black text-white dark:bg-white dark:text-black rounded-xl text-xs font-bold hover:opacity-90 active:scale-95 transition-all disabled:opacity-50 shadow-2xs">
-                          Selanjutnya <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  </motion.div>
-                )}
-
-                {/* MOBILE STEP 3: Waktu & Harga */}
-                {step === 3 && (
-                  <motion.div key="m-step3" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="frosted-glass-card rounded-2xl p-3.5 sm:p-5 space-y-3.5 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all">
-                    <div className="flex items-center justify-between pb-2">
-                      <div className="flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
-                          <Calendar className="w-3.5 h-3.5" />
-                        </div>
-                        <div>
-                          <h3 className="text-xs sm:text-sm font-bold text-black dark:text-white leading-tight">Jadwal & Anggaran</h3>
-                          <p className="text-[10px] text-zinc-400">Langkah 3 dari 5</p>
-                        </div>
-                      </div>
-                      <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
-                        Jadwal
-                      </span>
-                    </div>
-
-                    <div className="space-y-2.5">
-                      {/* Grid 2 Kolom untuk Deadline dan Budget agar memaksimalkan ruang kosong */}
-                      <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2.5">
-                        <div>
-                          <label className="flex items-center justify-between text-[11px] font-bold text-zinc-800 dark:text-zinc-200 mb-1">
-                            <span>Deadline Selesai</span>
-                            <span className="text-[9px] font-semibold text-rose-500 bg-rose-50 dark:bg-rose-950/40 px-1.5 py-0.5 rounded">Wajib</span>
-                          </label>
-                          <div className="relative">
-                            <Calendar className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-400 pointer-events-none" />
-                            <input required type="date" min={getMinDate(1)} name="deadline" value={formData.deadline} onChange={handleChange} className={`${inputClassMobile} text-[11px] font-semibold cursor-pointer`} />
-                          </div>
-                        </div>
-                        <div>
-                          <label className="flex items-center justify-between text-[11px] font-bold text-zinc-800 dark:text-zinc-200 mb-1">
-                            <span>Estimasi Budget</span>
-                            <span className="text-[9px] font-medium text-zinc-400 bg-zinc-100 dark:bg-zinc-800/60 px-1.5 py-0.5 rounded">Opsional</span>
-                          </label>
-                          <div className="relative">
-                            <DollarSign className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-400 pointer-events-none" />
-                            <FastInput type="text" name="budget" value={formData.budget} onChange={handleChange} className={`${inputClassMobile} text-[11px] font-semibold`} placeholder="Contoh: Rp 150k" />
-                          </div>
-                        </div>
-                      </div>
-
-                      {formData.deadline === getMinDate(1) && (
-                        <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} className="text-amber-600 dark:text-amber-400 text-[10px] font-semibold flex items-start gap-1.5 leading-tight bg-amber-50 dark:bg-amber-950/30 p-2 rounded-xl border border-amber-200/50">
-                          <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" /> 
-                          <span>Prioritas kilat 1 hari. Biaya mungkin disesuaikan dengan urgensi jadwal.</span>
-                        </motion.p>
-                      )}
-                    </div>
-
-                    <div className="pt-2 flex items-center justify-between gap-2">
-                      <button type="button" onClick={prevStep} className="h-9 px-3 flex items-center justify-center gap-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded-xl text-xs font-bold transition-all shrink-0">
-                        <ArrowLeft className="w-3.5 h-3.5" /> Sebelumnya
-                      </button>
-                      <div className="flex items-center gap-2 flex-1 justify-end">
-                        {formData.jenisLayanan && (
-                          <button type="button" onClick={() => setShowCancelPopup(true)} className="h-9 px-3 flex items-center justify-center gap-1 bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-400 border border-red-200/50 rounded-xl text-xs font-bold hover:bg-red-100 transition-colors shrink-0">
-                            Batal
-                          </button>
-                        )}
-                        <button type="button" disabled={!isValidDeadline} onClick={nextStep} className="h-9 px-4 flex-1 flex items-center justify-center gap-1.5 bg-black text-white dark:bg-white dark:text-black rounded-xl text-xs font-bold hover:opacity-90 active:scale-95 transition-all disabled:opacity-50 shadow-2xs">
-                          Selanjutnya <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  </motion.div>
-                )}
-
-                {/* MOBILE STEP 4: Materi & Referensi */}
-                {step === 4 && (
-                  <motion.div key="m-step4" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="frosted-glass-card rounded-2xl p-3.5 sm:p-5 space-y-3.5 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all">
-                    <div className="flex items-center justify-between pb-2">
-                      <div className="flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
-                          <FileText className="w-3.5 h-3.5" />
-                        </div>
-                        <div>
-                          <h3 className="text-xs sm:text-sm font-bold text-black dark:text-white leading-tight">Materi & Lampiran</h3>
-                          <p className="text-[10px] text-zinc-400">Langkah 4 dari 5</p>
-                        </div>
-                      </div>
-                      <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
-                        Referensi
-                      </span>
-                    </div>
-
-                    <div className="space-y-2.5">
-                      <div>
-                        <label className="flex items-center justify-between text-[11px] font-bold text-zinc-800 dark:text-zinc-200 mb-1">
-                          <span>Briefing / Deskripsi Desain</span>
-                          <span className="text-[9px] font-medium text-zinc-400 bg-zinc-100 dark:bg-zinc-800/60 px-1.5 py-0.5 rounded">Opsional</span>
-                        </label>
-                        <div className="relative">
-                          <FileText className="absolute left-2.5 top-2.5 w-3.5 h-3.5 text-zinc-400 pointer-events-none" />
-                          <FastTextarea rows={2.5} name="materi" value={formData.materi} onChange={handleChange} className="w-full pl-8 pr-2.5 py-2 bg-white/90 dark:bg-[#121212]/90 border border-zinc-200/90 dark:border-zinc-800 rounded-xl focus:border-black dark:focus:border-white focus:ring-1 focus:ring-black/10 outline-none transition-colors text-zinc-950 dark:text-zinc-50 resize-y text-xs font-semibold placeholder:text-zinc-400 min-h-[68px] max-h-[140px] shadow-2xs" placeholder="Tuliskan konsep, briefing desain, teks konten, atau tagline..." />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="flex items-center justify-between text-[11px] font-bold text-zinc-800 dark:text-zinc-200 mb-1">
-                          <span>Materi Pendukung</span>
-                          <span className="text-[9px] font-medium text-zinc-400 bg-zinc-100 dark:bg-zinc-800/60 px-1.5 py-0.5 rounded">Opsional</span>
-                        </label>
-                        <div className="relative">
-                          <ExternalLink className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-400 pointer-events-none" />
-                          <FastInput type="text" name="materiPendukung" value={formData.materiPendukung || ''} onChange={handleChange} className={inputClassMobile} placeholder="Link Google Drive, logo, atau materi..." />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="flex items-center justify-between text-[11px] font-bold text-zinc-800 dark:text-zinc-200 mb-1">
-                          <span>Upload Gambar Referensi</span>
-                          <span className="text-[9px] font-medium text-zinc-400 bg-zinc-100 dark:bg-zinc-800/60 px-1.5 py-0.5 rounded">Opsional</span>
-                        </label>
-                        <div className="relative border border-dashed border-zinc-300 dark:border-zinc-700 rounded-xl p-2.5 text-center bg-zinc-50/70 dark:bg-zinc-900/40 hover:bg-zinc-100/70 dark:hover:bg-zinc-900/80 transition-colors flex items-center justify-center min-h-[72px] cursor-pointer group">
-                          <input type="file" accept="image/*" onChange={handleFileUpload} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" title="Upload Referensi" />
-                          {isUploading ? (
-                            <div className="flex flex-col items-center justify-center text-zinc-500 py-1">
-                              <UploadCloud className="w-5 h-5 animate-bounce mb-1 text-black dark:text-white" />
-                              <span className="text-[10px] font-semibold text-black dark:text-white">Mengunggah ke Vercel Blob...</span>
-                            </div>
-                          ) : formData.referensiUrl ? (
-                            <div className="flex items-center justify-center gap-3 relative z-0 py-1">
-                              <div className="relative">
-                                <div className="w-12 h-12 rounded-lg overflow-hidden border border-emerald-500 bg-zinc-100 dark:bg-zinc-800 shadow-2xs">
-                                  <img src={resolveImageUrl(formData.referensiUrl)} alt="Referensi" className="w-full h-full object-cover" onError={handleImageError} />
-                                </div>
-                                <div className="absolute -top-1.5 -right-1.5 bg-emerald-500 rounded-full p-0.5 shadow-md border border-white dark:border-zinc-900">
-                                  <CheckCircle2 className="w-3 h-3 text-white" />
-                                </div>
-                              </div>
-                              <div className="text-left min-w-0 max-w-[190px]">
-                                <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 block">Tersimpan di Vercel Blob</span>
-                                <span className="text-[9px] font-mono text-zinc-500 dark:text-zinc-400 truncate block">
-                                  {toAbsoluteReferenceUrl(formData.referensiUrl)}
-                                </span>
-                                <span className="text-[9px] text-zinc-400">Ketuk untuk ganti gambar referensi</span>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="flex flex-col items-center justify-center text-zinc-500 py-1">
-                              <UploadCloud className="w-4 h-4 mb-0.5 text-zinc-400 group-hover:text-black dark:group-hover:text-white transition-colors" />
-                              <span className="text-[10.5px] font-bold text-black dark:text-white">Pilih Gambar Referensi</span>
-                              <span className="text-[8px] text-zinc-400 mt-0.5">PNG, JPG, JPEG, WebP (Maks. 5MB)</span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="pt-2 flex items-center justify-between gap-2">
-                      <button type="button" onClick={prevStep} className="h-9 px-3 flex items-center justify-center gap-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded-xl text-xs font-bold transition-all shrink-0">
-                        <ArrowLeft className="w-3.5 h-3.5" /> Sebelumnya
-                      </button>
-                      <div className="flex items-center gap-2 flex-1 justify-end">
-                        {formData.jenisLayanan && (
-                          <button type="button" onClick={() => setShowCancelPopup(true)} className="h-9 px-3 flex items-center justify-center gap-1 bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-400 border border-red-200/50 rounded-xl text-xs font-bold hover:bg-red-100 transition-colors shrink-0">
-                            Batal
-                          </button>
-                        )}
-                        <button type="button" onClick={nextStep} className="h-9 px-4 flex-1 flex items-center justify-center gap-1.5 bg-black text-white dark:bg-white dark:text-black rounded-xl text-xs font-bold hover:opacity-90 active:scale-95 transition-all shadow-2xs">
-                          Selanjutnya <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  </motion.div>
-                )}
-
-                {/* MOBILE STEP 5: Konfirmasi Akhir */}
-                {step === 5 && (
-                  <motion.div key="m-step5" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="frosted-glass-card rounded-2xl p-3.5 sm:p-5 shadow-xs space-y-3.5 hover:border-zinc-300 dark:hover:border-zinc-600 transition-all">
-                    <div className="flex items-center justify-between pb-2">
-                      <div className="flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/60 dark:border-zinc-700/60 flex items-center justify-center text-black dark:text-white shrink-0">
-                          <Wallet className="w-3.5 h-3.5" />
-                        </div>
-                        <div>
-                          <h3 className="text-xs sm:text-sm font-bold text-black dark:text-white leading-tight">Konfirmasi & Biaya</h3>
-                          <p className="text-[10px] text-zinc-400">Langkah 5 dari 5</p>
-                        </div>
-                      </div>
-                      <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400">
-                        Final
-                      </span>
-                    </div>
-
-                    <div className="space-y-2.5">
-                      {/* Tombol Pembayaran Resmi */}
-                      <button type="button" onClick={() => setShowPaymentModal(true)} className="w-full flex flex-col gap-1.5 bg-zinc-50/90 hover:bg-zinc-100 dark:bg-zinc-900/50 dark:hover:bg-zinc-900/80 border border-zinc-200/80 dark:border-zinc-800 p-2.5 rounded-xl transition-colors group text-left shadow-2xs">
-                        <div className="flex items-center justify-between w-full">
-                          <div className="flex items-center gap-2">
-                            <div className="bg-blue-500/10 p-1.5 rounded-lg text-blue-600 dark:text-blue-400 shrink-0">
-                              <CreditCard className="w-3.5 h-3.5" />
-                            </div>
-                            <div className="text-left">
-                              <span className="block text-xs font-bold text-black dark:text-white leading-tight">Metode Pembayaran Resmi</span>
-                              <span className="block text-[10px] text-zinc-500 dark:text-zinc-400 leading-tight">Transfer Bank BRI & 5 Dompet Digital</span>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-1 text-[10px] font-bold text-blue-600 dark:text-blue-400 shrink-0">
-                            <span>Detail</span>
-                            <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform shrink-0" />
-                          </div>
-                        </div>
-                        <div className="pt-1.5 flex items-center flex-wrap gap-1.5 text-[9px]">
-                          <span className="font-bold text-[#00529C] dark:text-blue-400">BRI</span>
-                          <span className="w-0.5 h-0.5 rounded-full bg-zinc-300 dark:bg-zinc-700"></span>
-                          <span className="font-bold text-[#118EEA] dark:text-sky-400">DANA</span>
-                          <span className="w-0.5 h-0.5 rounded-full bg-zinc-300 dark:bg-zinc-700"></span>
-                          <span className="font-bold text-[#00AED6] dark:text-cyan-400">GoPay</span>
-                          <span className="w-0.5 h-0.5 rounded-full bg-zinc-300 dark:bg-zinc-700"></span>
-                          <span className="font-bold text-[#4C2A86] dark:text-purple-400">OVO</span>
-                          <span className="w-0.5 h-0.5 rounded-full bg-zinc-300 dark:bg-zinc-700"></span>
-                          <span className="font-bold text-[#EE4D2D] dark:text-orange-400">ShopeePay</span>
-                        </div>
-                      </button>
-
-                      {/* Estimasi Biaya */}
-                      <div className="bg-zinc-50/90 dark:bg-[#0c0c0c]/80 rounded-xl p-2.5 border border-zinc-200/80 dark:border-zinc-800">
-                        <h5 className="text-[10px] font-bold text-black dark:text-white mb-1.5 uppercase tracking-wider">Estimasi Harga Sistem</h5>
-                        <div className="space-y-1 mb-1.5">
-                          {getPriceBreakdown().breakdown.map((item, idx) => (
-                            <div key={idx} className="flex justify-between items-center text-[10px] text-zinc-600 dark:text-zinc-400">
-                              <span>{item.label}</span>
-                              <span className="font-medium text-black dark:text-white">{formatIDR(item.price)}</span>
-                            </div>
-                          ))}
-                          {getPriceBreakdown().breakdown.length === 0 && (
-                            <div className="text-[10px] text-zinc-400 italic">Pilih jenis layanan untuk melihat estimasi...</div>
-                          )}
-                        </div>
-                        <div className="pt-1.5 flex justify-between items-center">
-                          <span className="text-xs font-bold text-black dark:text-white">Total Estimasi</span>
-                          <span className={`text-xs font-black ${!formData.deadline ? 'text-zinc-400 dark:text-zinc-500 italic' : 'text-blue-600 dark:text-blue-400'}`}>
-                            {!formData.deadline ? "Pilih deadline" : formatIDR(getPriceBreakdown().total)}
-                          </span>
-                        </div>
-                        <p className="text-[8px] text-zinc-400 mt-1 italic">*Harga akhir disepakati saat konsultasi di WhatsApp.</p>
-                      </div>
-                      
-                      <div>
-                        <label className="flex items-center justify-between text-[11px] font-bold text-zinc-800 dark:text-zinc-200 mb-1">
-                          <span>Catatan Tambahan</span>
-                          <span className="text-[9px] font-medium text-zinc-400 bg-zinc-100 dark:bg-zinc-800/60 px-1.5 py-0.5 rounded">Opsional</span>
-                        </label>
-                        <div className="relative">
-                          <FileEdit className="absolute left-2.5 top-2.5 w-3.5 h-3.5 text-zinc-400 pointer-events-none" />
-                          <FastTextarea rows={2} name="catatan" value={formData.catatan} onChange={handleChange} className="w-full pl-8 pr-2.5 py-1.5 bg-white/90 dark:bg-[#121212]/90 border border-zinc-200/90 dark:border-zinc-800 rounded-xl focus:border-black dark:focus:border-white focus:ring-1 focus:ring-black/10 outline-none transition-colors text-zinc-950 dark:text-zinc-50 resize-y text-xs font-semibold placeholder:text-zinc-400 shadow-2xs" placeholder="Request khusus atau preferensi warna?" />
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="pt-2 flex items-center justify-between gap-2">
-                      <button type="button" onClick={prevStep} className="h-9.5 px-3.5 flex items-center justify-center gap-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded-xl text-xs font-bold transition-all shrink-0">
-                        <ArrowLeft className="w-3.5 h-3.5" /> Kembali
-                      </button>
-                      <button type="submit" disabled={!isValidDeadline || isUploading || isSubmitting} className="h-9.5 px-4 flex-1 flex items-center justify-center gap-1.5 bg-[#25D366] hover:bg-[#20bd5a] text-white rounded-xl text-xs font-bold active:scale-95 transition-all shadow-md shadow-[#25D366]/20 disabled:opacity-50">
-                        <Send className="w-3.5 h-3.5" /> {isUploading ? 'Mengunggah...' : isSubmitting ? 'Memproses...' : 'Lanjutkan di WhatsApp'}
-                      </button>
-                    </div>
-                  </motion.div>
-                )}
-
-              </AnimatePresence>
+                <div>
+                  <label
+                    htmlFor="order-field-sosmed"
+                    className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100 mb-1.5"
+                  >
+                    Brand / Instansi / Instagram{' '}
+                    <span className="text-xs font-normal text-zinc-400">(opsional)</span>
+                  </label>
+                  <FastInput
+                    id="order-field-sosmed"
+                    type="text"
+                    name="sosmed"
+                    value={formData.sosmed}
+                    onChange={handleChange}
+                    placeholder="@namabrand atau nama usaha"
+                    className={`${fieldBaseClass} border-zinc-200 dark:border-zinc-800 focus:border-zinc-900 dark:focus:border-white`}
+                  />
+                </div>
+              </motion.fieldset>
             )}
 
-          </form>
-        </div>
+            {/* STEP 2: DETAIL PESANAN */}
+            {currentStep === 2 && (
+              <motion.fieldset
+                key="order-step-2"
+                initial={{ opacity: 0, x: 14 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -14 }}
+                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-5"
+              >
+                <legend className="sr-only">Detail Pesanan</legend>
 
-        {/* PAKET SPESIAL PILIHAN */}
-        {(() => {
-          const validActivePosters = promoPosters.filter(
-            p => p && p.active !== false && p.image && typeof p.image === 'string' && p.image.trim().length > 0
-          );
-
-          if (validActivePosters.length === 0) return null;
-
-          return (
-            <div id="promo-posters-section" className="mt-8 md:mt-12 pt-4 md:pt-6">
-              {/* Header Bagian Promo */}
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-6 md:mb-8 gap-3">
                 <div>
-                  <div className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 text-[10px] md:text-xs font-mono font-bold uppercase tracking-[0.16em] mb-1.5">
-                    <Tag className="w-3.5 h-3.5" />
-                    <span>Promo & Penawaran Spesial</span>
-                  </div>
-                  <h3 className="text-lg md:text-2xl lg:text-3xl font-extrabold text-black dark:text-white tracking-tight">
-                    Paket Spesial Pilihan
-                  </h3>
-                  <p className="text-xs md:text-sm text-zinc-500 dark:text-zinc-400 mt-1.5 max-w-xl leading-relaxed">
-                    Pilih penawaran terbaik di bawah ini untuk proyek desain grafis, branding, atau kebutuhan visual Anda.
-                  </p>
+                  <label
+                    htmlFor="order-field-jenisLayanan"
+                    className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100 mb-1.5"
+                  >
+                    Jenis layanan <span className="text-red-500">*</span>
+                  </label>
+                  <button
+                    id="order-field-jenisLayanan"
+                    type="button"
+                    onClick={() => {
+                      setTouched((prev) => ({ ...prev, jenisLayanan: true }));
+                      setShowServiceModal(true);
+                    }}
+                    aria-invalid={Boolean(showFieldError('jenisLayanan'))}
+                    className={`w-full min-h-[48px] px-4 py-3 rounded-xl bg-white dark:bg-zinc-900/90 border flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${getFieldBorderClass(
+                      'jenisLayanan'
+                    )}`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <SelectedServiceIcon className="w-4 h-4 text-zinc-500 shrink-0" />
+                      <span
+                        className={`text-[15px] font-medium truncate ${
+                          formData.jenisLayanan
+                            ? 'text-zinc-950 dark:text-zinc-50'
+                            : 'text-zinc-400 dark:text-zinc-500'
+                        }`}
+                      >
+                        {formData.jenisLayanan || 'Pilih jenis layanan desain'}
+                      </span>
+                    </span>
+                    <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                  </button>
+                  {renderFieldError('jenisLayanan')}
                 </div>
-                <div className="text-[11px] font-semibold text-zinc-400 dark:text-zinc-500 shrink-0">
-                  <span>{validActivePosters.length} Paket Pilihan</span>
-                </div>
-              </div>
 
-              {/* Grid Poster (Rasio 4:5, terstruktur rapi di semua device: 1 kolom di mobile, 2 kolom di tablet, 3 kolom di desktop) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 md:gap-6 lg:gap-8">
-                {validActivePosters.map((poster, index) => {
-                  const isStoreLink = poster.link === '#store' || poster.link === 'store' || !poster.link;
-                  const posterImgUrl = resolveImageUrl(poster.image);
-                  return (
-                    <div
-                      key={poster.id ? `${poster.id}-${index}` : `promo-poster-${index}`}
-                      className="group bg-white dark:bg-[#111111] border border-zinc-200 dark:border-zinc-800/90 rounded-2xl md:rounded-[1.75rem] p-3.5 md:p-4 flex flex-col justify-between shadow-sm hover:shadow-xl hover:border-zinc-300 dark:hover:border-zinc-700 transition-all duration-300"
+                {formData.jenisLayanan === 'Lainnya' && (
+                  <div>
+                    <label
+                      htmlFor="order-field-layananLainnya"
+                      className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100 mb-1.5"
                     >
-                      <div>
-                        {/* Kontainer Gambar Vertikal Rasio 4:5 */}
-                        <div className="w-full aspect-[4/5] rounded-xl md:rounded-2xl overflow-hidden relative bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/60 dark:border-zinc-800/60">
-                          <img
-                            src={posterImgUrl}
-                            alt={poster.title || `Poster Promosi #${index + 1}`}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
-                            loading="lazy"
-                            onError={handleImageError}
-                          />
+                      Sebutkan layanan <span className="text-red-500">*</span>
+                    </label>
+                    <FastInput
+                      id="order-field-layananLainnya"
+                      type="text"
+                      name="layananLainnya"
+                      value={formData.layananLainnya}
+                      onChange={handleChange}
+                      onBlur={handleBlur}
+                      placeholder="Contoh: Menu kafe, cover buku, ID card"
+                      aria-invalid={Boolean(showFieldError('layananLainnya'))}
+                      className={`${fieldBaseClass} ${getFieldBorderClass('layananLainnya')}`}
+                    />
+                    {renderFieldError('layananLainnya')}
+                  </div>
+                )}
 
-                          {/* Badge Nomor Slot Promosi */}
-                          <div className="absolute top-2.5 left-2.5 bg-black/80 dark:bg-white/95 text-white dark:text-black backdrop-blur-md px-2.5 py-1 rounded-full text-[9px] md:text-[10px] font-extrabold tracking-wider uppercase shadow-md flex items-center gap-1">
-                            <Tag className="w-3 h-3" />
-                            <span>PROMO #{index + 1}</span>
-                          </div>
-                        </div>
+                <div>
+                  <label
+                    htmlFor="order-field-deadline"
+                    className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100 mb-1.5"
+                  >
+                    Deadline pengerjaan <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    id="order-field-deadline"
+                    type="date"
+                    name="deadline"
+                    min={getMinDate(1)}
+                    value={formData.deadline}
+                    onChange={handleChange}
+                    onBlur={handleBlur}
+                    aria-invalid={Boolean(showFieldError('deadline'))}
+                    className={`${fieldBaseClass} ${getFieldBorderClass('deadline')}`}
+                  />
+                  {renderFieldError('deadline')}
+                  {isExpressDeadline && !showFieldError('deadline') && (
+                    <p className="mt-1.5 flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+                      <Info className="w-3.5 h-3.5 shrink-0" />
+                      <span>Pengerjaan kilat 1 hari mungkin dikenakan biaya prioritas.</span>
+                    </p>
+                  )}
+                </div>
 
-                        {/* Judul Promo */}
-                        <h4 className="text-xs md:text-sm font-bold text-black dark:text-white mt-3 mb-1 line-clamp-2 leading-snug group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
-                          {poster.title || `Penawaran Promo #${index + 1}`}
-                        </h4>
+                <div>
+                  <label
+                    htmlFor="order-field-jumlah"
+                    className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100 mb-1.5"
+                  >
+                    Jumlah desain / slide{' '}
+                    <span className="text-xs font-normal text-zinc-400">(opsional)</span>
+                  </label>
+                  <FastInput
+                    id="order-field-jumlah"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    name="jumlah"
+                    value={formData.jumlah}
+                    onChange={handleChange}
+                    onBlur={handleBlur}
+                    placeholder="1"
+                    aria-invalid={Boolean(showFieldError('jumlah'))}
+                    className={`${fieldBaseClass} ${getFieldBorderClass('jumlah')}`}
+                  />
+                  {renderFieldError('jumlah')}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="order-field-format"
+                    className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100 mb-1.5"
+                  >
+                    Ukuran / format{' '}
+                    <span className="text-xs font-normal text-zinc-400">(opsional)</span>
+                  </label>
+                  <FastInput
+                    id="order-field-format"
+                    type="text"
+                    name="format"
+                    value={formData.format}
+                    onChange={handleChange}
+                    placeholder="Contoh: A4, 1080×1350 px, Story 9:16"
+                    className={`${fieldBaseClass} border-zinc-200 dark:border-zinc-800 focus:border-zinc-900 dark:focus:border-white`}
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="order-field-gaya"
+                    className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100 mb-1.5"
+                  >
+                    Gaya visual{' '}
+                    <span className="text-xs font-normal text-zinc-400">(opsional)</span>
+                  </label>
+                  <FastInput
+                    id="order-field-gaya"
+                    type="text"
+                    name="gaya"
+                    value={formData.gaya}
+                    onChange={handleChange}
+                    placeholder="Contoh: Minimalis, elegan, modern, bold"
+                    className={`${fieldBaseClass} border-zinc-200 dark:border-zinc-800 focus:border-zinc-900 dark:focus:border-white`}
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="order-field-tujuan"
+                    className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100 mb-1.5"
+                  >
+                    Tujuan penggunaan{' '}
+                    <span className="text-xs font-normal text-zinc-400">(opsional)</span>
+                  </label>
+                  <FastInput
+                    id="order-field-tujuan"
+                    type="text"
+                    name="tujuan"
+                    value={formData.tujuan}
+                    onChange={handleChange}
+                    placeholder="Contoh: Promosi Instagram, cetak banner acara"
+                    className={`${fieldBaseClass} border-zinc-200 dark:border-zinc-800 focus:border-zinc-900 dark:focus:border-white`}
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="order-field-budget"
+                    className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100 mb-1.5"
+                  >
+                    Perkiraan budget{' '}
+                    <span className="text-xs font-normal text-zinc-400">(opsional)</span>
+                  </label>
+                  <FastInput
+                    id="order-field-budget"
+                    type="text"
+                    name="budget"
+                    value={formData.budget}
+                    onChange={handleChange}
+                    placeholder="Contoh: Rp 50.000 – Rp 150.000"
+                    className={`${fieldBaseClass} border-zinc-200 dark:border-zinc-800 focus:border-zinc-900 dark:focus:border-white`}
+                  />
+                </div>
+              </motion.fieldset>
+            )}
+
+            {/* STEP 3: CATATAN & MATERI */}
+            {currentStep === 3 && (
+              <motion.fieldset
+                key="order-step-3"
+                initial={{ opacity: 0, x: 14 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -14 }}
+                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-5"
+              >
+                <legend className="sr-only">Catatan & Materi</legend>
+
+                <div>
+                  <label
+                    htmlFor="order-field-materi"
+                    className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100 mb-1.5"
+                  >
+                    Briefing / teks di dalam desain{' '}
+                    <span className="text-xs font-normal text-zinc-400">(opsional)</span>
+                  </label>
+                  <FastTextarea
+                    id="order-field-materi"
+                    name="materi"
+                    rows={4}
+                    value={formData.materi}
+                    onChange={handleChange}
+                    placeholder="Tuliskan judul, isi teks, tanggal acara, atau konsep yang diinginkan..."
+                    className={`${fieldBaseClass} min-h-[120px] resize-y border-zinc-200 dark:border-zinc-800 focus:border-zinc-900 dark:focus:border-white`}
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="order-field-materiPendukung"
+                    className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100 mb-1.5"
+                  >
+                    Link aset / logo / Drive{' '}
+                    <span className="text-xs font-normal text-zinc-400">(opsional)</span>
+                  </label>
+                  <FastInput
+                    id="order-field-materiPendukung"
+                    type="url"
+                    inputMode="url"
+                    name="materiPendukung"
+                    value={formData.materiPendukung}
+                    onChange={handleChange}
+                    placeholder="https://drive.google.com/..."
+                    className={`${fieldBaseClass} border-zinc-200 dark:border-zinc-800 focus:border-zinc-900 dark:focus:border-white`}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100 mb-1.5">
+                    Gambar referensi{' '}
+                    <span className="text-xs font-normal text-zinc-400">(opsional)</span>
+                  </label>
+                  <div className="relative min-h-[112px] rounded-xl border border-dashed border-zinc-300 dark:border-zinc-700 hover:border-zinc-900 dark:hover:border-white bg-zinc-50/70 dark:bg-zinc-900/40 px-4 py-5 flex items-center justify-center text-center transition-colors cursor-pointer">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleFileUpload}
+                      aria-label="Upload gambar referensi"
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                    />
+                    {isUploading ? (
+                      <div className="flex items-center gap-2.5 text-sm font-medium text-zinc-700 dark:text-zinc-200">
+                        <UploadCloud className="w-5 h-5 animate-bounce" />
+                        <span>Mengunggah gambar...</span>
                       </div>
+                    ) : formData.referensiUrl ? (
+                      <div className="flex items-center gap-3.5 text-left w-full">
+                        <img
+                          src={resolveImageUrl(formData.referensiUrl)}
+                          alt="Referensi"
+                          onError={handleImageError}
+                          className="w-14 h-14 rounded-xl object-cover shrink-0 border border-emerald-500/70"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>Referensi siap dikirim</span>
+                          </p>
+                          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                            Ketuk untuk mengganti gambar
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col items-center gap-1 text-zinc-500 dark:text-zinc-400">
+                        <UploadCloud className="w-5 h-5 text-zinc-700 dark:text-zinc-300" />
+                        <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
+                          Pilih gambar contoh gaya visual
+                        </span>
+                        <span className="text-xs">PNG, JPG, WebP (maks. 5MB)</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
 
-                      {/* Tombol Aksi CTA */}
-                      <div className="pt-2 mt-1">
-                        {isStoreLink ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const storeElement = document.getElementById('store');
-                              if (storeElement) {
-                                storeElement.scrollIntoView({ behavior: 'smooth' });
-                              }
-                            }}
-                            className="w-full py-2 md:py-2.5 px-3 rounded-xl text-xs font-bold bg-zinc-900 text-white dark:bg-white dark:text-black hover:bg-emerald-600 dark:hover:bg-emerald-500 dark:hover:text-white hover:text-white transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] shadow-sm cursor-pointer"
-                          >
-                            <span>{poster.ctaText || "Pesan Desain Ini"}</span>
-                            <ArrowRight className="w-3.5 h-3.5" />
-                          </button>
-                        ) : (
-                          <a
-                            href={poster.link}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="w-full py-2 md:py-2.5 px-3 rounded-xl text-xs font-bold bg-zinc-900 text-white dark:bg-white dark:text-black hover:bg-emerald-600 dark:hover:bg-emerald-500 dark:hover:text-white hover:text-white transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] shadow-sm text-center"
-                          >
-                            <span>{poster.ctaText || "Ambil Diskon"}</span>
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </a>
-                        )}
+                <div>
+                  <label
+                    htmlFor="order-field-catatan"
+                    className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100 mb-1.5"
+                  >
+                    Catatan tambahan{' '}
+                    <span className="text-xs font-normal text-zinc-400">(opsional)</span>
+                  </label>
+                  <FastTextarea
+                    id="order-field-catatan"
+                    name="catatan"
+                    rows={3}
+                    value={formData.catatan}
+                    onChange={handleChange}
+                    placeholder="Request warna khusus, nuansa, atau info penting lainnya..."
+                    className={`${fieldBaseClass} min-h-[96px] resize-y border-zinc-200 dark:border-zinc-800 focus:border-zinc-900 dark:focus:border-white`}
+                  />
+                </div>
+              </motion.fieldset>
+            )}
+
+            {/* STEP 4: KONFIRMASI & ESTIMASI */}
+            {currentStep === 4 && (
+              <motion.div
+                key="order-step-4"
+                initial={{ opacity: 0, x: 14 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -14 }}
+                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-6"
+              >
+                {/* Summary Groups */}
+                <div className="divide-y divide-zinc-200 dark:divide-zinc-800 border-y border-zinc-200 dark:border-zinc-800">
+                  <div className="py-4 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="text-xs font-mono font-bold uppercase tracking-[0.14em] text-zinc-500 dark:text-zinc-400">
+                        Data Pemesan
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentStep(1)}
+                        className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 underline underline-offset-4 decoration-zinc-300 dark:decoration-zinc-700 hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+                      >
+                        Ubah
+                      </button>
+                    </div>
+                    <p className="text-sm font-semibold text-zinc-950 dark:text-white">
+                      {formData.nama || '-'}
+                    </p>
+                    <p className="text-sm text-zinc-600 dark:text-zinc-400">
+                      {formData.whatsapp || '-'}
+                      {formData.email.trim() ? ` · ${formData.email.trim()}` : ''}
+                    </p>
+                    {formData.sosmed.trim() && (
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                        {formData.sosmed.trim()}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="py-4 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="text-xs font-mono font-bold uppercase tracking-[0.14em] text-zinc-500 dark:text-zinc-400">
+                        Detail Pesanan
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentStep(2)}
+                        className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 underline underline-offset-4 decoration-zinc-300 dark:decoration-zinc-700 hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+                      >
+                        Ubah
+                      </button>
+                    </div>
+                    <p className="text-sm font-semibold text-zinc-950 dark:text-white">
+                      {formData.jenisLayanan === 'Lainnya'
+                        ? formData.layananLainnya || 'Lainnya'
+                        : formData.jenisLayanan || '-'}
+                      {formData.jumlah.trim() ? ` (${formData.jumlah.trim()} pcs)` : ''}
+                    </p>
+                    <p className="text-sm text-zinc-600 dark:text-zinc-400">
+                      Deadline: {formatDeadlineIndonesia(formData.deadline)} ·{' '}
+                      {getEstimatedWorkDuration(formData.deadline)}
+                    </p>
+                    {(formData.format.trim() || formData.gaya.trim() || formData.budget.trim()) && (
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                        {[
+                          formData.format.trim() && `Format: ${formData.format.trim()}`,
+                          formData.gaya.trim() && `Gaya: ${formData.gaya.trim()}`,
+                          formData.budget.trim() && `Budget: ${formData.budget.trim()}`,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="py-4 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="text-xs font-mono font-bold uppercase tracking-[0.14em] text-zinc-500 dark:text-zinc-400">
+                        Catatan & Materi
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentStep(3)}
+                        className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 underline underline-offset-4 decoration-zinc-300 dark:decoration-zinc-700 hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+                      >
+                        Ubah
+                      </button>
+                    </div>
+                    {formData.materi.trim() ? (
+                      <p className="text-sm text-zinc-700 dark:text-zinc-300 whitespace-pre-line line-clamp-4">
+                        {formData.materi.trim()}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                        Briefing detail dapat dilanjutkan langsung di WhatsApp.
+                      </p>
+                    )}
+                    {formData.referensiUrl && (
+                      <div className="flex items-center gap-2.5 pt-1">
+                        <img
+                          src={resolveImageUrl(formData.referensiUrl)}
+                          alt="Referensi"
+                          onError={handleImageError}
+                          className="w-10 h-10 rounded-lg object-cover border border-emerald-500/60"
+                        />
+                        <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                          Gambar referensi terlampir
+                        </span>
+                      </div>
+                    )}
+                    {formData.catatan.trim() && (
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 pt-0.5">
+                        Catatan: {formData.catatan.trim()}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Estimasi Biaya */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs font-mono font-bold uppercase tracking-[0.14em] text-zinc-500 dark:text-zinc-400">
+                      Estimasi Biaya
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowPaymentModal(true)}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white underline underline-offset-4 decoration-zinc-300 dark:decoration-zinc-700 cursor-pointer"
+                    >
+                      <CreditCard className="w-3.5 h-3.5" />
+                      <span>Metode pembayaran</span>
+                    </button>
+                  </div>
+
+                  {priceSummary.breakdown.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {priceSummary.breakdown.map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="flex items-center justify-between text-sm text-zinc-600 dark:text-zinc-400"
+                        >
+                          <span>{item.label}</span>
+                          <span className="tabular-nums font-medium text-zinc-900 dark:text-zinc-100">
+                            {formatIDR(item.price)}
+                          </span>
+                        </div>
+                      ))}
+                      <div className="pt-2.5 border-t border-zinc-200/70 dark:border-zinc-800/70 flex items-baseline justify-between">
+                        <span className="text-sm font-bold text-zinc-950 dark:text-white">
+                          Total estimasi
+                        </span>
+                        <span className="text-xl font-black tabular-nums text-zinc-950 dark:text-white">
+                          {formatIDR(priceSummary.total)}
+                        </span>
                       </div>
                     </div>
-                  );
-                })}
+                  ) : (
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                      Harga akhir akan dikonfirmasi kembali setelah briefing ditinjau di WhatsApp.
+                    </p>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Navigation Action Bar: sticky on mobile with safe-area bottom inset, inline on desktop */}
+          <div className="fixed bottom-0 left-0 right-0 z-40 px-4 pt-3 pb-[max(0.9rem,env(safe-area-inset-bottom))] bg-white/95 dark:bg-[#0A0A0A]/95 backdrop-blur-md border-t border-zinc-200/80 dark:border-zinc-800/80 sm:static sm:mt-8 sm:p-0 sm:bg-transparent sm:dark:bg-transparent sm:border-0 sm:backdrop-blur-none">
+            <div className="max-w-2xl mx-auto flex items-center gap-3">
+              {currentStep > 1 && (
+                <button
+                  type="button"
+                  onClick={handlePrevStep}
+                  disabled={isUploading || isSubmitting}
+                  className="min-h-[52px] px-4 sm:px-5 rounded-2xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 active:scale-[0.99] text-sm font-semibold flex items-center justify-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4 shrink-0" />
+                  <span>Sebelumnya</span>
+                </button>
+              )}
+
+              {currentStep < 4 ? (
+                <button
+                  type="button"
+                  onClick={handleNextStep}
+                  disabled={isUploading}
+                  className="flex-1 min-h-[52px] px-6 rounded-2xl bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 active:scale-[0.99] text-white dark:text-zinc-950 text-[15px] font-bold flex items-center justify-center gap-2 transition-all disabled:opacity-60 cursor-pointer"
+                >
+                  <span>{isUploading ? 'Mengunggah gambar...' : 'Selanjutnya'}</span>
+                  {!isUploading && <ArrowRight className="w-4 h-4 shrink-0" />}
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={isUploading || isSubmitting}
+                  className="flex-1 min-h-[52px] px-6 rounded-2xl bg-[#25D366] hover:bg-[#20bd5a] active:scale-[0.99] text-white text-[15px] font-bold flex items-center justify-center gap-2.5 shadow-lg shadow-[#25D366]/20 transition-all disabled:opacity-60 cursor-pointer"
+                >
+                  <Send className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isUploading
+                      ? 'Mengunggah gambar...'
+                      : isSubmitting
+                      ? 'Membuka WhatsApp...'
+                      : 'Kirim lewat WhatsApp'}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        </form>
+      </div>
+
+      {/* PAKET SPESIAL PILIHAN */}
+      {(() => {
+        const validActivePosters = promoPosters.filter(
+          (p) =>
+            p &&
+            p.active !== false &&
+            p.image &&
+            typeof p.image === 'string' &&
+            p.image.trim().length > 0
+        );
+
+        if (validActivePosters.length === 0) return null;
+
+        return (
+          <div
+            id="promo-posters-section"
+            className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 md:px-10 lg:px-14 mt-12 md:mt-16 pt-8 border-t border-zinc-200/70 dark:border-zinc-800/70"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-6 md:mb-8 gap-3">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 text-[11px] font-mono font-bold uppercase tracking-[0.16em] mb-1.5">
+                  <Tag className="w-3.5 h-3.5" />
+                  <span>Promo & Penawaran Spesial</span>
+                </div>
+                <h3 className="text-xl md:text-2xl lg:text-3xl font-extrabold text-black dark:text-white tracking-tight">
+                  Paket Spesial Pilihan
+                </h3>
+                <p className="text-xs md:text-sm text-zinc-500 dark:text-zinc-400 mt-1.5 max-w-xl leading-relaxed">
+                  Pilih penawaran terbaik di bawah ini untuk proyek desain grafis, branding, atau kebutuhan visual Anda.
+                </p>
+              </div>
+              <div className="text-xs font-medium text-zinc-400 dark:text-zinc-500 shrink-0">
+                <span>{validActivePosters.length} Paket Pilihan</span>
               </div>
             </div>
-          );
-        })()}
 
-      </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 md:gap-6 lg:gap-8">
+              {validActivePosters.map((poster, index) => {
+                const isStoreLink =
+                  poster.link === '#store' || poster.link === 'store' || !poster.link;
+                const posterImgUrl = resolveImageUrl(poster.image);
+                return (
+                  <div
+                    key={poster.id ? `${poster.id}-${index}` : `promo-poster-${index}`}
+                    className="group bg-white dark:bg-[#111111] border border-zinc-200 dark:border-zinc-800/90 rounded-2xl p-3.5 md:p-4 flex flex-col justify-between transition-colors hover:border-zinc-300 dark:hover:border-zinc-700"
+                  >
+                    <div>
+                      <div className="w-full aspect-[4/5] rounded-xl overflow-hidden relative bg-zinc-100 dark:bg-zinc-900">
+                        <img
+                          src={posterImgUrl}
+                          alt={poster.title || `Poster Promosi #${index + 1}`}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
+                          loading="lazy"
+                          onError={handleImageError}
+                        />
+                        <div className="absolute top-2.5 left-2.5 bg-black/80 dark:bg-white/95 text-white dark:text-black px-2.5 py-1 rounded-md text-[10px] font-bold tracking-wider uppercase flex items-center gap-1">
+                          <Tag className="w-3 h-3" />
+                          <span>PROMO #{index + 1}</span>
+                        </div>
+                      </div>
+                      <h4 className="text-sm font-bold text-black dark:text-white mt-3 mb-1 line-clamp-2 leading-snug">
+                        {poster.title || `Penawaran Promo #${index + 1}`}
+                      </h4>
+                    </div>
+
+                    <div className="pt-2 mt-1">
+                      {isStoreLink ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const storeElement = document.getElementById('store');
+                            if (storeElement) {
+                              storeElement.scrollIntoView({ behavior: 'smooth' });
+                            }
+                          }}
+                          className="w-full min-h-[44px] py-2.5 px-3 rounded-xl text-xs font-bold bg-zinc-900 text-white dark:bg-white dark:text-black hover:opacity-90 transition-opacity flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <span>{poster.ctaText || 'Pesan Desain Ini'}</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      ) : (
+                        <a
+                          href={poster.link}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full min-h-[44px] py-2.5 px-3 rounded-xl text-xs font-bold bg-zinc-900 text-white dark:bg-white dark:text-black hover:opacity-90 transition-opacity flex items-center justify-center gap-1.5 text-center"
+                        >
+                          <span>{poster.ctaText || 'Ambil Diskon'}</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Payment Info Modal */}
       <AnimatePresence>
         {showPaymentModal && (
-          <motion.div 
-            initial={{ opacity: 0 }} 
-            animate={{ opacity: 1 }} 
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[150] flex items-center justify-center p-3 md:p-4 bg-black/60 backdrop-blur-sm overflow-y-auto"
+            onClick={() => setShowPaymentModal(false)}
+            className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm overflow-y-auto"
           >
-            <motion.div 
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white dark:bg-[#111111] rounded-2xl md:rounded-3xl p-4 md:p-6 w-full max-w-lg md:max-w-xl border border-zinc-200 dark:border-zinc-800 shadow-2xl relative my-auto max-h-[90vh] flex flex-col"
+            <motion.div
+              initial={{ y: 40, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 40, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white dark:bg-[#111111] rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] w-full max-w-lg border border-zinc-200 dark:border-zinc-800 shadow-2xl relative max-h-[88vh] flex flex-col"
             >
-              {/* Header */}
-              <div className="flex items-start justify-between mb-4 md:mb-5 pb-2">
+              <div className="flex items-start justify-between mb-4 pb-2">
                 <div>
-                  <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 text-[10px] md:text-xs font-semibold mb-1.5 border border-emerald-200/50 dark:border-emerald-800/50">
+                  <div className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 text-xs font-semibold mb-1">
                     <ShieldCheck className="w-3.5 h-3.5" />
                     <span>Terverifikasi & Aman</span>
                   </div>
-                  <h3 className="text-base md:text-xl font-extrabold text-black dark:text-white">Metode Pembayaran Resmi</h3>
-                  <p className="text-[10px] md:text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">Mendukung Transfer Bank dan seluruh Dompet Digital utama Indonesia.</p>
+                  <h3 className="text-lg font-bold text-black dark:text-white">
+                    Metode Pembayaran Resmi
+                  </h3>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    Transfer Bank dan E-Wallet utama Indonesia.
+                  </p>
                 </div>
-                <button 
-                  onClick={() => setShowPaymentModal(false)} 
-                  className="p-1.5 md:p-2 rounded-full bg-zinc-100 dark:bg-zinc-800/80 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors"
+                <button
+                  type="button"
+                  onClick={() => setShowPaymentModal(false)}
+                  aria-label="Tutup"
+                  className="p-2 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              {/* Scrollable List */}
               <div className="overflow-y-auto pr-1 space-y-5 text-left pb-2">
-                {/* Section 1: Transfer Bank */}
                 <div>
-                  <div className="flex items-center justify-between mb-3 px-1">
-                    <span className="text-[11px] md:text-xs font-bold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">Transfer Bank Resmi</span>
-                    
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {/* Bank BRI */}
-                    <div className="flex items-center justify-between p-2 md:p-4 rounded-lg md:rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-blue-500 dark:hover:border-blue-500 transition-all cursor-default shadow-sm">
-                      <div className="flex items-center gap-2 md:gap-4">
-                        <div className="w-[25px] md:w-[50px] shrink-0 flex items-center justify-start"><BriLogo className="h-2 md:h-4 w-auto object-contain" /></div>
-                        <div>
-                          <span className="block text-[10px] md:text-sm font-bold text-zinc-900 dark:text-white leading-tight mb-0">Bank BRI</span>
-                          <span className="block text-[8px] md:text-[10px] text-zinc-500">ATM / Antar Bank</span>
-                        </div>
+                  <span className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-2.5">
+                    Transfer Bank Resmi
+                  </span>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="flex items-center gap-3 p-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+                      <div className="w-[40px] shrink-0 flex items-center justify-start">
+                        <BriLogo className="h-3.5 w-auto object-contain" />
                       </div>
-                      
+                      <div>
+                        <span className="block text-xs font-bold text-zinc-900 dark:text-white">
+                          Bank BRI
+                        </span>
+                        <span className="block text-[10px] text-zinc-500">ATM / Antar Bank</span>
+                      </div>
                     </div>
-
-                    {/* BRImo */}
-                    <div className="flex items-center justify-between p-2 md:p-4 rounded-lg md:rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-blue-500 dark:hover:border-blue-500 transition-all cursor-default shadow-sm">
-                      <div className="flex items-center gap-2 md:gap-4">
-                        <div className="w-[25px] md:w-[50px] shrink-0 flex items-center justify-start"><BrimoLogo className="h-2 md:h-4 w-auto object-contain" /></div>
-                        <div>
-                          <span className="block text-[10px] md:text-sm font-bold text-zinc-900 dark:text-white leading-tight mb-0">BRImo</span>
-                          <span className="block text-[8px] md:text-[10px] text-zinc-500">Mobile Banking</span>
-                        </div>
+                    <div className="flex items-center gap-3 p-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+                      <div className="w-[40px] shrink-0 flex items-center justify-start">
+                        <BrimoLogo className="h-3.5 w-auto object-contain" />
                       </div>
-                      
+                      <div>
+                        <span className="block text-xs font-bold text-zinc-900 dark:text-white">
+                          BRImo
+                        </span>
+                        <span className="block text-[10px] text-zinc-500">Mobile Banking</span>
+                      </div>
                     </div>
                   </div>
                 </div>
 
-                {/* Section 2: E-Wallet & Dompet Digital */}
                 <div>
-                  <div className="flex items-center justify-between mb-3 px-1">
-                    <span className="text-[11px] md:text-xs font-bold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">Dompet Digital (E-Wallet)</span>
-                    
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {/* DANA */}
-                    <div className="flex items-center justify-between p-2 md:p-4 rounded-lg md:rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-sky-500 dark:hover:border-sky-500 transition-all cursor-default shadow-sm">
-                      <div className="flex items-center gap-2 md:gap-4">
-                        <div className="w-[25px] md:w-[50px] shrink-0 flex items-center justify-start"><DanaLogo className="h-2 md:h-4 w-auto object-contain" /></div>
-                        <div>
-                          <span className="block text-[10px] md:text-sm font-bold text-zinc-900 dark:text-white leading-tight mb-0">DANA</span>
-                          <span className="block text-[8px] md:text-[10px] text-zinc-500">Dompet Digital</span>
-                        </div>
+                  <span className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-2.5">
+                    Dompet Digital (E-Wallet)
+                  </span>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="flex items-center gap-3 p-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+                      <div className="w-[40px] shrink-0 flex items-center justify-start">
+                        <DanaLogo className="h-3.5 w-auto object-contain" />
                       </div>
-                      
+                      <span className="text-xs font-bold text-zinc-900 dark:text-white">DANA</span>
                     </div>
-
-                    {/* GoPay */}
-                    <div className="flex items-center justify-between p-2 md:p-4 rounded-lg md:rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-cyan-500 dark:hover:border-cyan-500 transition-all cursor-default shadow-sm">
-                      <div className="flex items-center gap-2 md:gap-4">
-                        <div className="w-[25px] md:w-[50px] shrink-0 flex items-center justify-start"><GopayLogo className="h-2 md:h-4 w-auto object-contain" /></div>
-                        <div>
-                          <span className="block text-[10px] md:text-sm font-bold text-zinc-900 dark:text-white leading-tight mb-0">GoPay</span>
-                          <span className="block text-[8px] md:text-[10px] text-zinc-500">Gojek App</span>
-                        </div>
+                    <div className="flex items-center gap-3 p-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+                      <div className="w-[40px] shrink-0 flex items-center justify-start">
+                        <GopayLogo className="h-3.5 w-auto object-contain" />
                       </div>
-                      
+                      <span className="text-xs font-bold text-zinc-900 dark:text-white">GoPay</span>
                     </div>
-
-                    {/* OVO */}
-                    <div className="flex items-center justify-between p-2 md:p-4 rounded-lg md:rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-purple-500 dark:hover:border-purple-500 transition-all cursor-default shadow-sm">
-                      <div className="flex items-center gap-2 md:gap-4">
-                        <div className="w-[25px] md:w-[50px] shrink-0 flex items-center justify-start"><OvoLogo className="h-2 md:h-4 w-auto object-contain" /></div>
-                        <div>
-                          <span className="block text-[10px] md:text-sm font-bold text-zinc-900 dark:text-white leading-tight mb-0">OVO</span>
-                          <span className="block text-[8px] md:text-[10px] text-zinc-500">OVO Cash</span>
-                        </div>
+                    <div className="flex items-center gap-3 p-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+                      <div className="w-[40px] shrink-0 flex items-center justify-start">
+                        <OvoLogo className="h-3.5 w-auto object-contain" />
                       </div>
-                      
+                      <span className="text-xs font-bold text-zinc-900 dark:text-white">OVO</span>
                     </div>
-
-                    {/* ShopeePay */}
-                    <div className="flex items-center justify-between p-2 md:p-4 rounded-lg md:rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-orange-500 dark:hover:border-orange-500 transition-all cursor-default shadow-sm">
-                      <div className="flex items-center gap-2 md:gap-4">
-                        <div className="w-[25px] md:w-[50px] shrink-0 flex items-center justify-start"><ShopeePayLogo className="h-2 md:h-4 w-auto object-contain" /></div>
-                        <div>
-                          <span className="block text-[10px] md:text-sm font-bold text-zinc-900 dark:text-white leading-tight mb-0">ShopeePay</span>
-                          <span className="block text-[8px] md:text-[10px] text-zinc-500">Shopee & QRIS</span>
-                        </div>
+                    <div className="flex items-center gap-3 p-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+                      <div className="w-[40px] shrink-0 flex items-center justify-start">
+                        <ShopeePayLogo className="h-3.5 w-auto object-contain" />
                       </div>
-                      
+                      <span className="text-xs font-bold text-zinc-900 dark:text-white">
+                        ShopeePay
+                      </span>
                     </div>
-
-                    {/* LinkAja */}
-                    <div className="flex items-center justify-between p-2 md:p-4 rounded-lg md:rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-red-500 dark:hover:border-red-500 transition-all sm:col-span-2 cursor-default shadow-sm">
-                      <div className="flex items-center gap-2 md:gap-4">
-                        <div className="w-[25px] md:w-[50px] shrink-0 flex items-center justify-start"><LinkAjaLogo className="h-2 md:h-4 w-auto object-contain" /></div>
-                        <div>
-                          <span className="block text-[10px] md:text-sm font-bold text-zinc-900 dark:text-white leading-tight mb-0">LinkAja!</span>
-                          <span className="block text-[8px] md:text-[10px] text-zinc-500">Dompet Digital BUMN</span>
-                        </div>
+                    <div className="flex items-center gap-3 p-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 col-span-2">
+                      <div className="w-[40px] shrink-0 flex items-center justify-start">
+                        <LinkAjaLogo className="h-3.5 w-auto object-contain" />
                       </div>
-                      
+                      <span className="text-xs font-bold text-zinc-900 dark:text-white">
+                        LinkAja!
+                      </span>
                     </div>
                   </div>
                 </div>
               </div>
-              <div className="mt-4 pt-2 flex flex-col gap-3">
-                <button 
-                  type="button" 
-                  disabled={isUploading || isSubmitting}
-                  onClick={() => { 
-                    if (isValidDataDiri && isValidDetailProduk && isValidDeadline) {
-                      setShowPaymentModal(false);
-                      handleSubmit({ preventDefault: () => {} } as React.FormEvent); 
-                    } else {
-                      setShowPaymentModal(false);
-                      showToast('Mohon lengkapi formulir terlebih dahulu sebelum lanjut pembelian.');
-                    }
-                  }} 
-                  className="w-full bg-[#25D366] text-black py-3 md:py-3.5 rounded-xl text-xs md:text-sm font-extrabold hover:scale-[1.02] active:scale-[0.98] transition-transform shadow-md shadow-[#25D366]/20 flex items-center justify-center gap-2 disabled:opacity-50"
-                >
-                  {isUploading ? 'Mengunggah Gambar...' : isSubmitting ? 'Memproses...' : 'Lanjut Pembelian'}
-                </button>
-              </div>
-              {/* Bottom Notice */}
-              <div className="mt-3 pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left">
-                
+
+              <div className="mt-4 pt-2 flex justify-end">
                 <button
                   type="button"
                   onClick={() => setShowPaymentModal(false)}
-                  className="px-4 py-2 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-black text-xs font-bold hover:opacity-90 transition-opacity self-end sm:self-auto shrink-0"
+                  className="min-h-[44px] px-5 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-black text-xs font-bold cursor-pointer"
                 >
                   Tutup
                 </button>
@@ -1865,53 +1902,57 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
       </AnimatePresence>
 
       {/* Service Selection Modal */}
-      <ServiceSelectModal 
+      <ServiceSelectModal
         isOpen={showServiceModal}
         onClose={() => setShowServiceModal(false)}
         selectedService={formData.jenisLayanan}
         onSelectService={(service) => {
-          setFormData(prev => ({ 
-            ...prev, 
-            jenisLayanan: service, 
-            layananLainnya: service === 'Lainnya' ? prev.layananLainnya : '' 
+          setFormData((prev) => ({
+            ...prev,
+            jenisLayanan: service,
+            layananLainnya: service === 'Lainnya' ? prev.layananLainnya : '',
           }));
+          setTouched((prev) => ({ ...prev, jenisLayanan: true }));
         }}
       />
-      
-      {/* Cancel Order Popup */}
+
+      {/* Cancel / Reset Order Popup */}
       <AnimatePresence>
         {showCancelPopup && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[100] flex items-end justify-center p-6 pb-10 md:pb-12 bg-black/30 dark:bg-black/50 backdrop-blur-md"
+            className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] bg-black/40 backdrop-blur-sm"
             onClick={() => setShowCancelPopup(false)}
           >
             <motion.div
-              initial={{ y: "100%", opacity: 0, scale: 0.95 }}
-              animate={{ y: 0, opacity: 1, scale: 1 }}
-              exit={{ y: "100%", opacity: 0, scale: 0.95 }}
-              transition={{ type: "spring", bounce: 0.3, duration: 0.5 }}
+              initial={{ y: 40, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 40, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-xs md:max-w-sm bg-white/70 dark:bg-[#111111]/70 backdrop-blur-xl rounded-[1.5rem] md:rounded-[2rem] p-5 md:p-7 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.3)] border border-white/40 dark:border-zinc-800/60"
+              className="w-full max-w-sm bg-white dark:bg-[#111111] rounded-3xl p-6 shadow-2xl border border-zinc-200 dark:border-zinc-800"
             >
-              <h3 className="text-lg md:text-xl font-bold text-black dark:text-white mb-2">Batalkan Orderan?</h3>
-              <p className="text-xs md:text-sm text-zinc-500 dark:text-zinc-400 mb-6">
-                Data yang sudah diisi akan terhapus secara permanen. Yakin ingin membatalkan?
+              <h3 className="text-lg font-bold text-black dark:text-white mb-2">
+                Hapus isian formulir?
+              </h3>
+              <p className="text-sm text-zinc-500 dark:text-zinc-400 mb-6">
+                Draft yang sudah diisi akan dikosongkan dari sesi ini.
               </p>
-              <div className="flex flex-col sm:flex-row gap-3">
+              <div className="flex gap-3">
                 <button
+                  type="button"
                   onClick={() => setShowCancelPopup(false)}
-                  className="flex-1 py-2.5 px-4 rounded-xl font-bold bg-zinc-200/50 dark:bg-zinc-800/50 text-black dark:text-white hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors text-sm"
+                  className="flex-1 min-h-[48px] px-4 rounded-xl font-semibold bg-zinc-100 dark:bg-zinc-800 text-black dark:text-white text-sm cursor-pointer"
                 >
                   Kembali
                 </button>
                 <button
+                  type="button"
                   onClick={confirmCancelOrder}
-                  className="flex-1 py-2.5 px-4 rounded-xl font-bold bg-red-600/90 text-white hover:bg-red-700 transition-colors text-sm shadow-lg shadow-red-600/20"
+                  className="flex-1 min-h-[48px] px-4 rounded-xl font-semibold bg-red-600 text-white hover:bg-red-700 text-sm cursor-pointer"
                 >
-                  Hapus Data
+                  Hapus
                 </button>
               </div>
             </motion.div>
@@ -1926,48 +1967,49 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[100] flex items-end justify-center p-6 pb-10 md:pb-12 bg-black/30 dark:bg-black/50 backdrop-blur-md"
+            className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] bg-black/40 backdrop-blur-sm"
             onClick={navStay}
           >
             <motion.div
-              initial={{ y: "100%", opacity: 0, scale: 0.95 }}
-              animate={{ y: 0, opacity: 1, scale: 1 }}
-              exit={{ y: "100%", opacity: 0, scale: 0.95 }}
-              transition={{ type: "spring", bounce: 0.3, duration: 0.5 }}
+              initial={{ y: 40, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 40, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-xs md:max-w-sm bg-white/70 dark:bg-[#111111]/70 backdrop-blur-xl rounded-[1.5rem] md:rounded-[2rem] p-5 md:p-7 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.3)] border border-white/40 dark:border-zinc-800/60 flex flex-col gap-4"
+              className="w-full max-w-sm bg-white dark:bg-[#111111] rounded-3xl p-6 shadow-2xl border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3"
             >
-              <div>
-                <h3 className="text-lg md:text-xl font-bold text-black dark:text-white mb-2">Simpan Sebagai Draft?</h3>
-                <p className="text-xs md:text-sm text-zinc-500 dark:text-zinc-400">
-                  Anda dapat menyimpannya sebagai draft untuk dilanjutkan nanti, atau batalkan untuk menghapus form.
+              <div className="mb-2">
+                <h3 className="text-lg font-bold text-black dark:text-white mb-1.5">
+                  Simpan draft pesanan?
+                </h3>
+                <p className="text-sm text-zinc-500 dark:text-zinc-400">
+                  Isian Anda disimpan sementara di sesi browser ini agar tidak hilang.
                 </p>
               </div>
-              
-              <div className="flex flex-col gap-2.5 mt-2">
-                <button
-                  onClick={navDraft}
-                  className="w-full py-3 px-4 rounded-xl font-bold bg-blue-600/90 text-white hover:bg-blue-700 transition-colors shadow-lg shadow-blue-600/20 text-sm"
-                >
-                  Simpan Draft
-                </button>
-                <button
-                  onClick={navDiscard}
-                  className="w-full py-3 px-4 rounded-xl font-bold bg-red-100/80 text-red-600 dark:bg-red-900/30 dark:text-red-400 hover:bg-red-200 dark:hover:bg-red-900/50 transition-colors text-sm"
-                >
-                  Batalkan Orderan
-                </button>
-                <button
-                  onClick={navStay}
-                  className="w-full py-3 px-4 rounded-xl font-bold bg-zinc-200/50 dark:bg-zinc-800/50 text-black dark:text-white hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors text-sm"
-                >
-                  Tetap di Halaman
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={navKeepDraft}
+                className="w-full min-h-[48px] rounded-xl font-semibold bg-zinc-900 dark:bg-white text-white dark:text-black text-sm cursor-pointer"
+              >
+                Simpan & Lanjutkan
+              </button>
+              <button
+                type="button"
+                onClick={navDiscard}
+                className="w-full min-h-[48px] rounded-xl font-semibold bg-red-50 text-red-600 dark:bg-red-900/30 dark:text-red-400 text-sm cursor-pointer"
+              >
+                Hapus Draft
+              </button>
+              <button
+                type="button"
+                onClick={navStay}
+                className="w-full min-h-[48px] rounded-xl font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 text-sm cursor-pointer"
+              >
+                Tetap di Halaman
+              </button>
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
-</section>
+    </section>
   );
 }

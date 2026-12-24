@@ -26,6 +26,7 @@ import UndanganViewerPage from './components/UndanganViewerPage';
 import type { Project } from './types/project';
 const SecretLockVault = lazy(() => import('./components/SecretLockVault'));
 import { GlobalScreenshotWatermark } from './components/ArtworkWatermark';
+import RightEdgeScrollGlow from './components/RightEdgeScrollGlow';
 import CookieBanner from './components/CookieBanner';
 declare global { interface Window { hasRecordedView?: boolean; } }
 import { ThemeProvider } from './contexts/ThemeContext';
@@ -368,6 +369,31 @@ const extractUndanganIdFromPath = (): string | null => {
   }
 };
 
+const extractKaryaIdFromPath = (): string | null => {
+  if (typeof window === 'undefined') return null;
+  const pathname = window.location.pathname || '';
+  if (/^\/karya\/undangan\//i.test(pathname)) return null;
+  const karyaMatch = pathname.match(/^\/karya\/([^/?#]+)\/?$/i);
+  if (karyaMatch?.[1]) {
+    try {
+      return decodeURIComponent(karyaMatch[1]);
+    } catch {
+      return karyaMatch[1];
+    }
+  }
+  const legacyMatch = pathname.match(/^\/project\/([^/?#]+)\/?$/i);
+  if (legacyMatch?.[1]) {
+    try {
+      return decodeURIComponent(legacyMatch[1]);
+    } catch {
+      return legacyMatch[1];
+    }
+  }
+  return null;
+};
+
+const isKaryaDetailLocation = (): boolean => Boolean(extractKaryaIdFromPath());
+
 const isUndanganLocation = (): boolean => Boolean(extractUndanganIdFromPath());
 
 const isSecretLockLocation = (): boolean => {
@@ -378,16 +404,16 @@ const isSecretLockLocation = (): boolean => {
 export default function App() {
   const [activeUndanganId, setActiveUndanganId] = useState<string | null>(() => extractUndanganIdFromPath());
   const [view, setView] = useState<'home' | 'about' | 'portfolio' | 'undangan-viewer' | 'video' | 'secret-lock' | 'store' | 'contact' | 'blog' | 'insight' | 'admin' | 'cv' | 'stats' | 'experience' | 'pantone' | 'pinterest' | 'cosmos' | 'fonts' | 'creative-hub' | 'privacy-policy' | 'setup-otp' | 'setup-password-hash'>(() =>
-    isSecretLockLocation() ? 'secret-lock' : isSetupPasswordHashLocation() ? 'setup-password-hash' : isSetupOtpLocation() ? 'setup-otp' : isPrivacyPolicyLocation() ? 'privacy-policy' : isUndanganLocation() ? 'undangan-viewer' : isVideoLocation() ? 'video' : 'home'
+    isSecretLockLocation() ? 'secret-lock' : isSetupPasswordHashLocation() ? 'setup-password-hash' : isSetupOtpLocation() ? 'setup-otp' : isPrivacyPolicyLocation() ? 'privacy-policy' : isUndanganLocation() ? 'undangan-viewer' : isKaryaDetailLocation() ? 'portfolio' : isVideoLocation() ? 'video' : 'home'
   );
-  const [isAppLoading, setIsAppLoading] = useState<boolean>(() => !isSecretLockLocation() && !isSetupPasswordHashLocation() && !isPrivacyPolicyLocation() && !isSetupOtpLocation() && !isUndanganLocation() && !isVideoLocation());
-  const [showIntro, setShowIntro] = useState<boolean>(() => !isSecretLockLocation() && !isSetupPasswordHashLocation() && !isPrivacyPolicyLocation() && !isSetupOtpLocation() && !isUndanganLocation() && !isVideoLocation());
-  const [introThreeSecondsElapsed, setIntroThreeSecondsElapsed] = useState<boolean>(() => isSecretLockLocation() || isSetupPasswordHashLocation() || isPrivacyPolicyLocation() || isSetupOtpLocation() || isUndanganLocation() || isVideoLocation());
+  const [isAppLoading, setIsAppLoading] = useState<boolean>(() => !isSecretLockLocation() && !isSetupPasswordHashLocation() && !isPrivacyPolicyLocation() && !isSetupOtpLocation() && !isUndanganLocation() && !isKaryaDetailLocation() && !isVideoLocation());
+  const [showIntro, setShowIntro] = useState<boolean>(() => !isSecretLockLocation() && !isSetupPasswordHashLocation() && !isPrivacyPolicyLocation() && !isSetupOtpLocation() && !isUndanganLocation() && !isKaryaDetailLocation() && !isVideoLocation());
+  const [introThreeSecondsElapsed, setIntroThreeSecondsElapsed] = useState<boolean>(() => isSecretLockLocation() || isSetupPasswordHashLocation() || isPrivacyPolicyLocation() || isSetupOtpLocation() || isUndanganLocation() || isKaryaDetailLocation() || isVideoLocation());
   const [awaitingCookieConsent, setAwaitingCookieConsent] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return !getStoredCookieConsent();
   });
-  const [isSecondHalfLoaded, setIsSecondHalfLoaded] = useState(false);
+  const [isSecondHalfLoaded, setIsSecondHalfLoaded] = useState<boolean>(() => isKaryaDetailLocation() || isUndanganLocation());
   const [settingsBlobError, setSettingsBlobError] = useState<string | null>(null);
   const [dismissedSettingsError, setDismissedSettingsError] = useState(false);
 
@@ -542,23 +568,34 @@ export default function App() {
     }
   }, [getBackTargetInfo]);
 
-  const handleOpenInvitation = useCallback((project: Project) => {
+  const handleOpenInvitation = useCallback((project: Project, options?: { keepCanonicalPath?: boolean }) => {
     const id = String(project.id);
     const originView = viewRef.current;
     if (typeof window !== 'undefined') {
       writeViewScrollPosition(originView, window.scrollY);
     }
-    navStackRef.current = [...navStackRef.current.slice(-15), originView];
+    if (!options?.keepCanonicalPath || originView !== 'undangan-viewer') {
+      navStackRef.current = [...navStackRef.current.slice(-15), originView === 'undangan-viewer' ? 'portfolio' : originView];
+    }
     setIsSecondHalfLoaded(true);
     setActiveUndanganId(id);
     setView('undangan-viewer');
     if (typeof window !== 'undefined' && window.history?.pushState) {
+      const targetPath = `/karya/${encodeURIComponent(id)}`;
       try {
-        window.history.pushState(
-          { view: 'undangan-viewer', undanganId: id, fromView: originView },
-          '',
-          `/karya/undangan/${encodeURIComponent(id)}`
-        );
+        if (options?.keepCanonicalPath) {
+          window.history.replaceState(
+            { view: 'undangan-viewer', undanganId: id, fromView: 'portfolio' },
+            '',
+            targetPath
+          );
+        } else {
+          window.history.pushState(
+            { view: 'undangan-viewer', undanganId: id, fromView: originView },
+            '',
+            targetPath
+          );
+        }
       } catch {}
     }
     window.scrollTo(0, 0);
@@ -669,6 +706,16 @@ export default function App() {
         return;
       }
 
+      const karyaId = extractKaryaIdFromPath();
+      if (karyaId) {
+        setIsSecondHalfLoaded(true);
+        setShowIntro(false);
+        setIsAppLoading(false);
+        setActiveUndanganId(null);
+        setView('portfolio');
+        return;
+      }
+
       const rawHash = window.location.hash.replace('#', '').trim();
       const validViews = ['about', 'portfolio', 'video', 'store', 'contact', 'blog', 'insight', 'admin', 'cv', 'stats', 'experience', 'pantone', 'pinterest', 'cosmos', 'fonts', 'creative-hub', 'privacy-policy', 'setup-otp'];
       if (e?.type === 'popstate') {
@@ -714,6 +761,7 @@ export default function App() {
         searchParams.has('project') ||
         searchParams.has('p') ||
         searchParams.has('id') ||
+        window.location.pathname.startsWith('/karya/') ||
         window.location.pathname.startsWith('/project/');
       if (hasActiveProject) {
         return;
@@ -1077,6 +1125,9 @@ export default function App() {
         }`}
       >
         <GlobalScreenshotWatermark />
+        {!isLockedInAdmin && view !== 'admin' && view !== 'secret-lock' && view !== 'setup-password-hash' && view !== 'setup-otp' && view !== 'undangan-viewer' && (
+          <RightEdgeScrollGlow />
+        )}
         {view !== 'setup-otp' && view !== 'setup-password-hash' && view !== 'secret-lock' && <Header currentView={view} setView={handleSetView} />}
         {view !== 'secret-lock' && view !== 'setup-password-hash' && view !== 'undangan-viewer' && <BackToTop />}
         {!isLockedInAdmin && view !== 'setup-otp' && view !== 'setup-password-hash' && view !== 'video' && view !== 'secret-lock' && view !== 'undangan-viewer' && (

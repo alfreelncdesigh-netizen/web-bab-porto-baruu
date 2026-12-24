@@ -123,20 +123,30 @@ async function normalizeToWhatsappJpeg(
     const sharpMod: any = await import('sharp');
     const sharpFn = sharpMod.default || sharpMod;
 
+    const TARGET_W = 1200;
+    const TARGET_H = 630;
     const inputOptions = sourceMimeType.includes('svg') ? { density: 160 } : undefined;
-    const presets: Array<{ maxDim: number; quality: number }> = [
-      { maxDim: 1200, quality: 82 },
-      { maxDim: 1000, quality: 74 },
-      { maxDim: 800, quality: 66 },
-    ];
 
+    // Render blurred cover background + centered contained artwork so portrait posters look great at 1200x630
+    const backgroundBuf = await sharpFn(rawBuffer, inputOptions)
+      .rotate()
+      .resize({ width: TARGET_W, height: TARGET_H, fit: 'cover', position: 'centre' })
+      .blur(26)
+      .modulate({ brightness: 0.72, saturation: 1.05 })
+      .toBuffer();
+
+    const foregroundBuf = await sharpFn(rawBuffer, inputOptions)
+      .rotate()
+      .resize({ width: TARGET_W, height: TARGET_H, fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+      .png()
+      .toBuffer();
+
+    const qualityPresets = [84, 76, 68, 60];
     let outBuf: Buffer | null = null;
-    for (const preset of presets) {
-      outBuf = await sharpFn(rawBuffer, inputOptions)
-        .rotate()
-        .resize({ width: preset.maxDim, height: preset.maxDim, fit: 'inside', withoutEnlargement: true })
-        .flatten({ background: '#ffffff' })
-        .jpeg({ quality: preset.quality, progressive: false })
+    for (const quality of qualityPresets) {
+      outBuf = await sharpFn(backgroundBuf)
+        .composite([{ input: foregroundBuf, gravity: 'centre' }])
+        .jpeg({ quality, progressive: false, mozjpeg: false })
         .toBuffer();
 
       if (outBuf.length > 0 && outBuf.length <= WHATSAPP_MAX_BYTES) {

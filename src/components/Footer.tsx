@@ -21,6 +21,9 @@ export default function Footer() {
 
   return (
     <footer className="bg-zinc-50/70 dark:bg-[#0c0c0d] border-t border-zinc-200/70 dark:border-zinc-800/70 py-10 md:py-12 relative z-10 overflow-hidden transition-colors">
+      {/* Decorative blue-purple-green gradient glow (restored) */}
+      <div aria-hidden="true" className="footer-bottom-fade-glow" />
+      <div aria-hidden="true" className="footer-bottom-horizon-glow" />
       <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-8 md:px-10 lg:px-14 xl:px-18 relative z-10">
         
         {/* Top Section: Balanced 12-Column Grid on Desktop */}

@@ -362,6 +362,14 @@
               targetProjectId = decodeURIComponent(match[2]);
             }
           }
+          if (!targetProjectId && pathname.indexOf('/karya/undangan/') !== -1) {
+            var uSegs = pathname.split('/karya/undangan/')[1];
+            if (uSegs) targetProjectId = decodeURIComponent(uSegs.split('/')[0]);
+          }
+          if (!targetProjectId && pathname.indexOf('/karya/') !== -1) {
+            var kSegs = pathname.split('/karya/')[1];
+            if (kSegs) targetProjectId = decodeURIComponent(kSegs.split('/')[0]);
+          }
           if (!targetProjectId && pathname.indexOf('/project/') !== -1) {
             var segs = pathname.split('/project/')[1];
             if (segs) targetProjectId = decodeURIComponent(segs.split('/')[0]);

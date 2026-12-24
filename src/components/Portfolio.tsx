@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence, type Variants } from 'framer-motion';
-import { ExternalLink, Link2, X, Check, Calendar, User, Share2, Copy, Layers, ArrowRight, ArrowUpRight, Search, MessageCircle, Maximize2, Minimize2, Handshake, AlertTriangle, RefreshCw, Lock, Download, Plus, Pencil, Trash2 } from 'lucide-react';
+import { ExternalLink, Link2, X, Check, Calendar, User, Share2, Copy, Layers, ArrowLeft, ArrowRight, ArrowUpRight, Search, MessageCircle, Maximize2, Minimize2, Handshake, AlertTriangle, RefreshCw, Lock, Download, Plus, Pencil, Trash2 } from 'lucide-react';
 import {
   Project,
   getProjectExternalUrl,
@@ -372,6 +372,7 @@ interface PortfolioLinkCardProps {
   project: Project;
   onOpen: (project: Project) => void;
   onOpenInvitation?: (project: Project) => void;
+  onShare?: (project: Project, e?: React.MouseEvent) => void;
   isAdminAuth?: boolean;
   onEdit?: (project: Project) => void;
   onDelete?: (project: Project) => void;
@@ -383,6 +384,7 @@ function PortfolioLinkCard({
   project,
   onOpen,
   onOpenInvitation,
+  onShare,
   isAdminAuth = false,
   onEdit,
   onDelete,
@@ -522,18 +524,34 @@ function PortfolioLinkCard({
           </div>
         )}
 
-        {/* Small circular button bottom-right (min 44x44px touch target), opens internally */}
-        {externalUrl && (
-          <button
-            type="button"
-            onClick={handleOpenTarget}
-            aria-label={`${isInvitation ? 'Buka undangan' : 'Buka tautan'} - ${project.title}`}
-            title={isInvitation ? 'Lihat Undangan' : 'Kunjungi Tautan'}
-            className="absolute bottom-2.5 right-2.5 z-20 w-11 h-11 rounded-full bg-white/95 hover:bg-white dark:bg-zinc-950/90 dark:hover:bg-zinc-950 text-zinc-950 dark:text-white border border-black/10 dark:border-white/15 backdrop-blur-sm flex items-center justify-center transition-transform duration-150 hover:scale-105 active:scale-95 cursor-pointer"
-          >
-            <ArrowUpRight className="w-4 h-4 shrink-0" />
-          </button>
-        )}
+        {/* Bottom-right actions: small Share button + Open button */}
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute bottom-2.5 right-2.5 z-20 flex items-center gap-1.5"
+        >
+          {onShare && (
+            <button
+              type="button"
+              onClick={(e) => onShare(project, e)}
+              aria-label={`Bagikan ${project.title}`}
+              title={translateDynamic('Bagikan')}
+              className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/95 hover:bg-white dark:bg-zinc-950/90 dark:hover:bg-zinc-950 text-zinc-950 dark:text-white border border-black/10 dark:border-white/15 backdrop-blur-sm flex items-center justify-center transition-transform duration-150 hover:scale-105 active:scale-95 cursor-pointer"
+            >
+              <Share2 className="w-4 h-4 shrink-0" />
+            </button>
+          )}
+          {externalUrl && (
+            <button
+              type="button"
+              onClick={handleOpenTarget}
+              aria-label={`${isInvitation ? 'Buka undangan' : 'Buka tautan'} - ${project.title}`}
+              title={isInvitation ? 'Lihat Undangan' : 'Kunjungi Tautan'}
+              className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/95 hover:bg-white dark:bg-zinc-950/90 dark:hover:bg-zinc-950 text-zinc-950 dark:text-white border border-black/10 dark:border-white/15 backdrop-blur-sm flex items-center justify-center transition-transform duration-150 hover:scale-105 active:scale-95 cursor-pointer"
+            >
+              <ArrowUpRight className="w-4 h-4 shrink-0" />
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="pt-2.5 px-0.5 flex items-baseline justify-between gap-2">
@@ -554,7 +572,7 @@ function PortfolioLinkCard({
 export interface PortfolioProps {
   isSecondHalfLoaded?: boolean;
   onExpandRemaining?: () => void;
-  onOpenInvitation?: (project: Project) => void;
+  onOpenInvitation?: (project: Project, options?: { keepCanonicalPath?: boolean }) => void;
 }
 
 export default function Portfolio({
@@ -1116,26 +1134,11 @@ export default function Portfolio({
     return ['Semua', 'Gambar', 'Undangan Digital', ...dynamicCats];
   }, [projects]);
 
-  const handleShareProject = async (proj: Project, e?: React.MouseEvent) => {
+  const handleShareProject = (proj: Project, e?: React.MouseEvent) => {
     if (e) {
       e.stopPropagation();
       e.preventDefault();
     }
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://alfreelncdesign.vercel.app';
-    const shareUrl = `${origin}/project/${encodeURIComponent(String(proj.id))}`;
-
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopied(true);
-      setShareToast(`Tautan karya "${proj.title}" berhasil disalin ke clipboard!`);
-      setTimeout(() => {
-        setCopied(false);
-        setShareToast(null);
-      }, 3000);
-    } catch {
-      // Fallback
-    }
-
     setSharingProject(proj);
   };
 
@@ -1145,7 +1148,7 @@ export default function Portfolio({
     }
   };
 
-  // Deteksi tautan khusus dari URL (?project=ID, ?p=ID, ?id=ID, atau /project/ID) & dukung navigasi back/forward browser
+  // Deteksi tautan khusus dari URL (/karya/ID, /project/ID, ?project=ID, ?p=ID, ?id=ID) & dukung navigasi back/forward browser
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
@@ -1153,9 +1156,26 @@ export default function Portfolio({
       const params = new URLSearchParams(window.location.search);
       const fromQuery = params.get('project') || params.get('p') || params.get('id');
       if (fromQuery) return fromQuery;
-      if (window.location.pathname.startsWith('/project/')) {
-        const seg = window.location.pathname.slice('/project/'.length).split('/')[0];
-        return seg ? decodeURIComponent(seg) : null;
+      const pathname = window.location.pathname || '';
+      if (!/^\/karya\/undangan\//i.test(pathname) && pathname.startsWith('/karya/')) {
+        const seg = pathname.slice('/karya/'.length).split('/')[0];
+        if (seg) {
+          try {
+            return decodeURIComponent(seg);
+          } catch {
+            return seg;
+          }
+        }
+      }
+      if (pathname.startsWith('/project/')) {
+        const seg = pathname.slice('/project/'.length).split('/')[0];
+        if (seg) {
+          try {
+            return decodeURIComponent(seg);
+          } catch {
+            return seg;
+          }
+        }
       }
       return null;
     };
@@ -1164,8 +1184,14 @@ export default function Portfolio({
       const projectId = extractProjectIdFromUrl();
       if (projectId && projects.length > 0) {
         const found = projects.find(p => String(p.id) === String(projectId));
-        if (found && (!selectedProject || String(selectedProject.id) !== String(projectId))) {
-          handleOpenArticle(found);
+        if (found) {
+          if (onOpenInvitation && (isUndanganProject(found) || getInvitationUrl(found))) {
+            onOpenInvitation(found, { keepCanonicalPath: true });
+            return;
+          }
+          if (!selectedProject || String(selectedProject.id) !== String(projectId)) {
+            handleOpenArticle(found);
+          }
         }
       } else if (!projectId && selectedProject) {
         setSelectedProject(null);
@@ -1178,9 +1204,9 @@ export default function Portfolio({
     syncFromUrl();
     window.addEventListener('popstate', syncFromUrl);
     return () => window.removeEventListener('popstate', syncFromUrl);
-  }, [projects, selectedProject]);
+  }, [projects, selectedProject, onOpenInvitation]);
 
-  // Buka Quick View modal, perbarui URL & sinkronkan OpenGraph metadata secara dinamis
+  // Buka Quick View modal, perbarui URL kanonikal (/karya/ID) & sinkronkan OpenGraph metadata
   const handleOpenArticle = (projectToOpen: Project) => {
     markAsRead(projectToOpen.id);
     preloadProjectGallery(projectToOpen);
@@ -1200,8 +1226,9 @@ export default function Portfolio({
 
     if (typeof window !== 'undefined') {
       try {
+        const encodedId = encodeURIComponent(String(projectToOpen.id));
         const url = new URL(window.location.href);
-        url.pathname = `/project/${encodeURIComponent(String(projectToOpen.id))}`;
+        url.pathname = `/karya/${encodedId}`;
         url.searchParams.delete('project');
         url.searchParams.delete('p');
         url.searchParams.delete('id');
@@ -1210,8 +1237,8 @@ export default function Portfolio({
           (window as any).__updateSocialMeta({
             title: `${projectToOpen.title} – Alfreelnc Design Portofolio`,
             description: projectToOpen.description || (projectToOpen.category ? `Karya desain grafis ${projectToOpen.category} oleh Alfreelnc Design.` : undefined),
-            image: `${window.location.origin}/api/og-image?project=${encodeURIComponent(String(projectToOpen.id))}`,
-            url: `${window.location.origin}/project/${encodeURIComponent(String(projectToOpen.id))}`,
+            image: `${window.location.origin}/api/og-image?project=${encodedId}`,
+            url: `${window.location.origin}/karya/${encodedId}`,
             project: projectToOpen
           });
         }
@@ -1224,26 +1251,30 @@ export default function Portfolio({
     });
   };
 
-  // Tutup Quick View modal dan kembalikan OpenGraph ke default brand & cover hero
+  // Tutup Quick View modal dan kembalikan URL ke menu Karya serta OpenGraph ke default brand & cover hero
   const handleCloseArticle = () => {
     setSelectedProject(null);
     if (typeof window !== 'undefined') {
       try {
         const url = new URL(window.location.href);
+        const isKaryaOrLegacy =
+          (!url.pathname.startsWith('/karya/undangan/') && url.pathname.startsWith('/karya/')) ||
+          url.pathname.startsWith('/project/');
         const hadProjectParam =
           url.searchParams.has('project') ||
           url.searchParams.has('p') ||
           url.searchParams.has('id') ||
-          url.pathname.startsWith('/project/');
+          isKaryaOrLegacy;
         if (hadProjectParam) {
-          if (url.pathname.startsWith('/project/')) {
+          if (isKaryaOrLegacy) {
             url.pathname = '/';
+            if (!url.hash) url.hash = '#portfolio';
           }
           url.searchParams.delete('project');
           url.searchParams.delete('p');
           url.searchParams.delete('id');
           const cleanSearch = url.search ? url.search : '';
-          window.history.replaceState({}, '', url.pathname + cleanSearch + url.hash);
+          window.history.replaceState({ view: 'portfolio' }, '', url.pathname + cleanSearch + url.hash);
         }
         if ((window as any).__updateSocialMeta) {
           (window as any).__updateSocialMeta({
@@ -1994,6 +2025,18 @@ export default function Portfolio({
                                   containerClassName="relative w-full overflow-hidden bg-zinc-100 dark:bg-zinc-900 rounded-xl sm:rounded-2xl"
                                 />
                               )}
+
+                              {/* Small Share button on every artwork card */}
+                              <button
+                                type="button"
+                                onClick={(e) => handleShareProject(project, e)}
+                                aria-label={`Bagikan ${project.title}`}
+                                title={translateDynamic('Bagikan')}
+                                className="absolute bottom-2.5 right-2.5 z-20 inline-flex items-center gap-1 h-9 px-2.5 rounded-full bg-black/75 hover:bg-black text-white border border-white/20 backdrop-blur-sm shadow-sm transition-all active:scale-95 cursor-pointer"
+                              >
+                                <Share2 className="w-3.5 h-3.5 shrink-0" />
+                                <span className="hidden sm:inline text-[11px] font-semibold">Bagikan</span>
+                              </button>
                             </motion.div>
                           );
                         })}
@@ -2095,6 +2138,7 @@ export default function Portfolio({
                       project={project}
                       onOpen={handleOpenArticle}
                       onOpenInvitation={handleNavigateInvitation}
+                      onShare={handleShareProject}
                       isAdminAuth={isAdminAuth}
                       onMeasuredDimensions={handleMeasuredUndanganDimensions}
                       onEdit={(p) => {
@@ -2214,6 +2258,25 @@ export default function Portfolio({
             className="fixed inset-0 z-[120] flex items-center justify-center p-0 md:p-3 lg:p-5 xl:p-6 bg-black/88 dark:bg-black/92 overflow-hidden"
             onClick={handleCloseArticle}
           >
+            {/* Tombol Kembali ke Karya di pojok kiri atas */}
+            <AnimatePresence>
+              {isCloseButtonVisible && (
+                <motion.button
+                  key="modal-back-button"
+                  initial={{ opacity: 0, scale: 0.92 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.92 }}
+                  transition={{ duration: 0.14, ease: "easeOut" }}
+                  onClick={handleCloseArticle}
+                  aria-label="Kembali ke Karya"
+                  className="fixed top-3 left-3 sm:top-4 sm:left-4 md:absolute md:top-5 md:left-5 z-[140] inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-full hover:scale-105 active:scale-95 transition-transform duration-150 shadow-xl border text-xs font-semibold text-black dark:text-white bg-white/95 dark:bg-[#18181b]/95 border-zinc-200/70 dark:border-zinc-700/70 cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4 shrink-0" />
+                  <span>{translateDynamic('Kembali ke Karya')}</span>
+                </motion.button>
+              )}
+            </AnimatePresence>
+
             {/* Tombol Tutup (X): Hilang jika layar tidak disentuh selama 3 detik, muncul kembali saat layar disentuh / di-scroll */}
             <AnimatePresence>
               {isCloseButtonVisible && (
@@ -2801,13 +2864,13 @@ export default function Portfolio({
         )}
       </AnimatePresence>
 
-      {/* Dynamic Social Share Modal with WhatsApp, Instagram, TikTok, Telegram, Pinterest, Facebook */}
+      {/* Dynamic Social Share Bottom Sheet */}
       <ShareProjectModal
         project={sharingProject}
         isOpen={!!sharingProject}
         onClose={() => setSharingProject(null)}
-        onLinkCopied={() => {
-          setShareToast(translateDynamic('Tautan berhasil disalin ke clipboard!'));
+        onLinkCopied={(msg) => {
+          setShareToast(msg || translateDynamic('Link karya berhasil disalin!'));
           setTimeout(() => setShareToast(null), 3000);
         }}
       />

@@ -15,7 +15,12 @@ import {
   Download,
   ExternalLink,
   Loader2,
+  Maximize2,
+  Pause,
   Pencil,
+  Play,
+  RotateCcw,
+  RotateCw,
   Trash2,
   Volume2,
   VolumeX,
@@ -56,6 +61,19 @@ interface VaultMediaViewerProps {
   onPlaybackFailed?: (itemId: string, mediaUrl: string) => void;
 }
 
+function formatVideoTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const totalSec = Math.floor(seconds);
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const secStr = String(secs).padStart(2, '0');
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${secStr}`;
+  }
+  return `${mins}:${secStr}`;
+}
+
 function ViewerVideoSlide({
   media,
   alt,
@@ -89,12 +107,40 @@ function ViewerVideoSlide({
   const [usedVideoProxy, setUsedVideoProxy] = useState<boolean>(isSocialCdnNeedingProxy(media.url));
   const [ready, setReady] = useState<boolean>(false);
   const [failed, setFailed] = useState<boolean>(false);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [isBuffering, setIsBuffering] = useState<boolean>(false);
+  const [currentTime, setCurrentTime] = useState<number>(0);
+  const [duration, setDuration] = useState<number>(0);
+  const [bufferedEnd, setBufferedEnd] = useState<number>(0);
+  const [isSeeking, setIsSeeking] = useState<boolean>(false);
+  const [centerFlash, setCenterFlash] = useState<'play' | 'pause' | null>(null);
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const isSeekingRef = useRef<boolean>(false);
+  const flashTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
+    };
+  }, []);
+
+  const triggerCenterFlash = useCallback((state: 'play' | 'pause') => {
+    setCenterFlash(state);
+    if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
+    flashTimerRef.current = window.setTimeout(() => setCenterFlash(null), 550);
+  }, []);
 
   useEffect(() => {
     let active = true;
     setReady(false);
     setFailed(false);
+    setIsPlaying(false);
+    setIsBuffering(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setBufferedEnd(0);
     setUseHlsProxy(isSocialCdnNeedingProxy(media.url));
     setUsedVideoProxy(isSocialCdnNeedingProxy(media.url));
 
@@ -162,6 +208,11 @@ function ViewerVideoSlide({
     const vid = videoRef.current;
     if (!vid) return;
     vid.muted = isMuted;
+  }, [isMuted]);
+
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid) return;
     if (isActive && !failed) {
       vid.play().catch(() => {
         vid.muted = true;
@@ -170,7 +221,90 @@ function ViewerVideoSlide({
     } else {
       vid.pause();
     }
-  }, [isActive, isMuted, failed, src, useHlsProxy]);
+  }, [isActive, failed, src, useHlsProxy]);
+
+  const syncDuration = (vid: HTMLVideoElement) => {
+    const d = vid.duration;
+    if (Number.isFinite(d) && d > 0) {
+      setDuration(d);
+    }
+  };
+
+  const syncBuffered = (vid: HTMLVideoElement) => {
+    try {
+      if (vid.buffered.length > 0) {
+        const end = vid.buffered.end(vid.buffered.length - 1);
+        if (Number.isFinite(end)) setBufferedEnd(end);
+      }
+    } catch {
+      // Ignore empty TimeRanges
+    }
+  };
+
+  const handleTogglePlayPause = useCallback(() => {
+    const vid = videoRef.current;
+    if (!vid || failed) return;
+    if (vid.paused || vid.ended) {
+      vid.play().catch(() => {});
+      triggerCenterFlash('play');
+    } else {
+      vid.pause();
+      triggerCenterFlash('pause');
+    }
+  }, [failed, triggerCenterFlash]);
+
+  const handleSkipBy = useCallback((deltaSeconds: number) => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    const maxDur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : duration;
+    const next = Math.max(0, Math.min(maxDur || Number.MAX_SAFE_INTEGER, vid.currentTime + deltaSeconds));
+    try {
+      vid.currentTime = next;
+    } catch {
+      // Ignore seek error while loading
+    }
+    setCurrentTime(next);
+  }, [duration]);
+
+  const handleScrubStart = () => {
+    isSeekingRef.current = true;
+    setIsSeeking(true);
+  };
+
+  const handleScrubChange = (nextVal: number) => {
+    setCurrentTime(nextVal);
+    const vid = videoRef.current;
+    if (vid && Number.isFinite(nextVal)) {
+      try {
+        vid.currentTime = nextVal;
+      } catch {
+        // Ignore seek error before metadata ready
+      }
+    }
+  };
+
+  const handleScrubEnd = () => {
+    isSeekingRef.current = false;
+    setIsSeeking(false);
+  };
+
+  const handleFullscreen = () => {
+    const vid = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    const container = stageRef.current;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+      return;
+    }
+    if (container?.requestFullscreen) {
+      container.requestFullscreen().catch(() => {
+        if (vid?.webkitEnterFullscreen) {
+          try { vid.webkitEnterFullscreen(); } catch {}
+        }
+      });
+    } else if (vid?.webkitEnterFullscreen) {
+      try { vid.webkitEnterFullscreen(); } catch {}
+    }
+  };
 
   const handleVideoError = () => {
     if (isHls && !useHlsProxy) {
@@ -185,6 +319,13 @@ function ViewerVideoSlide({
     setFailed(true);
     onPlaybackFailed?.(media.url);
   };
+
+  const stopGesturePropagation = (e: React.SyntheticEvent) => {
+    e.stopPropagation();
+  };
+
+  const progressPct = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+  const bufferedPct = duration > 0 ? Math.min(100, Math.max(0, (bufferedEnd / duration) * 100)) : 0;
 
   if (failed) {
     return (
@@ -203,63 +344,214 @@ function ViewerVideoSlide({
   }
 
   return (
-    <div
-      className="relative flex items-center justify-center w-full h-full"
-      onTouchStart={(e) => {
-        // Let native video controls handle scrub touch near bottom
-        const target = e.target as HTMLElement;
-        if (target.tagName === 'VIDEO') {
-          const rect = target.getBoundingClientRect();
-          const touchY = e.touches[0]?.clientY ?? 0;
-          if (touchY > rect.bottom - 64) {
+    <div ref={stageRef} className="flex flex-col items-center justify-center w-full h-full bg-black/0">
+      {/* Video Display Surface */}
+      <div className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
+        {(!ready || isBuffering) && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+            {!ready && posterSrc && (
+              <img
+                src={posterSrc}
+                alt={alt}
+                referrerPolicy="no-referrer"
+                className="max-h-full max-w-full object-contain opacity-70"
+              />
+            )}
+            <div className="w-12 h-12 rounded-full bg-black/55 backdrop-blur-sm flex items-center justify-center">
+              <Loader2 className="w-6 h-6 text-[#1d9bf0] animate-spin" />
+            </div>
+          </div>
+        )}
+
+        {centerFlash && ready && (
+          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+            <div className="w-16 h-16 rounded-full bg-black/60 backdrop-blur-sm border border-white/15 flex items-center justify-center text-white animate-ping [animation-iteration-count:1] [animation-duration:450ms]">
+              {centerFlash === 'play' ? <Play size={26} fill="currentColor" className="ml-0.5" /> : <Pause size={26} fill="currentColor" />}
+            </div>
+          </div>
+        )}
+
+        <video
+          ref={videoRef}
+          src={isHls ? undefined : src || undefined}
+          poster={posterSrc}
+          controls={false}
+          playsInline
+          preload="metadata"
+          loop
+          muted={isMuted}
+          onClick={(e) => {
             e.stopPropagation();
-          }
-        }
-      }}
-    >
-      {!ready && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          {posterSrc && (
-            <img
-              src={posterSrc}
-              alt={alt}
-              referrerPolicy="no-referrer"
-              className="max-h-full max-w-full object-contain opacity-70"
-            />
-          )}
-          <Loader2 className="absolute w-7 h-7 text-[#1d9bf0] animate-spin" />
-        </div>
-      )}
+            handleTogglePlayPause();
+          }}
+          onLoadedMetadata={(e) => {
+            setReady(true);
+            syncDuration(e.currentTarget);
+            syncBuffered(e.currentTarget);
+          }}
+          onDurationChange={(e) => syncDuration(e.currentTarget)}
+          onCanPlay={(e) => {
+            setReady(true);
+            setIsBuffering(false);
+            syncDuration(e.currentTarget);
+          }}
+          onTimeUpdate={(e) => {
+            if (!isSeekingRef.current) {
+              setCurrentTime(e.currentTarget.currentTime);
+            }
+            syncDuration(e.currentTarget);
+            syncBuffered(e.currentTarget);
+          }}
+          onProgress={(e) => syncBuffered(e.currentTarget)}
+          onPlay={() => setIsPlaying(true)}
+          onPause={() => setIsPlaying(false)}
+          onWaiting={() => setIsBuffering(true)}
+          onPlaying={() => {
+            setReady(true);
+            setIsBuffering(false);
+            setIsPlaying(true);
+          }}
+          onSeeked={(e) => {
+            setIsBuffering(false);
+            setCurrentTime(e.currentTarget.currentTime);
+          }}
+          onError={handleVideoError}
+          className={`max-h-full max-w-full w-auto h-auto object-contain rounded-lg cursor-pointer transition-opacity duration-150 ${
+            ready ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+      </div>
 
-      <video
-        ref={videoRef}
-        src={isHls ? undefined : src || undefined}
-        poster={posterSrc}
-        controls
-        playsInline
-        preload="metadata"
-        loop
-        muted={isMuted}
-        onLoadedMetadata={() => setReady(true)}
-        onCanPlay={() => setReady(true)}
-        onError={handleVideoError}
-        className={`max-h-[78dvh] max-w-full w-auto h-auto object-contain rounded-lg transition-opacity duration-150 ${
-          ready ? 'opacity-100' : 'opacity-0'
-        }`}
-      />
-
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onToggleMute();
-        }}
-        aria-label={isMuted ? 'Aktifkan suara' : 'Bisukan suara'}
-        title={isMuted ? 'Aktifkan suara' : 'Bisukan suara'}
-        className="absolute top-3 right-3 z-10 w-12 h-12 rounded-full bg-black/65 border border-white/15 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+      {/* Dedicated Smooth Video Navigation Controls Bar (isolated from viewer swipe gestures) */}
+      <div
+        className="relative z-30 w-full max-w-2xl mx-auto px-3 sm:px-4 pt-2 pb-2 shrink-0 select-none"
+        onTouchStart={stopGesturePropagation}
+        onTouchMove={stopGesturePropagation}
+        onTouchEnd={stopGesturePropagation}
+        onTouchCancel={stopGesturePropagation}
+        onPointerDown={stopGesturePropagation}
+        onPointerMove={stopGesturePropagation}
+        onPointerUp={stopGesturePropagation}
+        onMouseDown={stopGesturePropagation}
+        onClick={stopGesturePropagation}
       >
-        {isMuted ? <VolumeX size={20} /> : <Volume2 size={20} />}
-      </button>
+        <div className="rounded-2xl bg-zinc-950/90 backdrop-blur-md border border-white/12 px-3 sm:px-4 py-2.5 shadow-2xl space-y-1.5">
+          {/* Timeline Scrubber + Time Readout */}
+          <div className="flex items-center gap-2.5">
+            <span className="text-[11px] sm:text-xs font-mono tabular-nums text-zinc-200 min-w-[38px] text-left">
+              {formatVideoTime(currentTime)}
+            </span>
+
+            <div className="relative flex-1 h-8 flex items-center group">
+              {/* Background Track */}
+              <div className="pointer-events-none absolute left-0 right-0 h-1.5 rounded-full bg-white/20 overflow-hidden">
+                {/* Buffered Track */}
+                <div
+                  className="h-full bg-white/30 transition-all duration-150"
+                  style={{ width: `${bufferedPct}%` }}
+                />
+              </div>
+              {/* Active Progress Track */}
+              <div
+                className="pointer-events-none absolute left-0 h-1.5 rounded-full bg-[#1d9bf0]"
+                style={{ width: `${progressPct}%` }}
+              />
+              {/* Scrubber Thumb */}
+              <div
+                className={`pointer-events-none absolute w-3.5 h-3.5 -ml-[7px] rounded-full bg-white shadow-md ring-2 ring-[#1d9bf0] transition-transform ${
+                  isSeeking ? 'scale-125' : 'group-hover:scale-110'
+                }`}
+                style={{ left: `${progressPct}%` }}
+              />
+              <input
+                type="range"
+                min={0}
+                max={duration > 0 ? duration : 1}
+                step={0.1}
+                value={Math.min(currentTime, duration > 0 ? duration : 1)}
+                disabled={duration <= 0}
+                aria-label="Atur durasi dan posisi video"
+                onTouchStart={handleScrubStart}
+                onTouchEnd={handleScrubEnd}
+                onTouchCancel={handleScrubEnd}
+                onPointerDown={handleScrubStart}
+                onPointerUp={handleScrubEnd}
+                onMouseDown={handleScrubStart}
+                onMouseUp={handleScrubEnd}
+                onChange={(e) => handleScrubChange(Number(e.target.value))}
+                className="relative z-10 w-full h-8 opacity-0 cursor-pointer touch-none disabled:cursor-default"
+              />
+            </div>
+
+            <span className="text-[11px] sm:text-xs font-mono tabular-nums text-zinc-400 min-w-[38px] text-right">
+              {duration > 0 ? formatVideoTime(duration) : '--:--'}
+            </span>
+          </div>
+
+          {/* Primary Playback Buttons */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1 sm:gap-1.5">
+              <button
+                type="button"
+                onClick={handleTogglePlayPause}
+                aria-label={isPlaying ? 'Jeda video' : 'Putar video'}
+                title={isPlaying ? 'Jeda' : 'Putar'}
+                className="w-10 h-10 rounded-full bg-white text-black hover:bg-zinc-200 active:scale-95 flex items-center justify-center cursor-pointer transition-all"
+              >
+                {isPlaying ? (
+                  <Pause size={18} fill="currentColor" />
+                ) : (
+                  <Play size={18} fill="currentColor" className="ml-0.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSkipBy(-10)}
+                aria-label="Mundur 10 detik"
+                title="Mundur 10 detik"
+                className="h-10 px-2.5 rounded-full hover:bg-white/10 active:scale-95 text-zinc-200 hover:text-white flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors"
+              >
+                <RotateCcw size={16} />
+                <span>10d</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSkipBy(10)}
+                aria-label="Maju 10 detik"
+                title="Maju 10 detik"
+                className="h-10 px-2.5 rounded-full hover:bg-white/10 active:scale-95 text-zinc-200 hover:text-white flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors"
+              >
+                <RotateCw size={16} />
+                <span>10d</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={onToggleMute}
+                aria-label={isMuted ? 'Aktifkan suara' : 'Bisukan suara'}
+                title={isMuted ? 'Aktifkan suara' : 'Bisukan suara'}
+                className="w-10 h-10 rounded-full hover:bg-white/10 active:scale-95 text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+              >
+                {isMuted ? <VolumeX size={19} /> : <Volume2 size={19} />}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleFullscreen}
+                aria-label="Layar penuh"
+                title="Layar penuh"
+                className="w-10 h-10 rounded-full hover:bg-white/10 active:scale-95 text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <Maximize2 size={17} />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

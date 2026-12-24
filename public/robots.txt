@@ -1,5 +1,6 @@
 User-agent: *
 Allow: /
+Allow: /og/
 Allow: /og-image.jpg
 Allow: /images/
 Allow: /uploads/
@@ -50,5 +51,8 @@ Allow: /uploads/
 
 User-agent: Googlebot
 Allow: /
+Allow: /og/
 Allow: /images/
 Allow: /uploads/
+
+Sitemap: https://alfreelncdesign.vercel.app/sitemap.xml

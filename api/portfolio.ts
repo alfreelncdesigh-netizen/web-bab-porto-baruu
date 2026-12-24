@@ -19,6 +19,12 @@ import {
   type PortfolioJsonData,
 } from './_lib/seedDefaults.js';
 import { clearOgMetaCache } from './_lib/ogMeta.js';
+import {
+  isLinkKaryaItem,
+  mergePortfolioItems,
+  readKaryaLinksFromBackend,
+  saveKaryaLinksToBackend,
+} from './_lib/karyaLinkStore.js';
 
 function parsePortfolioTimestampMs(val: any): number {
   if (val === null || val === undefined || val === '') return 0;
@@ -231,15 +237,24 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
 
   try {
     if (method === 'GET') {
-      const { data } = await readJsonFromBlob<PortfolioJsonData>(
-        BLOB_PATHS.PORTFOLIO,
-        createInitialPortfolioSeed
+      const [{ data }, linkStore] = await Promise.all([
+        readJsonFromBlob<PortfolioJsonData>(
+          BLOB_PATHS.PORTFOLIO,
+          createInitialPortfolioSeed
+        ),
+        readKaryaLinksFromBackend(),
+      ]);
+      const combined = mergePortfolioItems(
+        Array.isArray(data?.items) ? data.items : [],
+        linkStore.items
       );
       const rawItems = sortPortfolioNewestFirst(
-        (Array.isArray(data?.items) ? data.items : []).map((item: any) =>
-          normalizeProjectRecord(item, item, false)
-        )
+        combined.map((item: any) => normalizeProjectRecord(item, item, false))
       );
+      const combinedUpdatedAt =
+        linkStore.updatedAt && (!data?.updatedAt || linkStore.updatedAt > data.updatedAt)
+          ? linkStore.updatedAt
+          : data?.updatedAt;
       const includeArchived = getQueryParam(req, 'includeArchived') === 'true';
       const targetId = getQueryParam(req, 'id');
 
@@ -249,7 +264,7 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
           sendJson(res, 404, { error: `Karya dengan ID "${targetId}" tidak ditemukan.` });
           return;
         }
-        sendJson(res, 200, { item: found, updatedAt: data.updatedAt, version: data.version || 1 });
+        sendJson(res, 200, { item: found, updatedAt: combinedUpdatedAt, version: data.version || 1 });
         return;
       }
 
@@ -260,7 +275,7 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
       sendJson(res, 200, {
         items: filtered,
         totalCount: rawItems.length,
-        updatedAt: data.updatedAt,
+        updatedAt: combinedUpdatedAt,
         version: data.version || 1,
       });
       return;
@@ -287,29 +302,34 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
           if (!orderMap.has(id)) orderMap.set(id, idx);
         });
 
+        const nowMs = Date.now();
+        let fallbackIdx = orderMap.size;
+        const applyOrderUpdate = (item: any) => {
+          const idStr = String(item?.id || '').trim();
+          if (item?.isArchived === true) return item;
+          if (isReset) {
+            const { orderIndex: _dropOrder, ...rest } = item;
+            return { ...rest, updatedAt: nowMs };
+          }
+          const assignedIdx = orderMap.has(idStr) ? orderMap.get(idStr)! : fallbackIdx++;
+          return {
+            ...item,
+            orderIndex: assignedIdx,
+            updatedAt: nowMs,
+          };
+        };
+
+        const linkStore = await readKaryaLinksFromBackend();
+        const updatedLinkItems = linkStore.items.map(applyOrderUpdate);
+        if (linkStore.items.length > 0) {
+          await saveKaryaLinksToBackend(sortPortfolioNewestFirst(updatedLinkItems), linkStore.version);
+        }
+
         const { data, etag } = await mutateJsonInBlob<PortfolioJsonData>(
           BLOB_PATHS.PORTFOLIO,
           (current) => {
             const existingItems = Array.isArray(current.items) ? current.items : [];
-            const nowMs = Date.now();
-            let fallbackIdx = orderMap.size;
-
-            const updatedItems = existingItems.map((item: any) => {
-              const idStr = String(item?.id || '').trim();
-              if (item?.isArchived === true) return item;
-
-              if (isReset) {
-                const { orderIndex: _dropOrder, ...rest } = item;
-                return { ...rest, updatedAt: nowMs };
-              }
-
-              const assignedIdx = orderMap.has(idStr) ? orderMap.get(idStr)! : fallbackIdx++;
-              return {
-                ...item,
-                orderIndex: assignedIdx,
-                updatedAt: nowMs,
-              };
-            });
+            const updatedItems = existingItems.map(applyOrderUpdate);
 
             return {
               items: sortPortfolioNewestFirst(updatedItems),
@@ -320,10 +340,11 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
           createInitialPortfolioSeed,
           3
         );
+        const mergedAll = mergePortfolioItems(data.items, updatedLinkItems);
         clearOgMetaCache();
         sendJson(res, 200, {
           success: true,
-          items: sortPortfolioNewestFirst(data.items.filter((p: any) => p.isArchived !== true)),
+          items: sortPortfolioNewestFirst(mergedAll.filter((p: any) => p.isArchived !== true)),
           updatedAt: data.updatedAt,
           version: data.version,
           etag,
@@ -337,6 +358,11 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
             ? Number(body.expectedVersion)
             : undefined;
 
+        const normalizedList = body.items.map((item: any) => normalizeProjectRecord(item));
+        const nextLinkItems = normalizedList.filter((item: any) => isLinkKaryaItem(item));
+        const nextBlobItems = normalizedList.filter((item: any) => !isLinkKaryaItem(item));
+
+        const linkStore = await readKaryaLinksFromBackend();
         const { data, etag } = await mutateJsonInBlob<PortfolioJsonData>(
           BLOB_PATHS.PORTFOLIO,
           (current, ctx) => {
@@ -354,7 +380,7 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
               );
             }
             return {
-              items: sortPortfolioNewestFirst(body.items.map((item: any) => normalizeProjectRecord(item))),
+              items: sortPortfolioNewestFirst(nextBlobItems),
               updatedAt: new Date().toISOString(),
               version: currentVersion + 1,
             };
@@ -362,10 +388,13 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
           createInitialPortfolioSeed,
           3
         );
+        await saveKaryaLinksToBackend(sortPortfolioNewestFirst(nextLinkItems), linkStore.version);
+
+        const mergedAll = mergePortfolioItems(data.items, nextLinkItems);
         clearOgMetaCache();
         sendJson(res, 200, {
           success: true,
-          items: sortPortfolioNewestFirst(data.items.filter((p: any) => p.isArchived !== true)),
+          items: sortPortfolioNewestFirst(mergedAll.filter((p: any) => p.isArchived !== true)),
           updatedAt: data.updatedAt,
           version: data.version,
           etag,
@@ -386,12 +415,72 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
           : undefined;
       const { baseUpdatedAt: _dropBase, expectedVersion: _dropVer, ...incoming } = rawIncoming;
 
+      const targetId = String(incoming.id ?? Date.now()).trim();
+      const previewNormalized = normalizeProjectRecord({ ...incoming, id: targetId });
+
+      // Store link-based Karya items (e.g. Undangan Digital) strictly in website backend, NOT Vercel Blob.
+      if (isLinkKaryaItem(previewNormalized)) {
+        const [linkStore, blobSnapshot] = await Promise.all([
+          readKaryaLinksFromBackend(),
+          readJsonFromBlob<PortfolioJsonData>(BLOB_PATHS.PORTFOLIO, createInitialPortfolioSeed),
+        ]);
+        const nextLinkItems = [...linkStore.items];
+        const linkIdx = nextLinkItems.findIndex((p: any) => String(p?.id) === targetId);
+        const legacyBlobItem = Array.isArray(blobSnapshot.data?.items)
+          ? blobSnapshot.data.items.find((p: any) => String(p?.id) === targetId)
+          : undefined;
+        const existingItem = linkIdx >= 0 ? nextLinkItems[linkIdx] : legacyBlobItem;
+
+        if (existingItem && baseUpdatedAt !== undefined) {
+          const existingUpdatedAt = Number(existingItem?.updatedAt || 0);
+          if (existingUpdatedAt > baseUpdatedAt) {
+            throw new BlobStoreError(
+              'Konflik penyimpanan: Karya ini baru saja diperbarui oleh sesi lain sejak terakhir Anda membukanya. Muat ulang data terbaru sebelum menyimpan ulang.',
+              409,
+              'PORTFOLIO_EDIT_CONFLICT'
+            );
+          }
+        }
+
+        const savedItem = normalizeProjectRecord({ ...incoming, id: targetId }, existingItem);
+        if (linkIdx >= 0) {
+          nextLinkItems[linkIdx] = savedItem;
+        } else {
+          nextLinkItems.unshift(savedItem);
+        }
+
+        const sortedLinks = sortPortfolioNewestFirst(nextLinkItems);
+        const savedResult = await saveKaryaLinksToBackend(sortedLinks, linkStore.version);
+        if (!savedResult.ok && savedResult.skippedTooLarge) {
+          sendJson(res, 413, {
+            error: 'Data link karya di backend sudah mencapai batas kapasitas penyimpanan.',
+            code: 'BACKEND_CAPACITY_EXCEEDED',
+          });
+          return;
+        }
+
+        const mergedAll = mergePortfolioItems(
+          Array.isArray(blobSnapshot.data?.items) ? blobSnapshot.data.items : [],
+          sortedLinks
+        );
+        clearOgMetaCache();
+        sendJson(res, 200, {
+          success: true,
+          storage: 'backend',
+          persistedToCloud: savedResult.firestoreSynced,
+          item: savedItem,
+          items: sortPortfolioNewestFirst(mergedAll.filter((p: any) => p.isArchived !== true)),
+          updatedAt: savedResult.envelope.updatedAt,
+          version: (blobSnapshot.data?.version || 1) + savedResult.envelope.version,
+        });
+        return;
+      }
+
       let savedItem: any = null;
       const { data, etag } = await mutateJsonInBlob<PortfolioJsonData>(
         BLOB_PATHS.PORTFOLIO,
         (current, ctx) => {
           const items = Array.isArray(current.items) ? [...current.items] : [];
-          const targetId = String(incoming.id ?? Date.now()).trim();
           const idx = items.findIndex((p: any) => String(p?.id) === targetId);
 
           if (idx >= 0 && baseUpdatedAt !== undefined) {
@@ -427,11 +516,13 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
         3
       );
 
+      const linkStore = await readKaryaLinksFromBackend();
+      const mergedAll = mergePortfolioItems(data.items, linkStore.items);
       clearOgMetaCache();
       sendJson(res, 200, {
         success: true,
         item: savedItem,
-        items: sortPortfolioNewestFirst(data.items.filter((p: any) => p.isArchived !== true)),
+        items: sortPortfolioNewestFirst(mergedAll.filter((p: any) => p.isArchived !== true)),
         updatedAt: data.updatedAt,
         version: data.version,
         etag,
@@ -450,58 +541,86 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
       }
 
       const idSet = new Set(bulkIds || [String(singleId)]);
-      let matched = 0;
+      const applyPatchToItem = (item: any) => {
+        const nextW =
+          updates?.imageWidth !== undefined && Number.isFinite(Number(updates.imageWidth)) && Number(updates.imageWidth) > 0
+            ? Math.round(Number(updates.imageWidth))
+            : undefined;
+        const nextH =
+          updates?.imageHeight !== undefined && Number.isFinite(Number(updates.imageHeight)) && Number(updates.imageHeight) > 0
+            ? Math.round(Number(updates.imageHeight))
+            : undefined;
+        return {
+          ...item,
+          ...(updates?.draft !== undefined ? { draft: Boolean(updates.draft) } : {}),
+          ...(updates?.isArchived !== undefined ? { isArchived: Boolean(updates.isArchived) } : {}),
+          ...(updates?.archiveFolderId !== undefined
+            ? { archiveFolderId: updates.archiveFolderId }
+            : {}),
+          ...(nextW ? { imageWidth: nextW } : {}),
+          ...(nextH ? { imageHeight: nextH } : {}),
+          ...(nextW && nextH ? { aspectRatio: `${nextW} / ${nextH}` } : {}),
+          ...(updates?.aspectRatio && typeof updates.aspectRatio === 'string' && !(nextW && nextH)
+            ? { aspectRatio: updates.aspectRatio.trim() }
+            : {}),
+          updatedAt: Date.now(),
+        };
+      };
 
-      const { data } = await mutateJsonInBlob<PortfolioJsonData>(
+      const linkStore = await readKaryaLinksFromBackend();
+      let matchedLinks = 0;
+      const updatedLinkItems = linkStore.items.map((item: any) => {
+        if (!idSet.has(String(item?.id))) return item;
+        matchedLinks++;
+        return applyPatchToItem(item);
+      });
+      if (matchedLinks > 0) {
+        await saveKaryaLinksToBackend(updatedLinkItems, linkStore.version);
+      }
+
+      let matchedBlob = 0;
+      const blobSnapshot = await readJsonFromBlob<PortfolioJsonData>(
         BLOB_PATHS.PORTFOLIO,
-        (current) => {
-          const items = (Array.isArray(current.items) ? current.items : []).map((item: any) => {
-            if (!idSet.has(String(item?.id))) return item;
-            matched++;
-            const nextW =
-              updates?.imageWidth !== undefined && Number.isFinite(Number(updates.imageWidth)) && Number(updates.imageWidth) > 0
-                ? Math.round(Number(updates.imageWidth))
-                : undefined;
-            const nextH =
-              updates?.imageHeight !== undefined && Number.isFinite(Number(updates.imageHeight)) && Number(updates.imageHeight) > 0
-                ? Math.round(Number(updates.imageHeight))
-                : undefined;
-            return {
-              ...item,
-              ...(updates?.draft !== undefined ? { draft: Boolean(updates.draft) } : {}),
-              ...(updates?.isArchived !== undefined ? { isArchived: Boolean(updates.isArchived) } : {}),
-              ...(updates?.archiveFolderId !== undefined
-                ? { archiveFolderId: updates.archiveFolderId }
-                : {}),
-              ...(nextW ? { imageWidth: nextW } : {}),
-              ...(nextH ? { imageHeight: nextH } : {}),
-              ...(nextW && nextH ? { aspectRatio: `${nextW} / ${nextH}` } : {}),
-              ...(updates?.aspectRatio && typeof updates.aspectRatio === 'string' && !(nextW && nextH)
-                ? { aspectRatio: updates.aspectRatio.trim() }
-                : {}),
-              updatedAt: Date.now(),
-            };
-          });
-          if (matched === 0) {
-            throw new BlobStoreError('Karya tidak ditemukan di Vercel Blob.', 404, 'NOT_FOUND');
-          }
-          return {
-            items,
-            updatedAt: new Date().toISOString(),
-            version: (current.version || 1) + 1,
-          };
-        },
-        createInitialPortfolioSeed,
-        3
+        createInitialPortfolioSeed
+      );
+      const blobHasMatch = (Array.isArray(blobSnapshot.data?.items) ? blobSnapshot.data.items : []).some(
+        (item: any) => idSet.has(String(item?.id))
       );
 
+      let finalBlobData = blobSnapshot.data;
+      if (blobHasMatch) {
+        const mutated = await mutateJsonInBlob<PortfolioJsonData>(
+          BLOB_PATHS.PORTFOLIO,
+          (current) => {
+            const items = (Array.isArray(current.items) ? current.items : []).map((item: any) => {
+              if (!idSet.has(String(item?.id))) return item;
+              matchedBlob++;
+              return applyPatchToItem(item);
+            });
+            return {
+              items,
+              updatedAt: new Date().toISOString(),
+              version: (current.version || 1) + 1,
+            };
+          },
+          createInitialPortfolioSeed,
+          3
+        );
+        finalBlobData = mutated.data;
+      }
+
+      if (matchedLinks === 0 && matchedBlob === 0) {
+        throw new BlobStoreError('Karya tidak ditemukan di backend maupun penyimpanan gambar.', 404, 'NOT_FOUND');
+      }
+
+      const mergedAll = mergePortfolioItems(finalBlobData.items, updatedLinkItems);
       clearOgMetaCache();
       sendJson(res, 200, {
         success: true,
-        items: sortPortfolioNewestFirst(data.items.filter((p: any) => p.isArchived !== true)),
-        allItems: sortPortfolioNewestFirst(data.items),
-        updatedAt: data.updatedAt,
-        version: data.version,
+        items: sortPortfolioNewestFirst(mergedAll.filter((p: any) => p.isArchived !== true)),
+        allItems: sortPortfolioNewestFirst(mergedAll),
+        updatedAt: new Date().toISOString(),
+        version: finalBlobData.version,
       });
       return;
     }
@@ -517,28 +636,49 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
 
       const idSet = new Set(bulkIds || [String(singleId)]);
 
-      const { data } = await mutateJsonInBlob<PortfolioJsonData>(
+      const linkStore = await readKaryaLinksFromBackend();
+      const remainingLinkItems = linkStore.items.filter(
+        (item: any) => !idSet.has(String(item?.id))
+      );
+      if (remainingLinkItems.length !== linkStore.items.length) {
+        await saveKaryaLinksToBackend(remainingLinkItems, linkStore.version);
+      }
+
+      const blobSnapshot = await readJsonFromBlob<PortfolioJsonData>(
         BLOB_PATHS.PORTFOLIO,
-        (current) => {
-          const items = (Array.isArray(current.items) ? current.items : []).filter(
-            (item: any) => !idSet.has(String(item?.id))
-          );
-          return {
-            items,
-            updatedAt: new Date().toISOString(),
-            version: (current.version || 1) + 1,
-          };
-        },
-        createInitialPortfolioSeed,
-        3
+        createInitialPortfolioSeed
+      );
+      const blobHasMatch = (Array.isArray(blobSnapshot.data?.items) ? blobSnapshot.data.items : []).some(
+        (item: any) => idSet.has(String(item?.id))
       );
 
+      let finalBlobData = blobSnapshot.data;
+      if (blobHasMatch) {
+        const mutated = await mutateJsonInBlob<PortfolioJsonData>(
+          BLOB_PATHS.PORTFOLIO,
+          (current) => {
+            const items = (Array.isArray(current.items) ? current.items : []).filter(
+              (item: any) => !idSet.has(String(item?.id))
+            );
+            return {
+              items,
+              updatedAt: new Date().toISOString(),
+              version: (current.version || 1) + 1,
+            };
+          },
+          createInitialPortfolioSeed,
+          3
+        );
+        finalBlobData = mutated.data;
+      }
+
+      const mergedAll = mergePortfolioItems(finalBlobData.items, remainingLinkItems);
       clearOgMetaCache();
       sendJson(res, 200, {
         success: true,
-        items: sortPortfolioNewestFirst(data.items.filter((p: any) => p.isArchived !== true)),
-        updatedAt: data.updatedAt,
-        version: data.version,
+        items: sortPortfolioNewestFirst(mergedAll.filter((p: any) => p.isArchived !== true)),
+        updatedAt: new Date().toISOString(),
+        version: finalBlobData.version,
       });
       return;
     }

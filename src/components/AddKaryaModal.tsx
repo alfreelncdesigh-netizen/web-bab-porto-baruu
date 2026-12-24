@@ -449,6 +449,9 @@ export default function AddKaryaModal({
                     <span>{isFetchingPreview ? 'Mengambil...' : 'Ambil Thumbnail'}</span>
                   </button>
                 </div>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  Link disimpan langsung di backend website (bukan di Vercel Blob).
+                </p>
               </div>
             )}
 

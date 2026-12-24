@@ -16,6 +16,7 @@ import messagesHandler from './api/messages';
 import quickFilterHandler from './api/quick-filter';
 import mediaCacheHandler from './api/_lib/mediaCacheHandler';
 import ogImageHandler from './api/og-image';
+import ogHtmlHandler from './api/og-html';
 import extractHandler from './api/extract';
 import secretLockHandler from './api/_lib/secretLockHandler';
 import {
@@ -1317,6 +1318,11 @@ app.get('/og/hero/:version', (req: Request, res: Response): void => {
 app.get('/og/project/:id/:version', (req: Request, res: Response): void => {
   req.query = { ...(req.query || {}), project: req.params.id, v: req.params.version };
   void ogImageHandler(req as any, res);
+});
+
+app.get('/sitemap.xml', (req: Request, res: Response): void => {
+  req.query = { ...(req.query || {}), sitemap: '1' };
+  void ogHtmlHandler(req as any, res);
 });
 
 app.get('/api/settings', (_req: Request, res: Response): void => {

@@ -12,6 +12,7 @@ import {
   type PortfolioJsonData,
   type SiteSettingsJsonData,
 } from './seedDefaults.js';
+import { mergePortfolioItems, readKaryaLinksFromBackend } from './karyaLinkStore.js';
 
 export const DEFAULT_PUBLIC_ORIGIN = 'https://alfreelncdesign.vercel.app';
 export const DEFAULT_HERO_OG_IMAGE_PATH = '/og-image.jpg';
@@ -115,17 +116,25 @@ export async function getCachedPortfolioItems(): Promise<{
     return { items: cache.portfolio.items, updatedAt: cache.portfolio.updatedAt };
   }
 
-  const { data } = await readJsonFromBlob<PortfolioJsonData>(
-    BLOB_PATHS.PORTFOLIO,
-    createInitialPortfolioSeed
-  );
-  const items = Array.isArray(data?.items) ? data.items : [];
+  const [{ data }, linkStore] = await Promise.all([
+    readJsonFromBlob<PortfolioJsonData>(
+      BLOB_PATHS.PORTFOLIO,
+      createInitialPortfolioSeed
+    ),
+    readKaryaLinksFromBackend(),
+  ]);
+  const blobItems = Array.isArray(data?.items) ? data.items : [];
+  const items = mergePortfolioItems(blobItems, linkStore.items);
+  const updatedAt =
+    linkStore.updatedAt && (!data?.updatedAt || linkStore.updatedAt > data.updatedAt)
+      ? linkStore.updatedAt
+      : data?.updatedAt;
   cache.portfolio = {
     items,
-    updatedAt: data?.updatedAt,
+    updatedAt,
     expiresAt: now + SHORT_CACHE_TTL_MS,
   };
-  return { items, updatedAt: data?.updatedAt };
+  return { items, updatedAt };
 }
 
 export async function getCachedSiteSettings(): Promise<SiteSettingsJsonData> {
@@ -146,6 +155,14 @@ export async function getCachedSiteSettings(): Promise<SiteSettingsJsonData> {
   return data;
 }
 
+export function isPublicPortfolioItem(item: any): boolean {
+  if (!item || typeof item !== 'object') return false;
+  if (item.draft === true) return false;
+  if (item.isArchived === true) return false;
+  if (item.secretLock === true || item.isSecret === true || item.isPrivate === true) return false;
+  return true;
+}
+
 export function extractProjectIdFromRequest(req: ApiRequest): string | null {
   const fromQuery =
     getQueryParam(req, 'project') ||
@@ -163,6 +180,24 @@ export function extractProjectIdFromRequest(req: ApiRequest): string | null {
   ].filter((p): p is string => typeof p === 'string' && p.length > 0);
 
   for (const rawPath of candidatePaths) {
+    const undanganMatch = rawPath.match(/\/karya\/undangan\/([^/?#]+)/i);
+    if (undanganMatch?.[1] && !undanganMatch[1].startsWith(':')) {
+      try {
+        return decodeURIComponent(undanganMatch[1]);
+      } catch {
+        return undanganMatch[1];
+      }
+    }
+
+    const karyaMatch = rawPath.match(/\/karya\/([^/?#]+)/i);
+    if (karyaMatch?.[1] && karyaMatch[1].toLowerCase() !== 'undangan' && !karyaMatch[1].startsWith(':')) {
+      try {
+        return decodeURIComponent(karyaMatch[1]);
+      } catch {
+        return karyaMatch[1];
+      }
+    }
+
     const idx = rawPath.indexOf('/project/');
     if (idx !== -1) {
       const rest = rawPath.slice(idx + '/project/'.length);
@@ -220,16 +255,19 @@ export async function resolveProjectOgById(
 ): Promise<ResolvedProjectOg | null> {
   try {
     const { items } = await getCachedPortfolioItems();
-    const found = items.find((p: any) => String(p?.id) === String(projectId));
+    const found = items.find(
+      (p: any) => String(p?.id) === String(projectId) && isPublicPortfolioItem(p)
+    );
     if (!found) return null;
 
+    const candidateThumb = sanitizeStoredMediaUrl(found.thumbnailUrl);
     const candidatePrimary = sanitizeStoredMediaUrl(found.image);
     const candidateGallery = Array.isArray(found.images)
       ? found.images
           .map((u: unknown) => sanitizeStoredMediaUrl(u))
           .find((u: string) => u.length > 0) || ''
       : '';
-    const imageUrl = candidatePrimary || candidateGallery;
+    const imageUrl = candidatePrimary || candidateThumb || candidateGallery;
     const version = shortHash(
       `${found.id}|${imageUrl}|${found.updatedAt || ''}|${found.title || ''}`
     );
@@ -289,9 +327,6 @@ export async function buildOgMetadata(req: ApiRequest): Promise<OgPageMetadata> 
       const ogImageUrl = imageUrl
         ? `${origin}/og/project/${encodedId}/${version}.jpg`
         : `${origin}${DEFAULT_HERO_OG_IMAGE_PATH}`;
-      const scaledDims = imageUrl
-        ? computeScaledOgDimensions(project.imageWidth, project.imageHeight, 1200)
-        : { width: 1200, height: 630 };
 
       return {
         title,
@@ -299,9 +334,9 @@ export async function buildOgMetadata(req: ApiRequest): Promise<OgPageMetadata> 
         imageUrl: ogImageUrl,
         imageAlt: `${cleanProjectTitle} – Portofolio Desain Grafis Alfreelnc`,
         mimeType: 'image/jpeg',
-        width: scaledDims ? scaledDims.width : null,
-        height: scaledDims ? scaledDims.height : null,
-        pageUrl: `${origin}/project/${encodedId}`,
+        width: 1200,
+        height: 630,
+        pageUrl: `${origin}/karya/${encodedId}`,
         isProject: true,
       };
     }
@@ -396,6 +431,7 @@ export async function injectOgMetaIntoHtml(html: string, req: ApiRequest): Promi
   modified = upsertMetaTag(modified, 'name', 'title', meta.title);
   modified = upsertMetaTag(modified, 'name', 'description', meta.description);
 
+  modified = upsertMetaTag(modified, 'property', 'og:type', 'website');
   modified = upsertMetaTag(modified, 'property', 'og:title', meta.title, 'og-title');
   modified = upsertMetaTag(modified, 'property', 'og:description', meta.description, 'og-desc');
   modified = upsertMetaTag(modified, 'property', 'og:url', meta.pageUrl, 'og-url');
@@ -418,6 +454,7 @@ export async function injectOgMetaIntoHtml(html: string, req: ApiRequest): Promi
     modified = removeMetaTag(modified, 'property', 'og:image:height');
   }
 
+  modified = upsertMetaTag(modified, 'name', 'twitter:card', 'summary_large_image');
   modified = upsertMetaTag(modified, 'name', 'twitter:title', meta.title, 'twitter-title');
   modified = upsertMetaTag(
     modified,
@@ -439,4 +476,64 @@ export async function injectOgMetaIntoHtml(html: string, req: ApiRequest): Promi
   modified = upsertLinkTag(modified, 'image_src', meta.imageUrl, 'link-image-src');
 
   return modified;
+}
+
+function escapeXml(value: string): string {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function toIsoDate(raw: unknown): string {
+  if (!raw) return new Date().toISOString().slice(0, 10);
+  const parsed = new Date(raw as any);
+  if (Number.isNaN(parsed.getTime())) return new Date().toISOString().slice(0, 10);
+  return parsed.toISOString().slice(0, 10);
+}
+
+export async function buildSitemapXml(req: IncomingMessage): Promise<string> {
+  const origin = resolveSeoOrigin(req);
+  const { items, updatedAt } = await getCachedPortfolioItems();
+  const publicItems = items.filter((p) => isPublicPortfolioItem(p) && p?.id !== undefined && String(p.id).trim() !== '');
+  const siteLastMod = toIsoDate(updatedAt);
+
+  const staticPaths = [
+    { loc: `${origin}/`, lastmod: siteLastMod, priority: '1.0', changefreq: 'weekly' },
+    { loc: `${origin}/#portfolio`, lastmod: siteLastMod, priority: '0.9', changefreq: 'weekly' },
+    { loc: `${origin}/#about`, lastmod: siteLastMod, priority: '0.7', changefreq: 'monthly' },
+    { loc: `${origin}/#experience`, lastmod: siteLastMod, priority: '0.7', changefreq: 'monthly' },
+    { loc: `${origin}/#store`, lastmod: siteLastMod, priority: '0.8', changefreq: 'weekly' },
+    { loc: `${origin}/#insight`, lastmod: siteLastMod, priority: '0.7', changefreq: 'weekly' },
+    { loc: `${origin}/#contact`, lastmod: siteLastMod, priority: '0.6', changefreq: 'monthly' },
+  ];
+
+  const karyaUrls = publicItems.map((p) => {
+    const encodedId = encodeURIComponent(String(p.id));
+    return {
+      loc: `${origin}/karya/${encodedId}`,
+      lastmod: toIsoDate(p.updatedAt || p.createdAt || p.date || updatedAt),
+      priority: '0.8',
+      changefreq: 'monthly',
+    };
+  });
+
+  const entries = [...staticPaths, ...karyaUrls]
+    .map(
+      (u) => `  <url>
+    <loc>${escapeXml(u.loc)}</loc>
+    <lastmod>${escapeXml(u.lastmod)}</lastmod>
+    <changefreq>${escapeXml(u.changefreq)}</changefreq>
+    <priority>${escapeXml(u.priority)}</priority>
+  </url>`
+    )
+    .join('\n');
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${entries}
+</urlset>
+`;
 }

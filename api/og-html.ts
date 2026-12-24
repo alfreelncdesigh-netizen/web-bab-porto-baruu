@@ -1,8 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import type { ServerResponse } from 'http';
-import { type ApiRequest, logSafeApiError } from './_lib/httpHelpers.js';
-import { injectOgMetaIntoHtml, resolveSeoOrigin } from './_lib/ogMeta.js';
+import { type ApiRequest, getQueryParam, logSafeApiError } from './_lib/httpHelpers.js';
+import { buildSitemapXml, injectOgMetaIntoHtml, resolveSeoOrigin } from './_lib/ogMeta.js';
 
 const GLOBAL_HTML_TEMPLATE_KEY = '__alfreelncOgHtmlTemplate_v1';
 
@@ -72,6 +72,23 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
   }
 
   try {
+    if (getQueryParam(req, 'sitemap') === '1') {
+      const xml = await buildSitemapXml(req);
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader(
+        'Cache-Control',
+        'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400'
+      );
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (method === 'HEAD') {
+        res.end();
+        return;
+      }
+      res.end(xml);
+      return;
+    }
+
     const rawHtml = await loadIndexHtmlTemplate(req);
     if (!rawHtml) {
       res.statusCode = 500;
