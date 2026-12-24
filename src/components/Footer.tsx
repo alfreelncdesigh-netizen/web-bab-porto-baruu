@@ -20,10 +20,7 @@ export default function Footer() {
   };
 
   return (
-    <footer className="bg-zinc-50/90 dark:bg-[#0c0c0d] py-10 md:py-14 relative z-10 overflow-hidden transition-colors">
-      {/* Thin blue-purple-green gradient light at bottom edge, fading smoothly upward */}
-      <span className="footer-bottom-fade-glow" aria-hidden="true" />
-      <span className="footer-bottom-horizon-glow" aria-hidden="true" />
+    <footer className="bg-zinc-50/70 dark:bg-[#0c0c0d] border-t border-zinc-200/70 dark:border-zinc-800/70 py-10 md:py-12 relative z-10 overflow-hidden transition-colors">
       <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-8 md:px-10 lg:px-14 xl:px-18 relative z-10">
         
         {/* Top Section: Balanced 12-Column Grid on Desktop */}
@@ -40,14 +37,9 @@ export default function Footer() {
               <BrandLogo className="h-9 sm:h-10" />
             </button>
 
-            <div className="text-xs text-zinc-600 dark:text-zinc-400 font-normal leading-[1.75] max-w-sm space-y-1.5">
-              <span className="block font-semibold text-zinc-800 dark:text-zinc-200">
-                {translateDynamic('Undang-Undang Perlindungan Hak Cipta')}
-              </span>
-              <p className="text-zinc-500 dark:text-zinc-400 text-left leading-[1.75]">
-                {translateDynamic('Seluruh konten, desain, dan materi pada situs ini dilindungi oleh UU No. 28 Tahun 2014 tentang Hak Cipta. Dilarang menjiplak, memperbanyak, atau mendistribusikan karya tanpa izin tertulis dari ALFREELNC.')}
-              </p>
-            </div>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed max-w-xs">
+              {translateDynamic('Seluruh karya dan materi dilindungi UU Hak Cipta (UU No. 28/2014).')}
+            </p>
           </div>
 
           {/* Column 2: Quick Links (3 cols on Desktop) */}
@@ -160,7 +152,7 @@ export default function Footer() {
                 href="https://wa.me/6282394549268"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-10 h-10 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 hover:-translate-y-0.5 shadow-2xs flex items-center justify-center transition-all active:scale-95"
+                className="w-11 h-11 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 flex items-center justify-center transition-colors active:scale-95"
                 title="WhatsApp (0823-9454-9268)"
                 aria-label="WhatsApp"
               >
@@ -177,7 +169,7 @@ export default function Footer() {
                 href="https://www.instagram.com/albianfreelnc_design?bqrl=aTBxOHRwZDNka3pv"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-10 h-10 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 hover:-translate-y-0.5 shadow-2xs flex items-center justify-center transition-all active:scale-95"
+                className="w-11 h-11 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 flex items-center justify-center transition-colors active:scale-95"
                 title="Instagram"
                 aria-label="Instagram"
               >
@@ -194,7 +186,7 @@ export default function Footer() {
                 href="https://www.threads.com/@albii_vr"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-10 h-10 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 hover:-translate-y-0.5 shadow-2xs flex items-center justify-center transition-all active:scale-95 text-zinc-950 dark:text-white"
+                className="w-11 h-11 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 flex items-center justify-center transition-colors active:scale-95 text-zinc-950 dark:text-white"
                 title="Threads (@albii_vr)"
                 aria-label="Threads"
               >
@@ -212,7 +204,7 @@ export default function Footer() {
 
               <a 
                 href="mailto:alfreelnc.desigh@gmail.com"
-                className="w-10 h-10 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 hover:-translate-y-0.5 shadow-2xs flex items-center justify-center transition-all active:scale-95"
+                className="w-11 h-11 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600 flex items-center justify-center transition-colors active:scale-95"
                 title="Email"
                 aria-label="Email"
               >

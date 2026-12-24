@@ -8,7 +8,6 @@ import Portfolio from './components/Portfolio';
 import Store from './components/Store';
 import Contact from './components/Contact';
 import Footer from './components/Footer';
-import RightEdgeScrollGlow from './components/RightEdgeScrollGlow';
 import Blog from './components/Blog';
 import SectionInsight from './components/SectionInsight';
 import Stats from './components/Stats';
@@ -23,6 +22,8 @@ import CreativeHubPage from './components/CreativeHubPage';
 import PrivacyPolicyPage from './components/PrivacyPolicyPage';
 import SetupOtpPage from './components/SetupOtpPage';
 import SetupPasswordHashPage from './components/SetupPasswordHashPage';
+import UndanganViewerPage from './components/UndanganViewerPage';
+import type { Project } from './types/project';
 const SecretLockVault = lazy(() => import('./components/SecretLockVault'));
 import { GlobalScreenshotWatermark } from './components/ArtworkWatermark';
 import CookieBanner from './components/CookieBanner';
@@ -50,20 +51,71 @@ const DynamicLabel = ({ text }: { text: string }) => {
   return <>{translateDynamic(text)}</>;
 };
 
-const BackHomeButton = ({ onClick }: { onClick: () => void }) => {
-  const { t } = useLanguage();
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#64748b] dark:text-zinc-400 hover:text-black dark:hover:text-white transition-all duration-200 group cursor-pointer active:-translate-x-[3px] hover:-translate-x-[3px] bg-transparent p-0 border-0 outline-none select-none"
-      aria-label={t('common.back_home')}
-    >
-      <ArrowLeft className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
-      <span>{t('common.back_home')}</span>
-    </button>
-  );
+const VIEW_LABELS: Record<string, string> = {
+  home: 'Beranda',
+  about: 'Tentang',
+  portfolio: 'Karya',
+  'undangan-viewer': 'Undangan',
+  video: 'Video',
+  'secret-lock': 'Secret Lock',
+  store: 'Order',
+  contact: 'Kontak',
+  blog: 'Insight',
+  insight: 'Insight',
+  cv: 'CV',
+  stats: 'Statistik',
+  experience: 'Pengalaman',
+  pantone: 'Pantone',
+  pinterest: 'Pinterest',
+  cosmos: 'Cosmos',
+  fonts: 'Google Fonts',
+  'creative-hub': 'Creative Hub',
+  'privacy-policy': 'Privasi',
 };
+
+const VIEW_PARENTS: Record<string, string> = {
+  'undangan-viewer': 'portfolio',
+  pantone: 'creative-hub',
+  pinterest: 'creative-hub',
+  cosmos: 'creative-hub',
+  fonts: 'creative-hub',
+  cv: 'about',
+};
+
+const NAV_SCROLL_KEY = 'app_view_scroll_map_v1';
+
+function readViewScrollMap(): Record<string, number> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = sessionStorage.getItem(NAV_SCROLL_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {}
+  return {};
+}
+
+function writeViewScrollPosition(viewKey: string, y: number): void {
+  if (typeof window === 'undefined' || !viewKey) return;
+  try {
+    const map = readViewScrollMap();
+    map[viewKey] = Math.max(0, Math.round(y));
+    sessionStorage.setItem(NAV_SCROLL_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+const SmartBackButton = ({ label, onClick }: { label: string; onClick: () => void }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className="inline-flex items-center gap-1.5 min-h-[44px] pr-3 text-[13px] font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white transition-colors duration-150 group cursor-pointer active:-translate-x-0.5 bg-transparent p-0 border-0 outline-none select-none"
+    aria-label={`Kembali ke ${label}`}
+  >
+    <ArrowLeft className="w-4 h-4 shrink-0 transition-transform duration-150 group-hover:-translate-x-0.5" />
+    <span>{label}</span>
+  </button>
+);
 
 const skeletonGradient = "animate-shimmer";
 const skeletonCard = "bg-white/80 dark:bg-zinc-900/60 border border-zinc-200/60 dark:border-zinc-800/60";
@@ -288,7 +340,14 @@ const isVideoLocation = (): boolean => {
   if (typeof window === 'undefined') return false;
   const cleanPath = window.location.pathname.replace(/\/+$/, '');
   const cleanHash = window.location.hash.replace('#', '').trim();
-  return cleanPath === '/video' || cleanPath === '/videos' || cleanHash === 'video' || cleanHash === 'videos';
+  return (
+    cleanPath === '/video' ||
+    cleanPath === '/videos' ||
+    cleanPath.startsWith('/video/') ||
+    cleanPath.startsWith('/videos/') ||
+    cleanHash === 'video' ||
+    cleanHash === 'videos'
+  );
 };
 
 const isSetupPasswordHashLocation = (): boolean => {
@@ -298,18 +357,32 @@ const isSetupPasswordHashLocation = (): boolean => {
   return cleanPath === '/setup-password-hash' || cleanHash === 'setup-password-hash';
 };
 
+const extractUndanganIdFromPath = (): string | null => {
+  if (typeof window === 'undefined') return null;
+  const match = window.location.pathname.match(/^\/karya\/undangan\/([^/?#]+)\/?$/i);
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+};
+
+const isUndanganLocation = (): boolean => Boolean(extractUndanganIdFromPath());
+
 const isSecretLockLocation = (): boolean => {
   if (typeof window === 'undefined') return false;
   return (window as any).__SECRET_LOCK_VIEW__ === true;
 };
 
 export default function App() {
-  const [view, setView] = useState<'home' | 'about' | 'portfolio' | 'video' | 'secret-lock' | 'store' | 'contact' | 'blog' | 'insight' | 'admin' | 'cv' | 'stats' | 'experience' | 'pantone' | 'pinterest' | 'cosmos' | 'fonts' | 'creative-hub' | 'privacy-policy' | 'setup-otp' | 'setup-password-hash'>(() =>
-    isSecretLockLocation() ? 'secret-lock' : isSetupPasswordHashLocation() ? 'setup-password-hash' : isSetupOtpLocation() ? 'setup-otp' : isPrivacyPolicyLocation() ? 'privacy-policy' : isVideoLocation() ? 'video' : 'home'
+  const [activeUndanganId, setActiveUndanganId] = useState<string | null>(() => extractUndanganIdFromPath());
+  const [view, setView] = useState<'home' | 'about' | 'portfolio' | 'undangan-viewer' | 'video' | 'secret-lock' | 'store' | 'contact' | 'blog' | 'insight' | 'admin' | 'cv' | 'stats' | 'experience' | 'pantone' | 'pinterest' | 'cosmos' | 'fonts' | 'creative-hub' | 'privacy-policy' | 'setup-otp' | 'setup-password-hash'>(() =>
+    isSecretLockLocation() ? 'secret-lock' : isSetupPasswordHashLocation() ? 'setup-password-hash' : isSetupOtpLocation() ? 'setup-otp' : isPrivacyPolicyLocation() ? 'privacy-policy' : isUndanganLocation() ? 'undangan-viewer' : isVideoLocation() ? 'video' : 'home'
   );
-  const [isAppLoading, setIsAppLoading] = useState<boolean>(() => !isSecretLockLocation() && !isSetupPasswordHashLocation() && !isPrivacyPolicyLocation() && !isSetupOtpLocation() && !isVideoLocation());
-  const [showIntro, setShowIntro] = useState<boolean>(() => !isSecretLockLocation() && !isSetupPasswordHashLocation() && !isPrivacyPolicyLocation() && !isSetupOtpLocation() && !isVideoLocation());
-  const [introThreeSecondsElapsed, setIntroThreeSecondsElapsed] = useState<boolean>(() => isSecretLockLocation() || isSetupPasswordHashLocation() || isPrivacyPolicyLocation() || isSetupOtpLocation() || isVideoLocation());
+  const [isAppLoading, setIsAppLoading] = useState<boolean>(() => !isSecretLockLocation() && !isSetupPasswordHashLocation() && !isPrivacyPolicyLocation() && !isSetupOtpLocation() && !isUndanganLocation() && !isVideoLocation());
+  const [showIntro, setShowIntro] = useState<boolean>(() => !isSecretLockLocation() && !isSetupPasswordHashLocation() && !isPrivacyPolicyLocation() && !isSetupOtpLocation() && !isUndanganLocation() && !isVideoLocation());
+  const [introThreeSecondsElapsed, setIntroThreeSecondsElapsed] = useState<boolean>(() => isSecretLockLocation() || isSetupPasswordHashLocation() || isPrivacyPolicyLocation() || isSetupOtpLocation() || isUndanganLocation() || isVideoLocation());
   const [awaitingCookieConsent, setAwaitingCookieConsent] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return !getStoredCookieConsent();
@@ -350,6 +423,25 @@ export default function App() {
     }
   });
   const sentinelRef = useRef<HTMLDivElement>(null);
+  const navStackRef = useRef<string[]>([]);
+  const pendingRestoreScrollRef = useRef<number | null>(null);
+  const viewRef = useRef<string>(view);
+  useEffect(() => {
+    viewRef.current = view;
+  }, [view]);
+
+  // Restore scroll smoothly after returning to a previously visited view
+  useEffect(() => {
+    if (pendingRestoreScrollRef.current === null) return;
+    const targetY = pendingRestoreScrollRef.current;
+    pendingRestoreScrollRef.current = null;
+    const raf1 = requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: targetY, behavior: 'auto' });
+      });
+    });
+    return () => cancelAnimationFrame(raf1);
+  }, [view]);
 
   useEffect(() => {
     const handleAdminAuthChanged = (e: any) => {
@@ -391,11 +483,98 @@ export default function App() {
     };
   }, [view, showIntro, isSecondHalfLoaded]);
 
+  const getFallbackParentView = useCallback((currentView: string): string => {
+    if (VIEW_PARENTS[currentView]) return VIEW_PARENTS[currentView];
+    return 'home';
+  }, []);
+
+  const getBackTargetInfo = useCallback((currentView: string): { targetView: string; label: string } => {
+    const stack = navStackRef.current;
+    if (stack.length > 0) {
+      const prev = stack[stack.length - 1];
+      if (prev && prev !== currentView && VIEW_LABELS[prev]) {
+        return { targetView: prev, label: VIEW_LABELS[prev] };
+      }
+    }
+    if (typeof window !== 'undefined') {
+      const histFrom = window.history.state?.fromView;
+      if (typeof histFrom === 'string' && histFrom !== currentView && VIEW_LABELS[histFrom]) {
+        return { targetView: histFrom, label: VIEW_LABELS[histFrom] };
+      }
+    }
+    const parent = getFallbackParentView(currentView);
+    return { targetView: parent, label: VIEW_LABELS[parent] || 'Beranda' };
+  }, [getFallbackParentView]);
+
+  const handleSmartBack = useCallback(() => {
+    const currentView = viewRef.current;
+    if (typeof window !== 'undefined' && window.history.state?.fromView && window.history.length > 1) {
+      const targetView = String(window.history.state.fromView);
+      const scrollMap = readViewScrollMap();
+      pendingRestoreScrollRef.current = scrollMap[targetView] ?? 0;
+      if (navStackRef.current.length > 0 && navStackRef.current[navStackRef.current.length - 1] === targetView) {
+        navStackRef.current.pop();
+      }
+      window.history.back();
+      return;
+    }
+
+    const info = getBackTargetInfo(currentView);
+    if (navStackRef.current.length > 0 && navStackRef.current[navStackRef.current.length - 1] === info.targetView) {
+      navStackRef.current.pop();
+    }
+    const scrollMap = readViewScrollMap();
+    pendingRestoreScrollRef.current = scrollMap[info.targetView] ?? 0;
+    setActiveUndanganId(null);
+    setIsSecondHalfLoaded(true);
+    setView(info.targetView as any);
+    if (typeof window !== 'undefined' && window.history?.pushState) {
+      const pathMap: Record<string, string> = {
+        home: '/',
+        portfolio: '/#portfolio',
+        video: '/video',
+        'privacy-policy': '/privacy-policy',
+      };
+      const targetUrl = pathMap[info.targetView] || `/#${info.targetView}`;
+      try {
+        window.history.replaceState({ view: info.targetView }, '', targetUrl);
+      } catch {}
+    }
+  }, [getBackTargetInfo]);
+
+  const handleOpenInvitation = useCallback((project: Project) => {
+    const id = String(project.id);
+    const originView = viewRef.current;
+    if (typeof window !== 'undefined') {
+      writeViewScrollPosition(originView, window.scrollY);
+    }
+    navStackRef.current = [...navStackRef.current.slice(-15), originView];
+    setIsSecondHalfLoaded(true);
+    setActiveUndanganId(id);
+    setView('undangan-viewer');
+    if (typeof window !== 'undefined' && window.history?.pushState) {
+      try {
+        window.history.pushState(
+          { view: 'undangan-viewer', undanganId: id, fromView: originView },
+          '',
+          `/karya/undangan/${encodeURIComponent(id)}`
+        );
+      } catch {}
+    }
+    window.scrollTo(0, 0);
+  }, []);
+
+  const handleBackFromInvitation = useCallback(() => {
+    handleSmartBack();
+  }, [handleSmartBack]);
+
   const handleSetView = (newView: any) => {
     // Saat sedang berada di dalam Mode Admin (terautentikasi), tetap kunci di halaman admin sampai klik "Keluar dari Admin"
     if (isLockedInAdminRef.current && newView !== 'admin') {
       return;
     }
+    const currentView = viewRef.current;
+    if (newView === currentView) return;
     // Sisa konten otomatis dimuat penuh saat beralih menu
     setIsSecondHalfLoaded(true);
     const event = new CustomEvent('requestChangeView', { 
@@ -404,23 +583,37 @@ export default function App() {
     });
     const allowed = window.dispatchEvent(event);
     if (allowed) {
-      if (typeof window !== 'undefined' && window.history?.pushState) {
-        const currentCleanPath = window.location.pathname.replace(/\/+$/, '');
-        if (newView === 'privacy-policy' && currentCleanPath !== '/privacy-policy') {
-          window.history.pushState({ view: 'privacy-policy' }, '', '/privacy-policy');
-        } else if (newView === 'setup-otp' && currentCleanPath !== '/setup-otp') {
-          window.history.pushState({ view: 'setup-otp' }, '', '/setup-otp');
-        } else if (newView === 'video' && currentCleanPath !== '/video') {
-          window.history.pushState({ view: 'video' }, '', '/video');
-        } else if (
-          newView !== 'privacy-policy' &&
-          newView !== 'setup-otp' &&
-          newView !== 'video' &&
-          (currentCleanPath === '/privacy-policy' || currentCleanPath === '/setup-otp' || currentCleanPath === '/video' || currentCleanPath === '/videos')
-        ) {
-          window.history.pushState({ view: newView }, '', '/');
-        }
+      if (typeof window !== 'undefined') {
+        writeViewScrollPosition(currentView, window.scrollY);
       }
+      if (newView === 'home') {
+        navStackRef.current = [];
+      } else if (currentView && currentView !== 'admin' && currentView !== 'setup-otp' && currentView !== 'setup-password-hash') {
+        navStackRef.current = [...navStackRef.current.slice(-15), currentView];
+      }
+      if (typeof window !== 'undefined' && window.history?.pushState) {
+        const targetPath =
+          newView === 'privacy-policy'
+            ? '/privacy-policy'
+            : newView === 'setup-otp'
+            ? '/setup-otp'
+            : newView === 'video'
+            ? '/video'
+            : newView === 'home'
+            ? '/'
+            : `/#${newView}`;
+        try {
+          window.history.pushState(
+            { view: newView, fromView: currentView },
+            '',
+            targetPath
+          );
+        } catch {}
+      }
+      if (newView !== 'undangan-viewer') {
+        setActiveUndanganId(null);
+      }
+      pendingRestoreScrollRef.current = null;
       setView(newView);
       window.scrollTo(0, 0);
     }
@@ -466,14 +659,41 @@ export default function App() {
         return;
       }
 
+      const undanganId = extractUndanganIdFromPath();
+      if (undanganId) {
+        setIsSecondHalfLoaded(true);
+        setShowIntro(false);
+        setIsAppLoading(false);
+        setActiveUndanganId(undanganId);
+        setView('undangan-viewer');
+        return;
+      }
+
       const rawHash = window.location.hash.replace('#', '').trim();
       const validViews = ['about', 'portfolio', 'video', 'store', 'contact', 'blog', 'insight', 'admin', 'cv', 'stats', 'experience', 'pantone', 'pinterest', 'cosmos', 'fonts', 'creative-hub', 'privacy-policy', 'setup-otp'];
-      if (validViews.includes(rawHash)) {
-        setIsSecondHalfLoaded(true);
-        setView(rawHash as any);
-      } else if (e?.type === 'popstate') {
+      if (e?.type === 'popstate') {
         const popState = (e as PopStateEvent).state;
-        setView((popState?.view && validViews.includes(popState.view) ? popState.view : 'home') as any);
+        const targetView =
+          popState?.view && validViews.includes(popState.view)
+            ? popState.view
+            : validViews.includes(rawHash)
+            ? rawHash
+            : 'home';
+        const scrollMap = readViewScrollMap();
+        pendingRestoreScrollRef.current = scrollMap[targetView] ?? 0;
+        if (
+          navStackRef.current.length > 0 &&
+          navStackRef.current[navStackRef.current.length - 1] === targetView
+        ) {
+          navStackRef.current.pop();
+        }
+        setActiveUndanganId(null);
+        setIsSecondHalfLoaded(true);
+        setView(targetView as any);
+      } else if (validViews.includes(rawHash)) {
+        setIsSecondHalfLoaded(true);
+        setActiveUndanganId(null);
+        setView(rawHash as any);
       }
     };
 
@@ -856,28 +1076,30 @@ export default function App() {
             : 'opacity-100 pointer-events-auto'
         }`}
       >
-        <RightEdgeScrollGlow />
         <GlobalScreenshotWatermark />
-        {view !== 'setup-otp' && view !== 'setup-password-hash' && view !== 'video' && view !== 'secret-lock' && <Header currentView={view} setView={handleSetView} />}
-        {view !== 'video' && view !== 'secret-lock' && view !== 'setup-password-hash' && <BackToTop />}
-        {!isLockedInAdmin && view !== 'setup-otp' && view !== 'setup-password-hash' && view !== 'video' && view !== 'secret-lock' && (
+        {view !== 'setup-otp' && view !== 'setup-password-hash' && view !== 'secret-lock' && <Header currentView={view} setView={handleSetView} />}
+        {view !== 'secret-lock' && view !== 'setup-password-hash' && view !== 'undangan-viewer' && <BackToTop />}
+        {!isLockedInAdmin && view !== 'setup-otp' && view !== 'setup-password-hash' && view !== 'video' && view !== 'secret-lock' && view !== 'undangan-viewer' && (
           <PromoPosterWidget currentView={view} onNavigateToStore={() => handleSetView('store')} />
         )}
         
         <main
           className={`relative ${
-            view === 'setup-otp' || view === 'setup-password-hash' || view === 'video' || view === 'secret-lock'
+            view === 'setup-otp' || view === 'setup-password-hash' || view === 'secret-lock'
               ? ''
-              : view === 'creative-hub'
+              : view === 'creative-hub' || view === 'undangan-viewer'
               ? 'pt-[70px] sm:pt-[78px] md:pt-[84px]'
               : view !== 'home'
               ? 'pt-20 sm:pt-24 md:pt-28'
               : ''
           }`}
         >
-          {view !== 'home' && view !== 'admin' && view !== 'creative-hub' && view !== 'setup-otp' && view !== 'setup-password-hash' && view !== 'video' && view !== 'secret-lock' && (
-            <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-8 md:px-10 lg:px-14 xl:px-18 pt-1 sm:pt-2 pb-2">
-              <BackHomeButton onClick={() => handleSetView('home')} />
+          {view !== 'home' && view !== 'admin' && view !== 'undangan-viewer' && view !== 'setup-otp' && view !== 'setup-password-hash' && view !== 'secret-lock' && (
+            <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-8 md:px-10 lg:px-14 xl:px-18 pt-1 pb-2">
+              <SmartBackButton
+                label={getBackTargetInfo(view).label}
+                onClick={handleSmartBack}
+              />
             </div>
           )}
 
@@ -932,20 +1154,12 @@ export default function App() {
                   <Portfolio 
                     isSecondHalfLoaded={isSecondHalfLoaded} 
                     onExpandRemaining={() => setIsSecondHalfLoaded(true)} 
+                    onOpenInvitation={handleOpenInvitation}
                   />
 
-                  {/* Pembatas & Indikator Sentinel 50% Konten (Sebelum scroll / beralih menu) */}
+                  {/* Auto-load sentinel untuk bagian bawah beranda */}
                   {!isSecondHalfLoaded && (
-                    <div ref={sentinelRef} className="w-full py-6 sm:py-8 px-4 flex flex-col items-center justify-center text-center">
-                      <button
-                        type="button"
-                        onClick={() => setIsSecondHalfLoaded(true)}
-                        className="group inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800/80 text-xs font-semibold text-zinc-700 dark:text-zinc-200 cursor-pointer hover:border-black dark:hover:border-white transition-all active:scale-95"
-                      >
-                        <span><DynamicLabel text="Muat Statistik, Pengalaman & Kontak" /></span>
-                        <ArrowLeft className="w-3.5 h-3.5 -rotate-90 group-hover:translate-y-0.5 transition-transform" />
-                      </button>
-                    </div>
+                    <div ref={sentinelRef} className="w-full h-12" aria-hidden="true" />
                   )}
 
                   {/* ========================================================
@@ -984,7 +1198,17 @@ export default function App() {
 
             {view === 'portfolio' && (
               <motion.div key="portfolio" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}>
-                <div className="min-h-screen"><Portfolio isSecondHalfLoaded={true} /></div>
+                <div className="min-h-screen"><Portfolio isSecondHalfLoaded={true} onOpenInvitation={handleOpenInvitation} /></div>
+              </motion.div>
+            )}
+
+            {view === 'undangan-viewer' && activeUndanganId && (
+              <motion.div key={`undangan-${activeUndanganId}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}>
+                <UndanganViewerPage
+                  invitationId={activeUndanganId}
+                  backLabel={getBackTargetInfo('undangan-viewer').label}
+                  onBack={handleBackFromInvitation}
+                />
               </motion.div>
             )}
 
@@ -1012,15 +1236,15 @@ export default function App() {
             )}
 
             {view === 'video' && (
-              <motion.div key="video" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12, ease: [0.25, 1, 0.5, 1] }}>
+              <motion.div key="video" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.15, ease: [0.25, 1, 0.5, 1] }}>
                 <Suspense
                   fallback={
-                    <div className="fixed inset-0 z-[200000] bg-black flex items-center justify-center">
-                      <div className="w-7 h-7 rounded-full border-2 border-zinc-700 border-t-white animate-spin" />
+                    <div className="w-full min-h-[calc(100dvh-200px)] flex items-center justify-center">
+                      <div className="w-7 h-7 rounded-full border-2 border-zinc-300 dark:border-zinc-700 border-t-zinc-900 dark:border-t-white animate-spin" />
                     </div>
                   }
                 >
-                  <SecretLockVault publicMode onExit={() => handleSetView('home')} />
+                  <SecretLockVault publicMode onExit={handleSmartBack} />
                 </Suspense>
               </motion.div>
             )}
@@ -1197,7 +1421,7 @@ export default function App() {
           </AnimatePresence>
         </main>
         
-        {!isLockedInAdmin && view !== 'video' && view !== 'secret-lock' && view !== 'setup-password-hash' && <Footer />}
+        {!isLockedInAdmin && view !== 'secret-lock' && view !== 'setup-password-hash' && view !== 'undangan-viewer' && <Footer />}
         <OfflineIndicator />
       </div>
       </LanguageProvider>

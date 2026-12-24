@@ -2263,18 +2263,47 @@ async function resolveGenericUrl(parsedUrl: URL): Promise<SocialPreviewResult> {
 
   const html = await readResponseTextLimited(res.response);
   const meta = extractMetaContents(html);
-  const rawImgs = [...meta.ogImages, ...meta.twitterImages]
-    .map((u) => {
-      try {
-        return new URL(u, res.finalUrl).toString();
-      } catch {
-        return u;
-      }
-    })
-    .map((u) => toResolvedImage(u))
-    .filter((x): x is ResolvedSocialImage => Boolean(x));
 
-  const images = dedupeImages(rawImgs);
+  const resolveCandidates = (list: string[]): ResolvedSocialImage[] =>
+    list
+      .map((u) => {
+        try {
+          return new URL(u, res.finalUrl).toString();
+        } catch {
+          return u;
+        }
+      })
+      .map((u) => toResolvedImage(u))
+      .filter((x): x is ResolvedSocialImage => Boolean(x));
+
+  // Priority order: 1. og:image -> 2. twitter:image -> 3. apple-touch-icon / favicon
+  let images = dedupeImages(resolveCandidates([...meta.ogImages, ...meta.twitterImages]));
+
+  if (images.length === 0) {
+    const touchIcons: string[] = [];
+    const regularIcons: string[] = [];
+    const linkRegex = /<link\s+[^>]*>/gi;
+    let linkMatch: RegExpExecArray | null;
+    while ((linkMatch = linkRegex.exec(html)) !== null) {
+      const tag = linkMatch[0];
+      const relMatch = tag.match(/rel\s*=\s*["']([^"']+)["']/i);
+      const hrefMatch = tag.match(/href\s*=\s*["']([^"']+)["']/i);
+      if (!relMatch || !hrefMatch) continue;
+      const rel = relMatch[1].toLowerCase().trim();
+      const href = decodeHtmlEntities(hrefMatch[1]).trim();
+      if (!href || /^data:/i.test(href) || /^javascript:/i.test(href)) continue;
+      if (rel.includes('apple-touch-icon')) {
+        touchIcons.push(href);
+      } else if (/\bicon\b/.test(rel)) {
+        regularIcons.push(href);
+      }
+    }
+    const fallbackIcons = [...touchIcons, ...regularIcons];
+    if (fallbackIcons.length > 0) {
+      images = dedupeImages(resolveCandidates(fallbackIcons));
+    }
+  }
+
   return {
     ok: images.length > 0,
     platform: 'website',
@@ -2284,6 +2313,169 @@ async function resolveGenericUrl(parsedUrl: URL): Promise<SocialPreviewResult> {
     sourceUrl: res.finalUrl,
     images,
     warning: images.length === 0 ? 'Tidak ada pratinjau gambar yang ditemukan pada halaman ini.' : undefined,
+  };
+}
+
+export interface EmbedCheckResult {
+  ok: boolean;
+  embeddable: boolean;
+  finalUrl: string;
+  reason?: string;
+  statusCode?: number;
+}
+
+function isFrameAncestorsBlocked(cspHeader: string, requestOrigin?: string): { blocked: boolean; reason?: string } {
+  if (!cspHeader) return { blocked: false };
+  const directives = cspHeader.split(';');
+  const frameAncestorDir = directives
+    .map((d) => d.trim())
+    .find((d) => d.toLowerCase().startsWith('frame-ancestors'));
+  if (!frameAncestorDir) return { blocked: false };
+
+  const tokens = frameAncestorDir
+    .slice('frame-ancestors'.length)
+    .trim()
+    .split(/\s+/)
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (tokens.length === 0) return { blocked: false };
+  if (tokens.includes('*') || tokens.includes('https:')) return { blocked: false };
+  if (tokens.includes("'none'")) {
+    return { blocked: true, reason: "CSP frame-ancestors 'none' memblokir iframe." };
+  }
+
+  const normalizedReqOrigin = (requestOrigin || '').trim().toLowerCase().replace(/\/+$/, '');
+  if (normalizedReqOrigin && tokens.some((tok) => tok === normalizedReqOrigin)) {
+    return { blocked: false };
+  }
+
+  if (normalizedReqOrigin) {
+    try {
+      const reqHost = new URL(normalizedReqOrigin).hostname.toLowerCase();
+      const wildcardMatch = tokens.some((tok) => {
+        if (!tok.includes('*.')) return false;
+        const suffix = tok.replace(/^https?:\/\//i, '').replace(/^\*\./, '');
+        return reqHost === suffix || reqHost.endsWith(`.${suffix}`);
+      });
+      if (wildcardMatch) return { blocked: false };
+    } catch {}
+  }
+
+  if (tokens.includes("'self'")) {
+    return { blocked: true, reason: "CSP frame-ancestors 'self' memblokir iframe lintas domain." };
+  }
+
+  return { blocked: true, reason: 'Kebijakan CSP situs membatasi penampilan di dalam iframe.' };
+}
+
+export async function checkEmbeddableUrl(rawUrl: string, requestOrigin?: string): Promise<EmbedCheckResult> {
+  const trimmed = String(rawUrl || '').trim();
+  if (!/^https:\/\//i.test(trimmed)) {
+    return {
+      ok: false,
+      embeddable: false,
+      finalUrl: '',
+      reason: 'Hanya URL HTTPS yang valid yang diperbolehkan.',
+    };
+  }
+
+  const parsed = parseAndValidatePublicUrl(trimmed);
+  if (!parsed || parsed.protocol !== 'https:') {
+    return {
+      ok: false,
+      embeddable: false,
+      finalUrl: '',
+      reason: 'URL tidak valid atau mengarah ke domain/jaringan yang diblokir.',
+    };
+  }
+
+  const headers = {
+    'User-Agent': BROWSER_UA,
+    Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+  };
+
+  let fetched = await safeFetch(parsed.toString(), {
+    method: 'HEAD',
+    headers,
+    timeoutMs: 4500,
+    headerTimeoutOnly: true,
+  });
+
+  if (
+    !fetched ||
+    fetched.response.status === 405 ||
+    fetched.response.status === 403 ||
+    fetched.response.status === 400 ||
+    fetched.response.status === 501
+  ) {
+    if (fetched?.response.body) {
+      try {
+        await fetched.response.body.cancel();
+      } catch {}
+    }
+    fetched = await safeFetch(parsed.toString(), {
+      method: 'GET',
+      headers,
+      timeoutMs: 4500,
+      headerTimeoutOnly: true,
+    });
+  }
+
+  if (!fetched) {
+    return {
+      ok: true,
+      embeddable: true,
+      finalUrl: parsed.toString(),
+      reason: 'Tidak dapat memverifikasi header situs terlebih dahulu; mencoba memuat iframe langsung.',
+    };
+  }
+
+  const { response, finalUrl } = fetched;
+  if (response.body) {
+    try {
+      await response.body.cancel();
+    } catch {}
+  }
+
+  if (!/^https:\/\//i.test(finalUrl)) {
+    return {
+      ok: false,
+      embeddable: false,
+      finalUrl,
+      statusCode: response.status,
+      reason: 'Tautan mengalihkan ke protokol non-HTTPS yang tidak diizinkan.',
+    };
+  }
+
+  const xfo = (response.headers.get('x-frame-options') || '').trim().toUpperCase();
+  if (xfo.includes('DENY') || xfo.includes('SAMEORIGIN') || xfo.includes('ALLOW-FROM')) {
+    return {
+      ok: true,
+      embeddable: false,
+      finalUrl,
+      statusCode: response.status,
+      reason: `Header X-Frame-Options (${xfo}) memblokir tampilan di dalam website.`,
+    };
+  }
+
+  const csp = (response.headers.get('content-security-policy') || '').trim();
+  const cspCheck = isFrameAncestorsBlocked(csp, requestOrigin);
+  if (cspCheck.blocked) {
+    return {
+      ok: true,
+      embeddable: false,
+      finalUrl,
+      statusCode: response.status,
+      reason: cspCheck.reason,
+    };
+  }
+
+  return {
+    ok: true,
+    embeddable: true,
+    finalUrl,
+    statusCode: response.status,
   };
 }
 

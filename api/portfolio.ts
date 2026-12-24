@@ -115,23 +115,100 @@ function normalizeProjectRecord(raw: any, existing?: any, isWrite = true): any {
       ? Number(rawOrder)
       : undefined;
 
+  const sanitizeExternalUrl = (value: unknown): string => {
+    const str = String(value ?? '').trim();
+    if (!str) return '';
+    try {
+      const candidate = /^https?:\/\//i.test(str) ? str : `https://${str}`;
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      return parsed.toString();
+    } catch {
+      return '';
+    }
+  };
+
+  const sanitizeHttpsOnlyUrl = (value: unknown): string => {
+    const str = String(value ?? '').trim();
+    if (!str || !/^https:\/\//i.test(str)) return '';
+    try {
+      const parsed = new URL(str);
+      if (parsed.protocol !== 'https:') return '';
+      if (parsed.username || parsed.password) return '';
+      const host = parsed.hostname.toLowerCase().trim().replace(/^\[|\]$/g, '');
+      if (!host || !host.includes('.') || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+        return '';
+      }
+      return parsed.toString();
+    } catch {
+      return '';
+    }
+  };
+
+  const categoryVal = String(raw?.category ?? existing?.category ?? 'UI/UX').trim() || 'UI/UX';
+  const rawType = raw?.type ?? existing?.type;
+  const isUndanganCat = /undangan/i.test(categoryVal);
+  const resolvedType: 'image' | 'undangan' | undefined =
+    rawType === 'undangan'
+      ? 'undangan'
+      : rawType === 'image'
+      ? 'image'
+      : isUndanganCat
+      ? 'undangan'
+      : undefined;
+
+  const resolvedHttpsUrl = sanitizeHttpsOnlyUrl(
+    raw?.url !== undefined ? raw.url : existing?.url
+  );
+  const resolvedLink = sanitizeExternalUrl(
+    raw?.link !== undefined ? raw.link : existing?.link
+  );
+  const resolvedLiveUrl = sanitizeExternalUrl(
+    raw?.liveUrl !== undefined ? raw.liveUrl : existing?.liveUrl
+  );
+  const finalUrl =
+    resolvedType === 'undangan'
+      ? resolvedHttpsUrl || sanitizeHttpsOnlyUrl(resolvedLiveUrl || resolvedLink)
+      : resolvedHttpsUrl;
+
+  const rawThumb =
+    typeof raw?.thumbnailUrl === 'string' && raw.thumbnailUrl.trim()
+      ? sanitizeStoredMediaUrl(raw.thumbnailUrl)
+      : sanitizeStoredMediaUrl(existing?.thumbnailUrl);
+  const finalThumb = rawThumb || mainImg || '';
+  const finalMainImg = mainImg || finalThumb || '';
+
+  const rawW = raw?.imageWidth !== undefined ? Number(raw.imageWidth) : Number(existing?.imageWidth);
+  const rawH = raw?.imageHeight !== undefined ? Number(raw.imageHeight) : Number(existing?.imageHeight);
+  const validW = Number.isFinite(rawW) && rawW > 0 ? Math.round(rawW) : undefined;
+  const validH = Number.isFinite(rawH) && rawH > 0 ? Math.round(rawH) : undefined;
+  const computedAspect =
+    validW && validH ? `${validW} / ${validH}` : String(raw?.aspectRatio ?? existing?.aspectRatio ?? '');
+
   const baseRecord: Record<string, any> = {
     ...(existing || {}),
     ...raw,
     id,
     title: String(raw?.title ?? existing?.title ?? 'Tanpa Judul').trim(),
-    category: String(raw?.category ?? existing?.category ?? 'UI/UX').trim() || 'UI/UX',
-    image: mainImg,
-    images: finalImages,
+    category: categoryVal,
+    image: finalMainImg,
+    images: finalImages.length > 0 ? finalImages : finalMainImg ? [finalMainImg] : [],
+    thumbnailUrl: finalThumb,
     description: String(raw?.description ?? existing?.description ?? '').trim(),
     date:
       String(raw?.date ?? existing?.date ?? '').trim() ||
       (isWrite ? new Date().toISOString().split('T')[0] : ''),
     role: String(raw?.role ?? existing?.role ?? '').trim(),
+    ...(resolvedType ? { type: resolvedType } : {}),
+    url: finalUrl,
+    link: resolvedType === 'undangan' ? finalUrl : resolvedLink,
+    liveUrl: resolvedType === 'undangan' ? finalUrl : resolvedLiveUrl || resolvedLink,
     collaborationLogo: sanitizeStoredMediaUrl(
       raw?.collaborationLogo !== undefined ? raw.collaborationLogo : existing?.collaborationLogo
     ),
-    aspectRatio: String(raw?.aspectRatio ?? existing?.aspectRatio ?? ''),
+    ...(validW ? { imageWidth: validW } : {}),
+    ...(validH ? { imageHeight: validH } : {}),
+    aspectRatio: computedAspect,
     draft: Boolean(raw?.draft ?? existing?.draft ?? false),
     isArchived: Boolean(raw?.isArchived ?? existing?.isArchived ?? false),
     archiveFolderId:
@@ -381,12 +458,26 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
           const items = (Array.isArray(current.items) ? current.items : []).map((item: any) => {
             if (!idSet.has(String(item?.id))) return item;
             matched++;
+            const nextW =
+              updates?.imageWidth !== undefined && Number.isFinite(Number(updates.imageWidth)) && Number(updates.imageWidth) > 0
+                ? Math.round(Number(updates.imageWidth))
+                : undefined;
+            const nextH =
+              updates?.imageHeight !== undefined && Number.isFinite(Number(updates.imageHeight)) && Number(updates.imageHeight) > 0
+                ? Math.round(Number(updates.imageHeight))
+                : undefined;
             return {
               ...item,
               ...(updates?.draft !== undefined ? { draft: Boolean(updates.draft) } : {}),
               ...(updates?.isArchived !== undefined ? { isArchived: Boolean(updates.isArchived) } : {}),
               ...(updates?.archiveFolderId !== undefined
                 ? { archiveFolderId: updates.archiveFolderId }
+                : {}),
+              ...(nextW ? { imageWidth: nextW } : {}),
+              ...(nextH ? { imageHeight: nextH } : {}),
+              ...(nextW && nextH ? { aspectRatio: `${nextW} / ${nextH}` } : {}),
+              ...(updates?.aspectRatio && typeof updates.aspectRatio === 'string' && !(nextW && nextH)
+                ? { aspectRatio: updates.aspectRatio.trim() }
                 : {}),
               updatedAt: Date.now(),
             };

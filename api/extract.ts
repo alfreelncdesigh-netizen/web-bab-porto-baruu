@@ -12,6 +12,7 @@ import {
   savePublicVideosToBackend,
 } from './_lib/publicVideoStore.js';
 import {
+  checkEmbeddableUrl,
   extractSocialMedia,
   fetchProxiedSocialImage,
   isAllowedExtractHost,
@@ -88,13 +89,14 @@ function rewriteHlsPlaylist(manifest: string, baseUrl: string, targetRoute: '/ap
     .join('\n');
 }
 
-function detectMode(req: ApiRequest): 'extract' | 'preview' | 'img' | 'video' | 'hls' | 'public-videos' {
+function detectMode(req: ApiRequest): 'extract' | 'preview' | 'img' | 'video' | 'hls' | 'public-videos' | 'check-embed' {
   const qMode = (getQueryParam(req, 'mode') || '').toLowerCase().trim();
   if (qMode === 'preview' || qMode === 'social-preview') return 'preview';
   if (qMode === 'img' || qMode === 'image') return 'img';
   if (qMode === 'video') return 'video';
   if (qMode === 'hls') return 'hls';
   if (qMode === 'public-videos') return 'public-videos';
+  if (qMode === 'check-embed') return 'check-embed';
 
   const pathname = (req.url || '').split('?')[0].toLowerCase();
   if (pathname.endsWith('/api/social-preview')) return 'preview';
@@ -102,7 +104,44 @@ function detectMode(req: ApiRequest): 'extract' | 'preview' | 'img' | 'video' | 
   if (pathname.endsWith('/api/video')) return 'video';
   if (pathname.endsWith('/api/hls')) return 'hls';
   if (pathname.endsWith('/api/public-videos')) return 'public-videos';
+  if (pathname.endsWith('/api/check-embed')) return 'check-embed';
   return 'extract';
+}
+
+async function handleCheckEmbed(req: ApiRequest, res: ServerResponse): Promise<void> {
+  const rawTargetUrl = (getQueryParam(req, 'url') || '').trim();
+  if (!rawTargetUrl) {
+    sendJson(res, 400, { ok: false, embeddable: false, error: 'Parameter query "url" wajib disertakan.' }, 'no-store');
+    return;
+  }
+
+  if (!/^https:\/\//i.test(rawTargetUrl)) {
+    sendJson(
+      res,
+      400,
+      { ok: false, embeddable: false, error: 'Hanya tautan HTTPS yang valid yang diperbolehkan.' },
+      'no-store'
+    );
+    return;
+  }
+
+  const parsed = parseAndValidatePublicUrl(rawTargetUrl);
+  if (!parsed || parsed.protocol !== 'https:') {
+    sendJson(
+      res,
+      400,
+      { ok: false, embeddable: false, error: 'Format URL tidak valid atau domain tidak diperbolehkan.' },
+      'no-store'
+    );
+    return;
+  }
+
+  const originHeader = typeof req.headers?.origin === 'string' ? req.headers.origin : undefined;
+  const hostHeader = typeof req.headers?.host === 'string' ? req.headers.host : undefined;
+  const requestOrigin = originHeader || (hostHeader ? `https://${hostHeader}` : undefined);
+
+  const result = await checkEmbeddableUrl(parsed.toString(), requestOrigin);
+  sendJson(res, result.ok ? 200 : 400, result, 'private, no-store, max-age=0');
 }
 
 async function handlePreview(req: ApiRequest, res: ServerResponse, method: string): Promise<void> {
@@ -480,6 +519,10 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
   }
 
   try {
+    if (mode === 'check-embed') {
+      await handleCheckEmbed(req, res);
+      return;
+    }
     if (mode === 'preview') {
       await handlePreview(req, res, method);
       return;

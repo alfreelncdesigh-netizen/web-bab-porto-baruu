@@ -308,7 +308,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
 
   if (isAdminLockedMode) {
    return (
-    <header className="fixed top-0 left-0 right-0 z-50 pt-2.5 sm:pt-3.5 md:pt-4 px-3 sm:px-5 md:px-8 pointer-events-none flex justify-center max-w-[1540px] xl:max-w-[1720px] 2xl:max-w-[1840px] mx-auto">
+    <header className="fixed top-0 left-0 right-0 z-50 pt-[max(0.625rem,env(safe-area-inset-top))] sm:pt-[max(0.875rem,env(safe-area-inset-top))] md:pt-[max(1rem,env(safe-area-inset-top))] px-3 sm:px-5 md:px-8 pointer-events-none flex justify-center max-w-[1540px] xl:max-w-[1720px] 2xl:max-w-[1840px] mx-auto">
      <motion.div
       initial={{ y: -100, opacity: 0 }}
       animate={{ y: 0, opacity: 1 }}
@@ -318,8 +318,8 @@ export default function Header({ setView, currentView }: HeaderProps) {
       <div
        className={`relative z-10 flex items-center justify-start w-full rounded-full px-5 py-2.5 sm:px-6 sm:py-3 md:px-7 md:py-3.5 border border-zinc-200/75 dark:border-zinc-800/80 transition-all duration-300 ${
         isScrolled
-         ? 'bg-white/95 dark:bg-[#111111]/95 backdrop-blur-xl shadow-md'
-         : 'bg-white/90 dark:bg-[#0A0A0A]/90 backdrop-blur-md shadow-sm'
+         ? 'bg-white/95 dark:bg-[#111111]/95 backdrop-blur-xl shadow-xs'
+         : 'bg-white/90 dark:bg-[#0A0A0A]/90 backdrop-blur-md'
        }`}
       >
        <div
@@ -365,7 +365,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
     )}
    </AnimatePresence>
 
-   <header className="fixed top-0 left-0 right-0 z-50 pt-2.5 sm:pt-3.5 md:pt-4 px-3 sm:px-5 md:px-8 pointer-events-none flex justify-center max-w-[1600px] 2xl:max-w-[1760px] mx-auto">
+   <header className="fixed top-0 left-0 right-0 z-50 pt-[max(0.625rem,env(safe-area-inset-top))] sm:pt-[max(0.875rem,env(safe-area-inset-top))] md:pt-[max(1rem,env(safe-area-inset-top))] px-3 sm:px-5 md:px-8 pointer-events-none flex justify-center max-w-[1600px] 2xl:max-w-[1760px] mx-auto">
     <motion.div 
      initial={{ y: -100, opacity: 0 }}
      animate={{ y: 0, opacity: 1 }}
@@ -375,8 +375,8 @@ export default function Header({ setView, currentView }: HeaderProps) {
      <div
       className={`relative z-10 flex items-center justify-between w-full rounded-2xl sm:rounded-full px-4 py-2 sm:px-6 sm:py-2.5 md:px-7 md:py-3 border border-zinc-200/70 dark:border-zinc-800/80 transition-all duration-300 ${
        isScrolled 
-        ? 'bg-white/95 dark:bg-[#111113]/95 backdrop-blur-xl shadow-md' 
-        : 'bg-white/92 dark:bg-[#0A0A0C]/92 backdrop-blur-md shadow-sm'
+        ? 'bg-white/95 dark:bg-[#111113]/95 backdrop-blur-xl shadow-xs' 
+        : 'bg-white/92 dark:bg-[#0A0A0C]/92 backdrop-blur-md'
       }`}
      >
      {/* Logo ALFREELNC & Logo Kolaborasi (jika aktif) */}
@@ -729,7 +729,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
           setIsLanguageDropdownOpen(false);
           toggleTheme();
         }} 
-        className="w-10 h-10 text-black dark:text-white rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors flex items-center justify-center focus:outline-none cursor-pointer active:scale-95"
+        className="w-11 h-11 text-black dark:text-white rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors flex items-center justify-center focus:outline-none cursor-pointer active:scale-95"
         aria-label={t('nav.theme_toggle')}
         title={`${t('nav.theme_toggle')}: ${theme === 'light' ? t('nav.theme_light') : t('nav.theme_dark')}`}
       >
@@ -744,7 +744,7 @@ export default function Header({ setView, currentView }: HeaderProps) {
       <button 
        ref={mobileToggleRef}
        type="button"
-       className="w-10 h-10 text-black dark:text-white rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus:outline-none flex items-center justify-center cursor-pointer" 
+       className="w-11 h-11 text-black dark:text-white rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus:outline-none flex items-center justify-center cursor-pointer" 
        onClick={() => {
          setIsLanguageDropdownOpen(false);
          setIsMobileMenuOpen(!isMobileMenuOpen);

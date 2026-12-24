@@ -119,12 +119,10 @@ export default function Hero() {
           className="w-full mt-4 px-4 sm:px-6 flex items-center justify-center relative bg-transparent border-0 shadow-none outline-none"
         >
           <div className="relative w-full max-w-[360px] sm:max-w-[400px] aspect-[4/5] flex items-center justify-center bg-transparent border-0 shadow-none outline-none">
-            <div className="absolute w-[240px] h-[240px] sm:w-[280px] sm:h-[280px] rounded-full bg-zinc-400/10 dark:bg-white/5 blur-3xl pointer-events-none -z-10" />
-
             <img 
               src={currentHeroImg} 
               alt="Muhammad Albiansyah - Graphic Designer & UI/UX Specialist Portfolio"
-              className="w-full h-full object-contain object-bottom select-none bg-transparent border-0 shadow-none outline-none filter drop-shadow-md"
+              className="w-full h-full object-contain object-bottom select-none bg-transparent border-0 shadow-none outline-none"
               fetchPriority="high"
               loading="eager"
               decoding="async"
@@ -186,12 +184,10 @@ export default function Hero() {
             transition={{ duration: 0.65, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
           >
             <div className="relative w-full max-w-[520px] lg:max-w-[600px] xl:max-w-[660px] aspect-[4/5] max-h-[640px] lg:max-h-[700px] xl:max-h-[760px] flex items-center justify-center bg-transparent border-0 shadow-none outline-none">
-              <div className="absolute w-[380px] h-[380px] lg:w-[460px] lg:h-[460px] xl:w-[540px] xl:h-[540px] rounded-full bg-zinc-400/10 dark:bg-white/5 blur-3xl pointer-events-none -z-10" />
-
               <img 
                 src={currentHeroImg} 
                 alt="Muhammad Albiansyah - Graphic Designer & UI/UX Specialist Portfolio"
-                className="w-full h-full object-contain object-bottom select-none bg-transparent border-0 shadow-none outline-none filter drop-shadow-xl transition-transform duration-500 hover:scale-[1.01]"
+                className="w-full h-full object-contain object-bottom select-none bg-transparent border-0 shadow-none outline-none transition-transform duration-300 hover:scale-[1.01]"
                 fetchPriority="high"
                 loading="eager"
                 decoding="async"

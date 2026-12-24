@@ -1,8 +1,16 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence, type Variants } from 'framer-motion';
-import { ExternalLink, X, Check, Calendar, User, Share2, Copy, Layers, ArrowRight, Search, MessageCircle, Maximize2, Minimize2, Handshake, AlertTriangle, RefreshCw, Lock, Download } from 'lucide-react';
-import { Project } from '../types/project';
-import { getStoredProjects, cleanProjects, sortProjectsByRecency, subscribeProjectsRealtime, subscribeContentBlobErrors, fetchProjectsFromBlob, getStoredSettings, subscribeSettingsRealtime } from '../lib/contentStorage';
+import { ExternalLink, Link2, X, Check, Calendar, User, Share2, Copy, Layers, ArrowRight, ArrowUpRight, Search, MessageCircle, Maximize2, Minimize2, Handshake, AlertTriangle, RefreshCw, Lock, Download, Plus, Pencil, Trash2 } from 'lucide-react';
+import {
+  Project,
+  getProjectExternalUrl,
+  getProjectHostname,
+  getInvitationUrl,
+  getLinkProjectButtonLabel,
+  isLinkPortfolioProject,
+  isUndanganProject,
+} from '../types/project';
+import { getStoredProjects, cleanProjects, sortProjectsByRecency, subscribeProjectsRealtime, subscribeContentBlobErrors, fetchProjectsFromBlob, deleteProjectFromBlob, patchProjectInBlob, getStoredSettings, subscribeSettingsRealtime } from '../lib/contentStorage';
 import { resolveImageUrl, resolveProtectedArtworkUrl, handleImageError, FALLBACK_IMAGE } from '../lib/imageResolver';
 import {
   isImageAlreadyLoaded,
@@ -14,6 +22,8 @@ import {
 import ImageWithSkeleton from './ImageWithSkeleton';
 import ArtworkWatermark from './ArtworkWatermark';
 import ShareProjectModal from './ShareProjectModal';
+import AddKaryaModal from './AddKaryaModal';
+import ConfirmModal from './ConfirmModal';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useHideHeaderWhileOpen } from '../lib/overlayVisibility';
 import { isAdminModeActive, downloadMediaInAdmin } from '../lib/contentProtection';
@@ -299,20 +309,363 @@ function PortfolioLazyImage({
   );
 }
 
+interface KaryaSavedState {
+  activeCategory: string;
+  searchQuery: string;
+  scrollY: number;
+  shouldRestoreScroll: boolean;
+}
+
+const KARYA_STATE_KEY = 'karya_view_state_v1';
+let memoryKaryaState: KaryaSavedState | null = null;
+
+function readSavedKaryaState(): KaryaSavedState | null {
+  if (memoryKaryaState) return memoryKaryaState;
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(KARYA_STATE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return {
+        activeCategory: typeof parsed.activeCategory === 'string' ? parsed.activeCategory : 'Semua',
+        searchQuery: typeof parsed.searchQuery === 'string' ? parsed.searchQuery : '',
+        scrollY: Number.isFinite(Number(parsed.scrollY)) ? Number(parsed.scrollY) : 0,
+        shouldRestoreScroll: Boolean(parsed.shouldRestoreScroll),
+      };
+    }
+  } catch {}
+  return null;
+}
+
+function saveKaryaState(next: KaryaSavedState): void {
+  memoryKaryaState = next;
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.setItem(KARYA_STATE_KEY, JSON.stringify(next));
+  } catch {}
+}
+
+const UNDANGAN_LAYOUT_KEY = 'undangan_layout_mode_v1';
+type UndanganLayoutMode = 'single' | 'masonry';
+
+function readUndanganLayoutMode(): UndanganLayoutMode {
+  if (typeof window === 'undefined') return 'masonry';
+  try {
+    const ss = sessionStorage.getItem(UNDANGAN_LAYOUT_KEY);
+    if (ss === 'single' || ss === 'masonry') return ss;
+    const ls = localStorage.getItem(UNDANGAN_LAYOUT_KEY);
+    if (ls === 'single' || ls === 'masonry') return ls;
+  } catch {}
+  return 'masonry';
+}
+
+function saveUndanganLayoutMode(mode: UndanganLayoutMode): void {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.setItem(UNDANGAN_LAYOUT_KEY, mode);
+    localStorage.setItem(UNDANGAN_LAYOUT_KEY, mode);
+  } catch {}
+}
+
+interface PortfolioLinkCardProps {
+  project: Project;
+  onOpen: (project: Project) => void;
+  onOpenInvitation?: (project: Project) => void;
+  isAdminAuth?: boolean;
+  onEdit?: (project: Project) => void;
+  onDelete?: (project: Project) => void;
+  onMeasuredDimensions?: (projectId: string, width: number, height: number) => void;
+  translateDynamic: (text: string) => string;
+}
+
+function PortfolioLinkCard({
+  project,
+  onOpen,
+  onOpenInvitation,
+  isAdminAuth = false,
+  onEdit,
+  onDelete,
+  onMeasuredDimensions,
+  translateDynamic,
+}: PortfolioLinkCardProps) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const [imgLoaded, setImgLoaded] = useState(false);
+  const [measuredDims, setMeasuredDims] = useState<{ w: number; h: number } | null>(null);
+  const invitationUrl = getInvitationUrl(project);
+  const externalUrl = invitationUrl || getProjectExternalUrl(project);
+  const hostname = getProjectHostname(externalUrl);
+  const isInvitation = isUndanganProject(project);
+  const rawImage = String(project.thumbnailUrl || project.image || '').trim();
+  const resolvedThumb = rawImage && !imgFailed ? resolveImageUrl(rawImage) : '';
+  const showThumb = Boolean(resolvedThumb && resolvedThumb !== FALLBACK_IMAGE);
+
+  const parsedRatio = parseAspectRatioString(project.aspectRatio);
+  const storedW =
+    project.imageWidth && project.imageWidth > 0 ? project.imageWidth : parsedRatio?.width || 0;
+  const storedH =
+    project.imageHeight && project.imageHeight > 0 ? project.imageHeight : parsedRatio?.height || 0;
+  const effectiveW = storedW > 0 && storedH > 0 ? storedW : measuredDims?.w || 0;
+  const effectiveH = storedW > 0 && storedH > 0 ? storedH : measuredDims?.h || 0;
+  const cssAspectRatio =
+    effectiveW > 0 && effectiveH > 0 ? `${effectiveW} / ${effectiveH}` : '4 / 5';
+
+  useEffect(() => {
+    setImgFailed(false);
+    setImgLoaded(false);
+    setMeasuredDims(null);
+  }, [rawImage]);
+
+  const handleOpenTarget = (e?: React.MouseEvent) => {
+    if (e) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+    if (onOpenInvitation && (isInvitation || invitationUrl)) {
+      onOpenInvitation(project);
+      return;
+    }
+    onOpen(project);
+  };
+
+  const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    const el = e.currentTarget;
+    const nw = el.naturalWidth;
+    const nh = el.naturalHeight;
+    if (nw > 0 && nh > 0) {
+      setMeasuredDims({ w: nw, h: nh });
+      if (
+        isAdminAuth &&
+        project.id &&
+        !(project.imageWidth && project.imageWidth > 0 && project.imageHeight && project.imageHeight > 0)
+      ) {
+        onMeasuredDimensions?.(String(project.id), nw, nh);
+      }
+    }
+    setImgLoaded(true);
+  };
+
+  return (
+    <motion.article
+      variants={cardItemVariants}
+      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+      onClick={() => handleOpenTarget()}
+      className="group break-inside-avoid mb-4 sm:mb-5 md:mb-6 inline-flex flex-col w-full cursor-pointer align-top"
+    >
+      <div
+        style={{ aspectRatio: showThumb ? cssAspectRatio : '4 / 3' }}
+        className="relative w-full rounded-2xl overflow-hidden bg-zinc-100 dark:bg-[#111113] border border-zinc-200/75 dark:border-zinc-800/75 transition-colors duration-200 group-hover:border-zinc-300 dark:group-hover:border-zinc-700"
+      >
+        {showThumb ? (
+          <>
+            {!imgLoaded && (
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-zinc-200/80 dark:bg-zinc-900 animate-shimmer"
+              />
+            )}
+            <img
+              src={resolvedThumb}
+              alt={translateDynamic(project.title)}
+              loading="lazy"
+              decoding="async"
+              onLoad={handleImageLoad}
+              onError={() => {
+                setImgFailed(true);
+                setImgLoaded(true);
+              }}
+              className={`w-full h-full object-contain block transition-opacity duration-200 ${
+                imgLoaded ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+          </>
+        ) : (
+          <div className="w-full h-full flex flex-col items-center justify-center px-6 text-center bg-zinc-100 dark:bg-zinc-900">
+            <div className="w-10 h-10 mb-3 rounded-full bg-white/90 dark:bg-white/[0.06] border border-zinc-200/70 dark:border-white/[0.08] flex items-center justify-center text-zinc-500 dark:text-zinc-400">
+              <Link2 className="w-4 h-4" />
+            </div>
+            <p className="text-sm font-semibold tracking-tight text-zinc-800 dark:text-zinc-100 line-clamp-2 max-w-[240px]">
+              {translateDynamic(project.title)}
+            </p>
+            {hostname && (
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1 truncate max-w-[220px]">
+                {hostname}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Admin Edit & Delete controls (hidden for regular visitors) */}
+        {isAdminAuth && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5"
+          >
+            <button
+              type="button"
+              onClick={() => onEdit?.(project)}
+              aria-label={`Edit ${project.title}`}
+              title="Edit"
+              className="w-10 h-10 rounded-full bg-white/95 dark:bg-zinc-900/95 hover:bg-white dark:hover:bg-zinc-800 text-zinc-900 dark:text-white border border-black/10 dark:border-white/15 flex items-center justify-center transition-colors active:scale-95 cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onDelete?.(project)}
+              aria-label={`Hapus ${project.title}`}
+              title="Hapus"
+              className="w-10 h-10 rounded-full bg-white/95 dark:bg-zinc-900/95 hover:bg-red-600 text-red-600 hover:text-white border border-black/10 dark:border-white/15 flex items-center justify-center transition-colors active:scale-95 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Small circular button bottom-right (min 44x44px touch target), opens internally */}
+        {externalUrl && (
+          <button
+            type="button"
+            onClick={handleOpenTarget}
+            aria-label={`${isInvitation ? 'Buka undangan' : 'Buka tautan'} - ${project.title}`}
+            title={isInvitation ? 'Lihat Undangan' : 'Kunjungi Tautan'}
+            className="absolute bottom-2.5 right-2.5 z-20 w-11 h-11 rounded-full bg-white/95 hover:bg-white dark:bg-zinc-950/90 dark:hover:bg-zinc-950 text-zinc-950 dark:text-white border border-black/10 dark:border-white/15 backdrop-blur-sm flex items-center justify-center transition-transform duration-150 hover:scale-105 active:scale-95 cursor-pointer"
+          >
+            <ArrowUpRight className="w-4 h-4 shrink-0" />
+          </button>
+        )}
+      </div>
+
+      <div className="pt-2.5 px-0.5 flex items-baseline justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="text-sm sm:text-[15px] font-semibold tracking-tight text-zinc-900 dark:text-white truncate group-hover:opacity-75 transition-opacity">
+            {translateDynamic(project.title)}
+          </h3>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
+            {translateDynamic(project.category)}
+            {hostname ? ` · ${hostname}` : ''}
+          </p>
+        </div>
+      </div>
+    </motion.article>
+  );
+}
+
 export interface PortfolioProps {
   isSecondHalfLoaded?: boolean;
   onExpandRemaining?: () => void;
+  onOpenInvitation?: (project: Project) => void;
 }
 
-export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining }: PortfolioProps = {}) {
+export default function Portfolio({
+  isSecondHalfLoaded = true,
+  onExpandRemaining,
+  onOpenInvitation,
+}: PortfolioProps = {}) {
   const [projects, setProjects] = useState<Project[]>(() => getStoredProjects());
   const [manifest, setManifest] = useState<ProjectsManifest | null>(() => {
     const initial = getStoredProjects();
     return initial.length > 0 ? buildManifestFromProjects(initial) : null;
   });
-  const [activeCategory, setActiveCategory] = useState('Semua');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [activeCategory, setActiveCategory] = useState<string>(() => readSavedKaryaState()?.activeCategory || 'Semua');
+  const [searchQuery, setSearchQuery] = useState<string>(() => readSavedKaryaState()?.searchQuery || '');
   const { t, translateDynamic } = useLanguage();
+
+  // Admin auth status (regular visitors never see add/edit/delete controls)
+  const [isAdminAuth, setIsAdminAuth] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return Boolean(sessionStorage.getItem('admin_auth_user'));
+    } catch {
+      return false;
+    }
+  });
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [editingProject, setEditingProject] = useState<Project | null>(null);
+  const [deletingProject, setDeletingProject] = useState<Project | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  useEffect(() => {
+    const syncAdmin = (e?: Event) => {
+      const detail = (e as CustomEvent<{ isAuth?: boolean }> | undefined)?.detail;
+      if (typeof detail?.isAuth === 'boolean') {
+        setIsAdminAuth(detail.isAuth);
+        return;
+      }
+      try {
+        setIsAdminAuth(Boolean(sessionStorage.getItem('admin_auth_user')));
+      } catch {
+        setIsAdminAuth(false);
+      }
+    };
+    window.addEventListener('admin_auth_changed', syncAdmin);
+    window.addEventListener('storage', syncAdmin);
+    return () => {
+      window.removeEventListener('admin_auth_changed', syncAdmin);
+      window.removeEventListener('storage', syncAdmin);
+    };
+  }, []);
+
+  // Persist filter/search continuously & restore scroll position when returning from invitation viewer
+  useEffect(() => {
+    const prev = readSavedKaryaState();
+    saveKaryaState({
+      activeCategory,
+      searchQuery,
+      scrollY: prev?.scrollY ?? 0,
+      shouldRestoreScroll: prev?.shouldRestoreScroll ?? false,
+    });
+  }, [activeCategory, searchQuery]);
+
+  const scrollRestoredRef = useRef(false);
+  useEffect(() => {
+    if (scrollRestoredRef.current) return;
+    const saved = readSavedKaryaState();
+    if (!saved?.shouldRestoreScroll) return;
+    if (projects.length === 0) return;
+
+    scrollRestoredRef.current = true;
+    const targetY = saved.scrollY;
+    const raf1 = requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: targetY, behavior: 'auto' });
+        saveKaryaState({
+          activeCategory: saved.activeCategory,
+          searchQuery: saved.searchQuery,
+          scrollY: targetY,
+          shouldRestoreScroll: false,
+        });
+      });
+    });
+    return () => cancelAnimationFrame(raf1);
+  }, [projects.length]);
+
+  const handleNavigateInvitation = (project: Project) => {
+    saveKaryaState({
+      activeCategory,
+      searchQuery,
+      scrollY: typeof window !== 'undefined' ? window.scrollY : 0,
+      shouldRestoreScroll: true,
+    });
+    if (onOpenInvitation) {
+      onOpenInvitation(project);
+      return;
+    }
+    handleOpenArticle(project);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingProject) return;
+    setIsDeleting(true);
+    try {
+      await deleteProjectFromBlob(String(deletingProject.id));
+      setDeletingProject(null);
+    } catch {
+      // keep modal open if delete fails
+    } finally {
+      setIsDeleting(false);
+    }
+  };
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [imageFitMode, setImageFitMode] = useState<'cover' | 'contain'>('contain');
@@ -394,6 +747,33 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
       localStorage.setItem('portfolio_layout_mode', mode);
       localStorage.setItem('portfolio_layout_user_override', '1');
     } catch {}
+  };
+
+  // Mode Layout Undangan Digital: 'single' (1 kolom) atau 'masonry' (2 kolom mobile / 3 kolom desktop, default)
+  const [undanganLayoutMode, setUndanganLayoutMode] = useState<UndanganLayoutMode>(() =>
+    readUndanganLayoutMode()
+  );
+  const patchedDimIdsRef = useRef<Set<string>>(new Set());
+
+  const handleSetUndanganLayoutMode = (mode: UndanganLayoutMode) => {
+    setUndanganLayoutMode(mode);
+    saveUndanganLayoutMode(mode);
+  };
+
+  const handleMeasuredUndanganDimensions = (projectId: string, width: number, height: number) => {
+    if (!isAdminAuth || !projectId || width <= 0 || height <= 0) return;
+    if (patchedDimIdsRef.current.has(projectId)) return;
+    patchedDimIdsRef.current.add(projectId);
+    void patchProjectInBlob({
+      id: projectId,
+      updates: {
+        imageWidth: width,
+        imageHeight: height,
+        aspectRatio: `${width} / ${height}`,
+      },
+    }).catch(() => {
+      patchedDimIdsRef.current.delete(projectId);
+    });
   };
 
   useEffect(() => {
@@ -694,7 +1074,16 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
 
   const filteredProjects = projects.filter(p => {
     if (p.draft) return false;
-    const matchCategory = activeCategory === 'Semua' || p.category === activeCategory;
+    let matchCategory = true;
+    if (activeCategory === 'Semua') {
+      matchCategory = true;
+    } else if (activeCategory === 'Gambar') {
+      matchCategory = !isLinkPortfolioProject(p);
+    } else if (activeCategory === 'Undangan Digital') {
+      matchCategory = isUndanganProject(p);
+    } else {
+      matchCategory = p.category === activeCategory;
+    }
     const query = searchQuery.trim().toLowerCase();
     if (!query) return matchCategory;
 
@@ -702,10 +1091,30 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
       (p.title && p.title.toLowerCase().includes(query)) ||
       (p.description && p.description.toLowerCase().includes(query)) ||
       (p.category && p.category.toLowerCase().includes(query)) ||
-      (p.role && p.role.toLowerCase().includes(query));
+      (p.role && p.role.toLowerCase().includes(query)) ||
+      (p.url && p.url.toLowerCase().includes(query)) ||
+      (p.link && p.link.toLowerCase().includes(query)) ||
+      (p.liveUrl && p.liveUrl.toLowerCase().includes(query));
 
     return matchCategory && matchSearch;
   });
+
+  const imageProjects = filteredProjects.filter((p) => !isLinkPortfolioProject(p));
+  const linkProjects = filteredProjects.filter((p) => isLinkPortfolioProject(p));
+  const hasBothSections = imageProjects.length > 0 && linkProjects.length > 0;
+  const allLinkAreInvitations =
+    linkProjects.length > 0 && linkProjects.every((p) => isUndanganProject(p));
+
+  const filterChipCategories = useMemo(() => {
+    const dynamicCats = Array.from(
+      new Set(
+        projects
+          .filter((p) => !p.draft && p.category && p.category !== 'Undangan Digital')
+          .map((p) => p.category)
+      )
+    );
+    return ['Semua', 'Gambar', 'Undangan Digital', ...dynamicCats];
+  }, [projects]);
 
   const handleShareProject = async (proj: Project, e?: React.MouseEvent) => {
     if (e) {
@@ -1304,8 +1713,8 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
               </h2>
             </div>
 
-            {/* Fitur Pencarian Proyek (Search Bar) */}
-            <div className="flex items-center gap-2 w-full lg:w-auto">
+            {/* Fitur Pencarian Proyek & Tombol Tambah Karya (Khusus Admin) */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full lg:w-auto">
               <div className="w-full lg:w-72 xl:w-80 relative">
                 <div className="relative flex items-center">
                   <Search className="w-4 h-4 absolute left-3.5 text-zinc-400 pointer-events-none" />
@@ -1328,12 +1737,26 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                   )}
                 </div>
               </div>
+
+              {isAdminAuth && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingProject(null);
+                    setIsAddModalOpen(true);
+                  }}
+                  className="min-h-[42px] px-4 rounded-xl bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap shadow-xs transition-all active:scale-95 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span>Tambah Karya</span>
+                </button>
+              )}
             </div>
           </motion.div>
           
           {/* Filter Kategori */}
           <motion.div variants={sectionContentItem} className="flex flex-nowrap overflow-x-auto pb-2.5 pt-1 gap-2 scroll-smooth -mx-4 px-4 sm:mx-0 sm:px-0 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-            {['Semua', ...Array.from(new Set(projects.map(p => p.category)))].filter(Boolean).map((cat) => {
+            {filterChipCategories.map((cat) => {
               const isCatActive = activeCategory === cat;
               const btnClass = isCatActive
                 ? 'bg-zinc-950 text-white dark:bg-white dark:text-black border-transparent'
@@ -1351,50 +1774,52 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
             })}
           </motion.div>
 
-          {/* Bar Kontrol Pilihan Kisi Layout Karya */}
-          <div className="flex items-center justify-end pt-2.5 pb-2">
-            {/* Pilihan Kisi di Sebelah Kanan */}
-            <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-100/90 dark:bg-[#141414] border border-zinc-200/80 dark:border-zinc-800 shadow-2xs">
-              {/* Tombol 1: Tampilan Kisi 3 Kolom */}
-              <button
-                type="button"
-                onClick={() => handleSetLayoutMode('grid-3')}
-                title="Tampilan Kisi 3 Kolom"
-                aria-label="Tampilan Kisi 3 Kolom"
-                className={`p-1.5 sm:p-2 rounded-lg transition-all cursor-pointer flex items-center justify-center ${
-                  layoutMode === 'grid-3'
-                    ? 'bg-white dark:bg-zinc-800 text-black dark:text-white shadow-xs'
-                    : 'text-zinc-400 dark:text-zinc-500 hover:text-black dark:hover:text-white'
-                }`}
-              >
-                {/* Logo kisi 3 kolom menyebar rapi */}
-                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
-                  <rect x="2" y="3" width="4.5" height="14" rx="1.2" />
-                  <rect x="7.75" y="3" width="4.5" height="14" rx="1.2" />
-                  <rect x="13.5" y="3" width="4.5" height="14" rx="1.2" />
-                </svg>
-              </button>
+          {/* Bar Kontrol Pilihan Kisi Layout Karya (hanya relevan untuk karya gambar) */}
+          {(imageProjects.length > 0 || loading) && (
+            <div className="flex items-center justify-end pt-2.5 pb-2">
+              {/* Pilihan Kisi di Sebelah Kanan */}
+              <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-100/90 dark:bg-[#141414] border border-zinc-200/80 dark:border-zinc-800 shadow-2xs">
+                {/* Tombol 1: Tampilan Kisi 3 Kolom */}
+                <button
+                  type="button"
+                  onClick={() => handleSetLayoutMode('grid-3')}
+                  title="Tampilan Kisi 3 Kolom"
+                  aria-label="Tampilan Kisi 3 Kolom"
+                  className={`p-1.5 sm:p-2 rounded-lg transition-all cursor-pointer flex items-center justify-center ${
+                    layoutMode === 'grid-3'
+                      ? 'bg-white dark:bg-zinc-800 text-black dark:text-white shadow-xs'
+                      : 'text-zinc-400 dark:text-zinc-500 hover:text-black dark:hover:text-white'
+                  }`}
+                >
+                  {/* Logo kisi 3 kolom menyebar rapi */}
+                  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
+                    <rect x="2" y="3" width="4.5" height="14" rx="1.2" />
+                    <rect x="7.75" y="3" width="4.5" height="14" rx="1.2" />
+                    <rect x="13.5" y="3" width="4.5" height="14" rx="1.2" />
+                  </svg>
+                </button>
 
-              {/* Tombol 2: Tampilan 2 Kolom Kiri dan Kanan (Rasio Asli Gambar) */}
-              <button
-                type="button"
-                onClick={() => handleSetLayoutMode('grid-2')}
-                title="Tampilan 2 Kolom Kiri dan Kanan (Rasio Asli Gambar)"
-                aria-label="Tampilan 2 Kolom Kiri dan Kanan (Rasio Asli Gambar)"
-                className={`p-1.5 sm:p-2 rounded-lg transition-all cursor-pointer flex items-center justify-center ${
-                  layoutMode === 'grid-2'
-                    ? 'bg-white dark:bg-zinc-800 text-black dark:text-white shadow-xs'
-                    : 'text-zinc-400 dark:text-zinc-500 hover:text-black dark:hover:text-white'
-                }`}
-              >
-                {/* Logo kisi 2 kolom di kanan dan kiri */}
-                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
-                  <rect x="2.5" y="3" width="6.8" height="14" rx="1.5" />
-                  <rect x="10.7" y="3" width="6.8" height="14" rx="1.5" />
-                </svg>
-              </button>
+                {/* Tombol 2: Tampilan 2 Kolom Kiri dan Kanan (Rasio Asli Gambar) */}
+                <button
+                  type="button"
+                  onClick={() => handleSetLayoutMode('grid-2')}
+                  title="Tampilan 2 Kolom Kiri dan Kanan (Rasio Asli Gambar)"
+                  aria-label="Tampilan 2 Kolom Kiri dan Kanan (Rasio Asli Gambar)"
+                  className={`p-1.5 sm:p-2 rounded-lg transition-all cursor-pointer flex items-center justify-center ${
+                    layoutMode === 'grid-2'
+                      ? 'bg-white dark:bg-zinc-800 text-black dark:text-white shadow-xs'
+                      : 'text-zinc-400 dark:text-zinc-500 hover:text-black dark:hover:text-white'
+                  }`}
+                >
+                  {/* Logo kisi 2 kolom di kanan dan kiri */}
+                  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
+                    <rect x="2.5" y="3" width="6.8" height="14" rx="1.5" />
+                    <rect x="10.7" y="3" width="6.8" height="14" rx="1.5" />
+                  </svg>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {projectsError && (
@@ -1458,95 +1883,232 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
             })()}
           </div>
         ) : (
-          <motion.div 
-            key={activeCategory + '_' + (searchQuery ? searchQuery : 'all') + '_' + layoutMode}
-            variants={gridContainerVariants}
-            initial="hidden"
-            animate="visible"
-            className={
-              layoutMode === 'grid-2'
-                ? 'columns-2 md:columns-2 gap-3 sm:gap-4 md:gap-6 lg:gap-8 [column-fill:_balance]'
-                : 'columns-1 sm:columns-2 lg:columns-3 gap-6 md:gap-7 lg:gap-8 [column-fill:_balance]'
-            }
-          >
-            {/* Tampilkan karya terfilter dengan dukungan lazy batching jika mode 50% aktif */}
-            {(() => {
-              const is50Limited = !isSecondHalfLoaded;
-              const displayLimit = is50Limited ? Math.max(1, Math.ceil(filteredProjects.length / 2)) : filteredProjects.length;
-              const visibleProjects = is50Limited ? filteredProjects.slice(0, displayLimit) : filteredProjects;
+          <div className="space-y-0">
+            {/* Section 1: Karya Gambar / Desain Visual */}
+            {imageProjects.length > 0 && (
+              <div className="w-full">
+                <div className="flex items-baseline justify-between gap-4 pb-3 mb-5 md:mb-6 border-b border-zinc-200/70 dark:border-zinc-800/80">
+                  <div className="flex items-baseline gap-2 min-w-0">
+                    <h3 className="text-sm sm:text-base font-semibold tracking-tight text-zinc-900 dark:text-white truncate">
+                      {translateDynamic('Karya Gambar')}
+                    </h3>
+                    <span className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums shrink-0">
+                      · {imageProjects.length}
+                    </span>
+                  </div>
+                </div>
 
-              return (
-                <>
-                  {visibleProjects.map((project, index) => {
-                    const cinematicCardClass = 'bg-zinc-100 dark:bg-[#111111] border-transparent dark:border-zinc-800/50 shadow-md group-hover:shadow-xl';
-                    const totalCardImages = getProjectGalleryUrls(project).length;
+                <motion.div
+                  key={'img_' + activeCategory + '_' + (searchQuery ? searchQuery : 'all') + '_' + layoutMode}
+                  variants={gridContainerVariants}
+                  initial="hidden"
+                  animate="visible"
+                  className={
+                    layoutMode === 'grid-2'
+                      ? 'columns-2 md:columns-2 gap-3 sm:gap-4 md:gap-6 lg:gap-8 [column-fill:_balance]'
+                      : 'columns-1 sm:columns-2 lg:columns-3 gap-6 md:gap-7 lg:gap-8 [column-fill:_balance]'
+                  }
+                >
+                  {(() => {
+                    const is50Limited = !isSecondHalfLoaded;
+                    const displayLimit = is50Limited ? Math.max(1, Math.ceil(imageProjects.length / 2)) : imageProjects.length;
+                    const visibleProjects = is50Limited ? imageProjects.slice(0, displayLimit) : imageProjects;
 
                     return (
-                      <motion.div 
-                        variants={cardItemVariants}
-                        key={project.id ? `project-${project.id}` : `project-idx-${index}`} 
-                        className={`cv-auto group relative w-full ${layoutMode === 'grid-2' ? 'break-inside-avoid mb-3 sm:mb-4 md:mb-6' : 'break-inside-avoid mb-6 md:mb-7 lg:mb-8'} rounded-xl sm:rounded-2xl overflow-hidden cursor-pointer border hover:shadow-xl transition-shadow duration-200 ${cinematicCardClass}`} 
-                        onMouseEnter={() => preloadProjectGallery(project)}
-                        onTouchStart={() => preloadProjectGallery(project)}
-                        onClick={() => handleOpenArticle(project)}
-                      >
-                        {totalCardImages > 1 && (
-                          <div
-                            aria-label={`Gambar 1 dari ${totalCardImages}`}
-                            className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/75 border border-white/20 text-white text-[10px] sm:text-[11px] font-semibold tabular-nums shadow-sm pointer-events-none select-none"
-                          >
-                            <Layers className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
-                            <span>1 / {totalCardImages}</span>
+                      <>
+                        {visibleProjects.map((project, index) => {
+                          const cinematicCardClass = 'bg-zinc-100 dark:bg-[#111111] border-zinc-200/70 dark:border-zinc-800/60';
+                          const totalCardImages = getProjectGalleryUrls(project).length;
+
+                          return (
+                            <motion.div
+                              variants={cardItemVariants}
+                              key={project.id ? `project-${project.id}` : `project-idx-${index}`}
+                              className={`cv-auto group relative w-full ${layoutMode === 'grid-2' ? 'break-inside-avoid mb-3 sm:mb-4 md:mb-6' : 'break-inside-avoid mb-6 md:mb-7 lg:mb-8'} rounded-xl sm:rounded-2xl overflow-hidden cursor-pointer border transition-colors duration-200 hover:border-zinc-300 dark:hover:border-zinc-700 ${cinematicCardClass}`}
+                              onMouseEnter={() => preloadProjectGallery(project)}
+                              onTouchStart={() => preloadProjectGallery(project)}
+                              onClick={() => handleOpenArticle(project)}
+                            >
+                              {isAdminAuth && (
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 z-20 flex items-center gap-1.5"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingProject(project);
+                                      setIsAddModalOpen(true);
+                                    }}
+                                    aria-label={`Edit ${project.title}`}
+                                    title="Edit"
+                                    className="w-8 h-8 rounded-full bg-white/95 dark:bg-zinc-900/95 hover:bg-white dark:hover:bg-zinc-800 text-zinc-900 dark:text-white border border-black/10 dark:border-white/15 shadow-sm flex items-center justify-center transition-all active:scale-95 cursor-pointer"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeletingProject(project)}
+                                    aria-label={`Hapus ${project.title}`}
+                                    title="Hapus"
+                                    className="w-8 h-8 rounded-full bg-white/95 dark:bg-zinc-900/95 hover:bg-red-600 text-red-600 hover:text-white border border-black/10 dark:border-white/15 shadow-sm flex items-center justify-center transition-all active:scale-95 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              )}
+                              {totalCardImages > 1 && (
+                                <div
+                                  aria-label={`Gambar 1 dari ${totalCardImages}`}
+                                  className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/75 border border-white/20 text-white text-[10px] sm:text-[11px] font-semibold tabular-nums shadow-sm pointer-events-none select-none"
+                                >
+                                  <Layers className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
+                                  <span>1 / {totalCardImages}</span>
+                                </div>
+                              )}
+                              {project.image ? (
+                                <PortfolioLazyImage
+                                  src={project.image}
+                                  alt={translateDynamic(project.title)}
+                                  priority={index < 2}
+                                  index={index}
+                                  width={project.imageWidth}
+                                  height={project.imageHeight}
+                                  aspectRatio={project.aspectRatio}
+                                  className="w-full h-auto transition-transform duration-200 ease-out group-hover:scale-[1.02] block"
+                                  skeletonClassName="rounded-xl sm:rounded-2xl"
+                                  aspectClass={layoutMode === 'grid-2' ? "min-h-[140px] sm:min-h-[260px]" : "min-h-[200px] sm:min-h-[260px]"}
+                                  containerClassName="relative w-full overflow-hidden bg-zinc-100 dark:bg-zinc-900 rounded-xl sm:rounded-2xl"
+                                />
+                              ) : (
+                                <PortfolioLazyImage
+                                  src={FALLBACK_IMAGE}
+                                  alt={translateDynamic(project.title)}
+                                  priority={index < 2}
+                                  index={index}
+                                  width={800}
+                                  height={600}
+                                  className="w-full h-auto transition-transform duration-200 ease-out group-hover:scale-[1.02] block"
+                                  skeletonClassName="rounded-xl sm:rounded-2xl"
+                                  aspectClass={layoutMode === 'grid-2' ? "min-h-[140px] sm:min-h-[260px]" : "min-h-[200px] sm:min-h-[260px]"}
+                                  containerClassName="relative w-full overflow-hidden bg-zinc-100 dark:bg-zinc-900 rounded-xl sm:rounded-2xl"
+                                />
+                              )}
+                            </motion.div>
+                          );
+                        })}
+
+                        {is50Limited && imageProjects.length > displayLimit && (
+                          <div className="col-span-full w-full flex flex-col items-center justify-center pt-8 pb-3 text-center">
+                            <button
+                              type="button"
+                              onClick={() => onExpandRemaining?.()}
+                              className="group min-h-[44px] inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-xs font-semibold bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-900 dark:hover:bg-zinc-800 text-zinc-900 dark:text-zinc-100 border border-zinc-200/80 dark:border-zinc-800 transition-all active:scale-95 cursor-pointer"
+                            >
+                              <span>{translateDynamic(`Tampilkan Sisa Karya (+${imageProjects.length - displayLimit})`)}</span>
+                              <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
+                            </button>
                           </div>
                         )}
-                        {project.image ? (
-                          <PortfolioLazyImage 
-                            src={project.image} 
-                            alt={translateDynamic(project.title)} 
-                            priority={index < 2}
-                            index={index}
-                            width={project.imageWidth}
-                            height={project.imageHeight}
-                            aspectRatio={project.aspectRatio}
-                            className="w-full h-auto transition-transform duration-200 ease-out group-hover:scale-[1.02] block" 
-                            skeletonClassName="rounded-xl sm:rounded-2xl"
-                            aspectClass={layoutMode === 'grid-2' ? "min-h-[140px] sm:min-h-[260px]" : "min-h-[200px] sm:min-h-[260px]"}
-                            containerClassName="relative w-full overflow-hidden bg-zinc-100 dark:bg-zinc-900 rounded-xl sm:rounded-2xl"
-                          />
-                        ) : (
-                          <PortfolioLazyImage 
-                            src={FALLBACK_IMAGE} 
-                            alt={translateDynamic(project.title)} 
-                            priority={index < 2}
-                            index={index}
-                            width={800}
-                            height={600}
-                            className="w-full h-auto transition-transform duration-200 ease-out group-hover:scale-[1.02] block" 
-                            skeletonClassName="rounded-xl sm:rounded-2xl"
-                            aspectClass={layoutMode === 'grid-2' ? "min-h-[140px] sm:min-h-[260px]" : "min-h-[200px] sm:min-h-[260px]"}
-                            containerClassName="relative w-full overflow-hidden bg-zinc-100 dark:bg-zinc-900 rounded-xl sm:rounded-2xl"
-                          />
-                        )}
-                      </motion.div>
+                      </>
                     );
-                  })}
+                  })()}
+                </motion.div>
+              </div>
+            )}
 
-                  {is50Limited && filteredProjects.length > displayLimit && (
-                    <div className="col-span-full w-full flex flex-col items-center justify-center pt-8 pb-3 text-center">
-                      <button
-                        type="button"
-                        onClick={() => onExpandRemaining?.()}
-                        className="group min-h-[44px] inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-xs font-semibold bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-900 dark:hover:bg-zinc-800 text-zinc-900 dark:text-zinc-100 border border-zinc-200/80 dark:border-zinc-800 transition-all active:scale-95 cursor-pointer"
-                      >
-                        <span>{translateDynamic(`Tampilkan Sisa Karya (+${filteredProjects.length - displayLimit})`)}</span>
-                        <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
-                      </button>
-                    </div>
-                  )}
-                </>
-              );
-            })()}
-            
+            {/* Section 2: Karya Link & Undangan Digital (rasio penuh tanpa crop + toggle 1/2 kolom masonry) */}
+            {linkProjects.length > 0 && (
+              <section
+                aria-label={allLinkAreInvitations ? 'Undangan Digital' : 'Undangan Digital & Link'}
+                className={
+                  hasBothSections
+                    ? 'mt-12 md:mt-16 pt-8 md:pt-10 border-t border-zinc-200/70 dark:border-zinc-800/70'
+                    : 'w-full pt-2'
+                }
+              >
+                <div className="flex items-center justify-between gap-4 pb-3 mb-5 md:mb-6 border-b border-zinc-200/70 dark:border-zinc-800/70">
+                  <div className="flex items-baseline gap-2 min-w-0">
+                    <h3 className="text-sm sm:text-base font-semibold tracking-tight text-zinc-900 dark:text-white truncate">
+                      {translateDynamic(
+                        allLinkAreInvitations ? 'Undangan Digital' : 'Undangan Digital & Link'
+                      )}
+                    </h3>
+                    <span className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums shrink-0">
+                      · {linkProjects.length}
+                    </span>
+                  </div>
+
+                  {/* Toggle tata letak: 1 kolom / 2 kolom masonry (3 kolom desktop) */}
+                  <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-100/90 dark:bg-[#141414] border border-zinc-200/70 dark:border-zinc-800 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleSetUndanganLayoutMode('single')}
+                      title="Satu kolom"
+                      aria-label="Tampilan satu kolom"
+                      aria-pressed={undanganLayoutMode === 'single'}
+                      className={`w-10 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                        undanganLayoutMode === 'single'
+                          ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white'
+                          : 'text-zinc-400 dark:text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
+                        <rect x="3" y="3" width="14" height="5.5" rx="1.3" />
+                        <rect x="3" y="11.5" width="14" height="5.5" rx="1.3" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSetUndanganLayoutMode('masonry')}
+                      title="Dua kolom (tiga di desktop)"
+                      aria-label="Tampilan dua kolom masonry"
+                      aria-pressed={undanganLayoutMode === 'masonry'}
+                      className={`w-10 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                        undanganLayoutMode === 'masonry'
+                          ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white'
+                          : 'text-zinc-400 dark:text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
+                        <rect x="2.5" y="3" width="6.8" height="14" rx="1.3" />
+                        <rect x="10.7" y="3" width="6.8" height="9" rx="1.3" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+
+                <motion.div
+                  key={'link_' + activeCategory + '_' + (searchQuery ? searchQuery : 'all') + '_' + undanganLayoutMode}
+                  variants={gridContainerVariants}
+                  initial="hidden"
+                  animate="visible"
+                  className={
+                    undanganLayoutMode === 'single'
+                      ? 'flex flex-col max-w-xl'
+                      : 'columns-2 lg:columns-3 gap-4 sm:gap-5 md:gap-6 [column-fill:_balance]'
+                  }
+                >
+                  {linkProjects.map((project, index) => (
+                    <PortfolioLinkCard
+                      key={project.id ? `link-project-${project.id}` : `link-project-idx-${index}`}
+                      project={project}
+                      onOpen={handleOpenArticle}
+                      onOpenInvitation={handleNavigateInvitation}
+                      isAdminAuth={isAdminAuth}
+                      onMeasuredDimensions={handleMeasuredUndanganDimensions}
+                      onEdit={(p) => {
+                        setEditingProject(p);
+                        setIsAddModalOpen(true);
+                      }}
+                      onDelete={(p) => setDeletingProject(p)}
+                      translateDynamic={translateDynamic}
+                    />
+                  ))}
+                </motion.div>
+              </section>
+            )}
+
             {filteredProjects.length === 0 && (
               searchQuery ? (
                 <div className="col-span-full py-20 text-center">
@@ -1608,9 +2170,38 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                 </div>
               )
             )}
-          </motion.div>
+          </div>
         )}
       </div>
+
+      {/* Admin-only Add/Edit Karya Modal */}
+      {isAdminAuth && (
+        <AddKaryaModal
+          isOpen={isAddModalOpen}
+          editingProject={editingProject}
+          onClose={() => {
+            setIsAddModalOpen(false);
+            setEditingProject(null);
+          }}
+        />
+      )}
+
+      {/* Admin-only Delete Confirmation Modal */}
+      {isAdminAuth && (
+        <ConfirmModal
+          isOpen={Boolean(deletingProject)}
+          title="Hapus Karya"
+          message={`Apakah Anda yakin ingin menghapus "${deletingProject?.title || 'karya ini'}"? Tindakan ini tidak dapat dibatalkan.`}
+          confirmText="Hapus"
+          cancelText="Batal"
+          variant="danger"
+          isProcessing={isDeleting}
+          onConfirm={handleConfirmDelete}
+          onClose={() => {
+            if (!isDeleting) setDeletingProject(null);
+          }}
+        />
+      )}
 
       {/* Quick View Project Modal */}
       <AnimatePresence>
@@ -2100,16 +2691,30 @@ export default function Portfolio({ isSecondHalfLoaded = true, onExpandRemaining
                       <MessageCircle size={15} /> {translateDynamic('Diskusi Proyek')}
                     </a>
 
-                    {/* Tombol Buka Link Langsung jika ada */}
-                    {(selectedProject.liveUrl || selectedProject.link) ? (
-                      <a
-                        href={selectedProject.liveUrl || selectedProject.link}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="py-2.5 px-4 text-xs font-semibold rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-black hover:opacity-90 flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95"
-                      >
-                        <ExternalLink size={15} /> {translateDynamic('Kunjungi Tautan')}
-                      </a>
+                    {/* Tombol Buka Link Langsung / Undangan Internal jika ada */}
+                    {getProjectExternalUrl(selectedProject) ? (
+                      isUndanganProject(selectedProject) && getInvitationUrl(selectedProject) ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const proj = selectedProject;
+                            handleCloseArticle();
+                            handleNavigateInvitation(proj);
+                          }}
+                          className="py-2.5 px-4 text-xs font-semibold rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-black hover:opacity-90 flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95 cursor-pointer"
+                        >
+                          <ArrowUpRight size={15} /> {translateDynamic(getLinkProjectButtonLabel(selectedProject))}
+                        </button>
+                      ) : (
+                        <a
+                          href={getProjectExternalUrl(selectedProject)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="py-2.5 px-4 text-xs font-semibold rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-black hover:opacity-90 flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95"
+                        >
+                          <ExternalLink size={15} /> {translateDynamic(getLinkProjectButtonLabel(selectedProject))}
+                        </a>
+                      )
                     ) : (
                       <button 
                         onClick={handleCopyLink}

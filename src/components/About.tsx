@@ -133,15 +133,13 @@ export default function About() {
          </div>
 
          {/* BARIS 2: Sub-Info Kontak & Domisili */}
-         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-zinc-500 dark:text-zinc-400 mt-3">
-           <div className="inline-flex items-center gap-1.5 shrink-0">
-             <MapPin className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500" />
-             <span>{settings.contactLocation || t('about.location')}</span>
-           </div>
+           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-zinc-500 dark:text-zinc-400 mt-3">
+             <div className="inline-flex items-center gap-1.5 shrink-0">
+               <MapPin className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500" />
+               <span>{settings.contactLocation || t('about.location')}</span>
+             </div>
 
-           <span className="text-zinc-300 dark:text-zinc-700 select-none" aria-hidden="true">/</span>
-
-           <div className="inline-flex items-center gap-1.5 shrink-0">
+             <div className="inline-flex items-center gap-1.5 shrink-0">
              <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
              <button
                type="button"

@@ -2,8 +2,14 @@ import { useState, useEffect, useRef } from 'react';
 import ArchiveMoveModal from './ArchiveMoveModal';
 import ConfirmModal from './ConfirmModal';
 import { motion } from 'motion/react';
-import { Project, categories } from '../types/project';
-import { Edit, Trash, EyeOff, Eye, Plus, X, Check, Upload, Loader2, Link as LinkIcon, Archive, AlertCircle, Handshake, Download, GripVertical, ChevronLeft, ChevronRight, ArrowUp, ArrowDown, LayoutGrid, Star, RotateCcw, Images } from 'lucide-react';
+import {
+  Project,
+  categories,
+  sanitizeExternalProjectUrl,
+  isUndanganDigitalCategory,
+  getProjectExternalUrl,
+} from '../types/project';
+import { Edit, Trash, EyeOff, Eye, Plus, X, Check, Upload, Loader2, Link as LinkIcon, ExternalLink, Archive, AlertCircle, Handshake, Download, GripVertical, ChevronLeft, ChevronRight, ArrowUp, ArrowDown, LayoutGrid, Star, RotateCcw, Images } from 'lucide-react';
 import { 
   getStoredProjects, 
   saveStoredProjects, 
@@ -63,6 +69,7 @@ export default function PortfolioAdmin() {
   const [draggedImageIdx, setDraggedImageIdx] = useState<number | null>(null);
   const [dragOverImageIdx, setDragOverImageIdx] = useState<number | null>(null);
   const [newGalleryUrl, setNewGalleryUrl] = useState('');
+  const [fetchingLinkMeta, setFetchingLinkMeta] = useState(false);
 
   // Mode Tata Letak & Urutan Karya Admin
   const [isLayoutMode, setIsLayoutMode] = useState(false);
@@ -400,14 +407,17 @@ export default function PortfolioAdmin() {
         }
       }
 
+      const cleanLink = sanitizeExternalProjectUrl(editingProject.liveUrl || editingProject.link);
       const cleanMainImage = persistedMain || persistedImages[0] || '';
-      if (!cleanMainImage) {
-        showToast("Pilih dan unggah gambar karya terlebih dahulu.", "error");
+      if (!cleanMainImage && !cleanLink) {
+        showToast("Pilih gambar karya atau masukkan link undangan / tautan terlebih dahulu.", "error");
         return;
       }
-      const finalImages = persistedImages.length > 0
-        ? [cleanMainImage, ...persistedImages.filter((u) => u !== cleanMainImage)]
-        : [cleanMainImage];
+      const finalImages = cleanMainImage
+        ? (persistedImages.length > 0
+            ? [cleanMainImage, ...persistedImages.filter((u) => u !== cleanMainImage)]
+            : [cleanMainImage])
+        : [];
 
       const docId = editingProject.id.toString();
       const nowMs = Date.now();
@@ -440,6 +450,8 @@ export default function PortfolioAdmin() {
         description: (editingProject.description || '').trim(),
         date: (editingProject.date || '').trim() || new Date().toISOString().split('T')[0],
         role: (editingProject.role || '').trim(),
+        link: cleanLink,
+        liveUrl: cleanLink,
         aspectRatio: editingProject.aspectRatio || '',
         draft: Boolean(editingProject.draft),
         isCollaboration: Boolean(editingProject.isCollaboration),
@@ -610,6 +622,8 @@ export default function PortfolioAdmin() {
       description: '',
       date: '',
       role: '',
+      link: '',
+      liveUrl: '',
       aspectRatio: '',
       draft: false,
       isCollaboration: false,
@@ -617,6 +631,70 @@ export default function PortfolioAdmin() {
       collaborationLogo: collabLogo || siteSettings.collaboration?.partnerLogo || '',
       collaborationText: siteSettings.collaboration?.collaborationText ?? ''
     });
+  };
+
+  const handleFetchLinkThumbnail = async (rawUrl?: string) => {
+    if (!editingProject || fetchingLinkMeta) return;
+    const candidate = sanitizeExternalProjectUrl(
+      rawUrl !== undefined ? rawUrl : (editingProject.liveUrl || editingProject.link)
+    );
+    if (!candidate) {
+      showToast('Masukkan link yang valid (diawali https:// atau http://).', 'error');
+      return;
+    }
+
+    setFetchingLinkMeta(true);
+    try {
+      const resp = await fetch(`/api/social-preview?url=${encodeURIComponent(candidate)}`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data) {
+        showToast('Gagal mengambil pratinjau dari link tersebut. Anda tetap bisa mengunggah thumbnail manual.', 'error');
+        return;
+      }
+
+      const firstImage = Array.isArray(data.images) && data.images.length > 0
+        ? (String(data.images[0]?.proxyUrl || data.images[0]?.url || '').trim())
+        : '';
+      const fetchedTitle = typeof data.title === 'string' ? data.title.trim() : '';
+      const fetchedDesc = typeof data.caption === 'string' ? data.caption.trim() : '';
+
+      setUploadError(null);
+      setEditingProject((prev) => {
+        if (!prev) return prev;
+        const restImages = getGalleryImageList(prev).filter((u) => u !== firstImage);
+        return {
+          ...prev,
+          link: candidate,
+          liveUrl: candidate,
+          ...(firstImage
+            ? {
+                image: firstImage,
+                images: [firstImage, ...restImages],
+                imageWidth: undefined,
+                imageHeight: undefined,
+              }
+            : {}),
+          ...(!prev.title.trim() && fetchedTitle ? { title: fetchedTitle } : {}),
+          ...(!prev.description.trim() && fetchedDesc ? { description: fetchedDesc } : {}),
+        };
+      });
+
+      if (firstImage) {
+        showToast('Thumbnail dari link berhasil diambil!');
+      } else {
+        showToast(
+          data.warning || 'Link tidak memiliki gambar pratinjau (og:image). Unggah thumbnail manual bila perlu.',
+          'error'
+        );
+      }
+    } catch {
+      showToast('Tidak dapat terhubung ke server untuk mengambil thumbnail.', 'error');
+    } finally {
+      setFetchingLinkMeta(false);
+    }
   };
 
   /**
@@ -1272,9 +1350,16 @@ export default function PortfolioAdmin() {
                     required
                   />
                   <datalist id="category-options">
-                    {Array.from(new Set(projects.map(p => p.category))).filter(Boolean).map(c => (
-                      <option key={c as string} value={c as string} />
-                    ))}
+                    {Array.from(
+                      new Set([
+                        ...categories.filter((c) => c !== 'Semua'),
+                        ...projects.map((p) => p.category),
+                      ])
+                    )
+                      .filter(Boolean)
+                      .map((c) => (
+                        <option key={c as string} value={c as string} />
+                      ))}
                   </datalist>
                 </div>
 
@@ -1314,6 +1399,79 @@ export default function PortfolioAdmin() {
                   className="w-full bg-transparent border-b border-zinc-300 dark:border-zinc-800/50 py-3 text-sm focus:border-black dark:focus:border-sky-400 outline-none transition-colors text-black dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600"
                   placeholder="CONTOH: VISUAL DESIGNER"
                 />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <label className="text-[10px] font-bold text-black dark:text-zinc-400 flex items-center gap-1.5">
+                    <LinkIcon size={12} />
+                    <span>
+                      {isUndanganDigitalCategory(editingProject.category)
+                        ? 'Link Undangan Digital'
+                        : 'Link Karya / Tautan Eksternal (Opsional)'}
+                    </span>
+                  </label>
+                  {getProjectExternalUrl(editingProject) && (
+                    <a
+                      href={getProjectExternalUrl(editingProject)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[10px] font-semibold text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white transition-colors"
+                    >
+                      <ExternalLink size={11} />
+                      <span>Tes Buka</span>
+                    </a>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="url"
+                    value={editingProject.liveUrl || editingProject.link || ''}
+                    onChange={(e) => {
+                      const nextUrl = e.target.value;
+                      setEditingProject({
+                        ...editingProject,
+                        link: nextUrl,
+                        liveUrl: nextUrl,
+                      });
+                    }}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData?.getData('text')?.trim();
+                      if (pasted && !editingProject.image) {
+                        const safe = sanitizeExternalProjectUrl(pasted);
+                        if (safe) {
+                          window.setTimeout(() => {
+                            void handleFetchLinkThumbnail(safe);
+                          }, 80);
+                        }
+                      }
+                    }}
+                    className="flex-1 min-w-0 bg-transparent border-b border-zinc-300 dark:border-zinc-800/50 py-3 text-sm focus:border-black dark:focus:border-sky-400 outline-none transition-colors text-black dark:text-white placeholder-zinc-400 dark:placeholder-zinc-600"
+                    placeholder={
+                      isUndanganDigitalCategory(editingProject.category)
+                        ? 'https://nama-undangan.domain.com/...'
+                        : 'https://... (isi jika karya berupa link / web)'
+                    }
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleFetchLinkThumbnail()}
+                    disabled={fetchingLinkMeta || !(editingProject.liveUrl || editingProject.link || '').trim()}
+                    className="shrink-0 inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-black text-white dark:bg-white dark:text-black text-[11px] font-semibold hover:opacity-85 disabled:opacity-40 transition-all cursor-pointer"
+                  >
+                    {fetchingLinkMeta ? (
+                      <Loader2 size={13} className="animate-spin" />
+                    ) : (
+                      <LinkIcon size={13} />
+                    )}
+                    <span>{fetchingLinkMeta ? 'Mengambil...' : 'Ambil Thumbnail'}</span>
+                  </button>
+                </div>
+                <p className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-1.5 leading-relaxed">
+                  {isUndanganDigitalCategory(editingProject.category)
+                    ? 'Thumbnail akan diambil otomatis dari link undangan dan ditampilkan terpisah di section Undangan Digital dengan tombol "Lihat Undangan".'
+                    : 'Karya yang memiliki link akan dipisahkan ke section khusus tautan di menu Karya.'}
+                </p>
               </div>
 
             </div>

@@ -1275,6 +1275,11 @@ app.all('/api/social-preview', (req: Request, res: Response): void => {
   void extractHandler(req as any, res);
 });
 
+app.all('/api/check-embed', (req: Request, res: Response): void => {
+  req.query = { ...(req.query || {}), mode: 'check-embed' };
+  void extractHandler(req as any, res);
+});
+
 app.all('/api/extract', (req: Request, res: Response): void => {
   void extractHandler(req as any, res);
 });

@@ -7,11 +7,12 @@
 // - Never caches dynamic /api/* JSON payloads or Firestore requests so data stays live.
 // ============================================================================
 
-const STATIC_CACHE_NAME = 'portfolio-static-v11';
+const STATIC_CACHE_NAME = 'portfolio-static-v12';
+const SHELL_CACHE_NAME = 'portfolio-shell-v12';
 const IMAGE_CACHE_NAME = 'portfolio-images-v1';
 const FONT_CACHE_NAME = 'portfolio-fonts-v8';
 
-const CURRENT_CACHES = [STATIC_CACHE_NAME, IMAGE_CACHE_NAME, FONT_CACHE_NAME];
+const CURRENT_CACHES = [STATIC_CACHE_NAME, SHELL_CACHE_NAME, IMAGE_CACHE_NAME, FONT_CACHE_NAME];
 
 const PRECACHE_ASSETS = [
   '/manifest.json',
@@ -317,12 +318,19 @@ self.addEventListener('fetch', (event) => {
 
   const hostname = url.hostname.toLowerCase();
 
-  // NEVER intercept API JSON routes (except cacheable /api/media-cache images), Firestore/Auth endpoints, Vite dev modules, videos, or range requests
+  // NEVER intercept API JSON/proxy routes (except cacheable public /api/media-cache images), secret endpoints, Firestore/Auth endpoints, Vite dev modules, videos, or range requests
   if (
     request.headers.has('range') ||
+    url.pathname.startsWith('/api/secret-lock') ||
+    url.pathname.startsWith('/api/otp') ||
+    url.pathname.startsWith('/api/public-videos') ||
+    url.pathname.startsWith('/api/hls') ||
+    url.pathname.startsWith('/api/video') ||
+    url.pathname.startsWith('/api/img') ||
     (url.pathname.startsWith('/api/') && !isServerMediaCacheRequest(url)) ||
     url.pathname.endsWith('.mp4') ||
     url.pathname.endsWith('.webm') ||
+    url.pathname.endsWith('.m3u8') ||
     url.pathname.startsWith('/@vite/') ||
     url.pathname.startsWith('/@fs/') ||
     url.pathname.startsWith('/src/') ||
@@ -336,6 +344,61 @@ self.addEventListener('fetch', (event) => {
     url.searchParams.has('t') ||
     url.searchParams.has('nocache')
   ) {
+    return;
+  }
+
+  // 0. App Shell (same-origin JS/CSS bundles): Stale-While-Revalidate (never caches no-store/private)
+  if (
+    url.origin === self.location.origin &&
+    (request.destination === 'script' || request.destination === 'style' || /\.(?:js|mjs|css)$/i.test(url.pathname))
+  ) {
+    event.respondWith(
+      caches.open(SHELL_CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(request, { ignoreVary: true });
+        const fetchPromise = fetch(request)
+          .then((res) => {
+            const cc = (res.headers.get('cache-control') || '').toLowerCase();
+            if (res && res.status === 200 && !cc.includes('no-store') && !cc.includes('private')) {
+              cache.put(request, res.clone());
+            }
+            return res;
+          })
+          .catch(() => cached);
+        return cached || fetchPromise;
+      })
+    );
+    return;
+  }
+
+  // 0b. Navigation shell (HTML): Network-First with cached shell fallback ONLY for non-no-store responses
+  if (
+    url.origin === self.location.origin &&
+    request.mode === 'navigate' &&
+    !url.pathname.startsWith('/api/')
+  ) {
+    event.respondWith(
+      caches.open(SHELL_CACHE_NAME).then(async (cache) => {
+        try {
+          const networkRes = await fetch(request);
+          const cc = (networkRes.headers.get('cache-control') || '').toLowerCase();
+          const robots = (networkRes.headers.get('x-robots-tag') || '').toLowerCase();
+          if (
+            networkRes &&
+            networkRes.status === 200 &&
+            !cc.includes('no-store') &&
+            !cc.includes('private') &&
+            !robots.includes('noindex')
+          ) {
+            cache.put('/', networkRes.clone());
+          }
+          return networkRes;
+        } catch {
+          const fallbackShell = await cache.match('/');
+          if (fallbackShell) return fallbackShell;
+          throw new Error('Offline');
+        }
+      })
+    );
     return;
   }
 
@@ -372,6 +435,16 @@ self.addEventListener('message', (event) => {
 
   if (data.type === 'PRECACHE_IMAGES' && Array.isArray(data.urls)) {
     event.waitUntil(precacheImageUrls(data.urls));
+    return;
+  }
+
+  if (data.type === 'CLEAR_SECRET_CACHE') {
+    event.waitUntil(
+      Promise.all([
+        caches.delete('secret-vault-media-v1'),
+        caches.delete('secret-vault-media'),
+      ])
+    );
     return;
   }
 

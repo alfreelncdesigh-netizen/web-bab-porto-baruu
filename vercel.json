@@ -51,6 +51,10 @@
       "destination": "/api/extract?mode=preview"
     },
     {
+      "source": "/api/check-embed",
+      "destination": "/api/extract?mode=check-embed"
+    },
+    {
       "source": "/api/img",
       "destination": "/api/extract?mode=img"
     },
