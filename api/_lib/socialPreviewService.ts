@@ -2602,6 +2602,7 @@ function resolveSafeMediaContentType(rawContentType: string, parsedUrl: URL): {
   contentType: string;
   isSafeImage: boolean;
   isSafeVideo: boolean;
+  isSafeAudio: boolean;
   isHlsPlaylist: boolean;
 } {
   const mime = (rawContentType || '').split(';')[0].trim().toLowerCase();
@@ -2621,30 +2622,58 @@ function resolveSafeMediaContentType(rawContentType: string, parsedUrl: URL): {
     mime === 'video/mp2t' ||
     mime === 'video/iso.segment';
 
+  let isSafeAudio =
+    !isHlsPlaylist &&
+    (mime === 'audio/mp4' ||
+      mime === 'audio/mp4a-latm' ||
+      mime === 'audio/x-m4a' ||
+      mime === 'audio/m4a' ||
+      mime === 'audio/aac' ||
+      mime === 'audio/x-aac' ||
+      mime === 'audio/mpeg' ||
+      mime === 'audio/mp3' ||
+      mime === 'audio/webm' ||
+      mime === 'audio/ogg' ||
+      mime === 'audio/opus' ||
+      mime === 'audio/mp2t');
+
   let resolvedMime = isHlsPlaylist ? 'application/vnd.apple.mpegurl' : mime;
   if (
     !isSafeImage &&
     !isSafeVideo &&
+    !isSafeAudio &&
     (!mime || mime === 'application/octet-stream' || mime === 'binary/octet-stream')
   ) {
-    const extMatch = parsedUrl.pathname.match(/\.(mp4|webm|mov|m4v|ts|m4s|m3u8)$/i);
+    const extMatch = parsedUrl.pathname.match(/\.(mp4|webm|mov|m4v|ts|m4s|m3u8|m4a|aac|mp3|oga|opus)$/i);
     if (extMatch?.[1]) {
-      isSafeVideo = true;
       const ext = extMatch[1].toLowerCase();
-      resolvedMime =
-        ext === 'm3u8'
-          ? 'application/vnd.apple.mpegurl'
-          : ext === 'webm'
-          ? 'video/webm'
-          : ext === 'mov'
-          ? 'video/quicktime'
-          : ext === 'ts'
-          ? 'video/mp2t'
-          : 'video/mp4';
+      if (ext === 'm4a' || ext === 'aac' || ext === 'mp3' || ext === 'oga' || ext === 'opus') {
+        isSafeAudio = true;
+        resolvedMime =
+          ext === 'm4a'
+            ? 'audio/mp4'
+            : ext === 'aac'
+            ? 'audio/aac'
+            : ext === 'mp3'
+            ? 'audio/mpeg'
+            : 'audio/ogg';
+      } else {
+        isSafeVideo = true;
+        resolvedMime =
+          ext === 'm3u8'
+            ? 'application/vnd.apple.mpegurl'
+            : ext === 'webm'
+            ? 'video/webm'
+            : ext === 'mov'
+            ? 'video/quicktime'
+            : ext === 'ts'
+            ? 'video/mp2t'
+            : 'video/mp4';
+      }
     }
   }
 
-  return { contentType: resolvedMime, isSafeImage, isSafeVideo, isHlsPlaylist };
+  return { contentType: resolvedMime, isSafeImage, isSafeVideo, isSafeAudio, isHlsPlaylist };
 }
 
 export async function openProxiedSocialMediaStream(
@@ -2662,6 +2691,7 @@ export async function openProxiedSocialMediaStream(
   acceptRanges?: string;
   maxBytes: number;
   isSafeVideo: boolean;
+  isSafeAudio: boolean;
   isHlsPlaylist: boolean;
 } | null> {
   const parsed = parseAndValidatePublicUrl(rawMediaUrl);
@@ -2672,7 +2702,8 @@ export async function openProxiedSocialMediaStream(
 
   const reqHeaders: Record<string, string> = {
     'User-Agent': BROWSER_UA,
-    Accept: 'video/mp4,video/webm,application/vnd.apple.mpegurl,image/avif,image/webp,image/*;q=0.8,*/*;q=0.5',
+    Accept:
+      'video/mp4,video/webm,audio/mp4,audio/aac,audio/*;q=0.9,application/vnd.apple.mpegurl,image/avif,image/webp,image/*;q=0.8,*/*;q=0.5',
   };
   if (rangeHeader && /^bytes=\d*-\d*$/i.test(rangeHeader.trim())) {
     reqHeaders.Range = rangeHeader.trim();
@@ -2689,18 +2720,20 @@ export async function openProxiedSocialMediaStream(
   if (!res || (!res.response.ok && res.response.status !== 206) || !res.response.body) return null;
 
   const finalParsed = parseAndValidatePublicUrl(res.finalUrl) || parsed;
-  const { contentType, isSafeImage, isSafeVideo, isHlsPlaylist } = resolveSafeMediaContentType(
+  const { contentType, isSafeImage, isSafeVideo, isSafeAudio, isHlsPlaylist } = resolveSafeMediaContentType(
     res.response.headers.get('content-type') || '',
     finalParsed
   );
-  if (!isSafeImage && !isSafeVideo) {
+  const allowAudioStream = Boolean(options?.allowAnyPublicVideoHost && isSafeAudio);
+  if (!isSafeImage && !isSafeVideo && !allowAudioStream) {
     try {
       await res.response.body.cancel();
     } catch {}
     return null;
   }
 
-  const maxBytes = isSafeVideo ? MAX_PROXY_VIDEO_BYTES : MAX_PROXY_IMAGE_BYTES;
+  const isStreamMedia = isSafeVideo || allowAudioStream;
+  const maxBytes = isStreamMedia ? MAX_PROXY_VIDEO_BYTES : MAX_PROXY_IMAGE_BYTES;
   const rawLen = Number(res.response.headers.get('content-length') || 0);
   if (rawLen > 0 && rawLen > maxBytes) {
     try {
@@ -2711,7 +2744,7 @@ export async function openProxiedSocialMediaStream(
 
   const contentRange = res.response.headers.get('content-range') || undefined;
   const acceptRanges =
-    res.response.headers.get('accept-ranges') || (isSafeVideo && !isHlsPlaylist ? 'bytes' : undefined);
+    res.response.headers.get('accept-ranges') || (isStreamMedia && !isHlsPlaylist ? 'bytes' : undefined);
 
   return {
     body: res.response.body,
@@ -2723,6 +2756,7 @@ export async function openProxiedSocialMediaStream(
     ...(acceptRanges ? { acceptRanges } : {}),
     maxBytes,
     isSafeVideo,
+    isSafeAudio,
     isHlsPlaylist,
   };
 }

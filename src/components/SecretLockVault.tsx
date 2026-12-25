@@ -291,7 +291,7 @@ export default function SecretLockVault({
   );
   const [activeItem, setActiveItem] = useState<SecretVaultItem | null>(null);
   const [activeSlideIndex, setActiveSlideIndex] = useState<number>(initialUi.openSlideIndex || 0);
-  const [globalMuted, setGlobalMuted] = useState<boolean>(true);
+  const [globalMuted, setGlobalMuted] = useState<boolean>(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [downloadedKey, setDownloadedKey] = useState<string | null>(null);

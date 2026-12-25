@@ -316,7 +316,7 @@ async function handleVideoOrHls(
       { allowAnyPublicVideoHost: true }
     );
 
-    if (!streamed || !streamed.isSafeVideo) {
+    if (!streamed || (!streamed.isSafeVideo && !streamed.isSafeAudio)) {
       if (streamed?.body) {
         try {
           await streamed.body.cancel();
@@ -371,11 +371,7 @@ async function handleVideoOrHls(
         }
       }
       const rawManifest = Buffer.concat(chunks).toString('utf-8');
-      const rewritten = rewriteHlsPlaylist(
-        rawManifest,
-        streamed.finalUrl,
-        mode === 'hls' ? '/api/hls' : '/api/video'
-      );
+      const rewritten = rewriteHlsPlaylist(rawManifest, streamed.finalUrl, '/api/hls');
       const outBuf = Buffer.from(rewritten, 'utf-8');
 
       res.statusCode = 200;

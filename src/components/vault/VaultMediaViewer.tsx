@@ -167,10 +167,17 @@ function ViewerVideoSlide({
   const [isSeeking, setIsSeeking] = useState<boolean>(false);
   const [centerFlash, setCenterFlash] = useState<'play' | 'pause' | null>(null);
   const [controlsVisible, setControlsVisible] = useState<boolean>(true);
+  const [autoplayMuted, setAutoplayMuted] = useState<boolean>(false);
+
+  const effectiveMuted = isMuted || autoplayMuted;
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const isSeekingRef = useRef<boolean>(false);
+  const isActiveRef = useRef<boolean>(isActive);
+  const isMutedRef = useRef<boolean>(isMuted);
+  isActiveRef.current = isActive;
+  isMutedRef.current = isMuted;
   const flashTimerRef = useRef<number | null>(null);
   const hideControlsTimerRef = useRef<number | null>(null);
 
@@ -227,6 +234,7 @@ function ViewerVideoSlide({
     setCurrentTime(0);
     setDuration(0);
     setBufferedEnd(0);
+    setAutoplayMuted(false);
     setUseHlsProxy(isSocialCdnNeedingProxy(media.url));
     setUsedVideoProxy(isSocialCdnNeedingProxy(media.url));
 
@@ -269,6 +277,20 @@ function ViewerVideoSlide({
       });
       hls.loadSource(hlsUrl);
       hls.attachMedia(vid);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (!isActiveRef.current) return;
+        vid.defaultMuted = false;
+        vid.volume = 1;
+        vid.muted = isMutedRef.current;
+        vid.play().catch((err: unknown) => {
+          const errName = (err as { name?: string } | null)?.name;
+          if (errName === 'NotAllowedError') {
+            vid.muted = true;
+            setAutoplayMuted(true);
+            vid.play().catch(() => {});
+          }
+        });
+      });
       hls.on(Hls.Events.ERROR, (_ev, data) => {
         if (!data.fatal) return;
         hls.destroy();
@@ -293,21 +315,31 @@ function ViewerVideoSlide({
   useEffect(() => {
     const vid = videoRef.current;
     if (!vid) return;
-    vid.muted = isMuted;
-  }, [isMuted]);
+    vid.defaultMuted = false;
+    vid.volume = 1;
+    vid.muted = effectiveMuted;
+  }, [effectiveMuted]);
 
   useEffect(() => {
     const vid = videoRef.current;
     if (!vid) return;
     if (isActive && !failed) {
-      vid.play().catch(() => {
-        vid.muted = true;
-        vid.play().catch(() => {});
+      if (isHls && !vid.currentSrc && !vid.src) return;
+      vid.defaultMuted = false;
+      vid.volume = 1;
+      vid.muted = isMuted || autoplayMuted;
+      vid.play().catch((err: unknown) => {
+        const errName = (err as { name?: string } | null)?.name;
+        if (errName === 'NotAllowedError') {
+          vid.muted = true;
+          setAutoplayMuted(true);
+          vid.play().catch(() => {});
+        }
       });
     } else {
       vid.pause();
     }
-  }, [isActive, failed, src, useHlsProxy]);
+  }, [isActive, failed, src, useHlsProxy, isHls]);
 
   const syncDuration = (vid: HTMLVideoElement) => {
     const d = vid.duration;
@@ -327,10 +359,46 @@ function ViewerVideoSlide({
     }
   };
 
+  const handleUnmuteNow = useCallback(() => {
+    const vid = videoRef.current;
+    setAutoplayMuted(false);
+    if (vid) {
+      vid.defaultMuted = false;
+      vid.volume = 1;
+      vid.muted = false;
+      if (vid.paused && !failed) {
+        vid.play().catch(() => {});
+      }
+    }
+    if (isMuted) {
+      onToggleMute();
+    }
+    revealControls();
+  }, [failed, isMuted, onToggleMute, revealControls]);
+
+  const handleMuteButtonClick = useCallback(() => {
+    if (effectiveMuted) {
+      handleUnmuteNow();
+      return;
+    }
+    const vid = videoRef.current;
+    if (vid) vid.muted = true;
+    setAutoplayMuted(false);
+    if (!isMuted) {
+      onToggleMute();
+    }
+    revealControls();
+  }, [effectiveMuted, handleUnmuteNow, isMuted, onToggleMute, revealControls]);
+
   const handleTogglePlayPause = useCallback(() => {
     const vid = videoRef.current;
     if (!vid || failed) return;
     if (vid.paused || vid.ended) {
+      if (autoplayMuted && !isMuted) {
+        setAutoplayMuted(false);
+        vid.muted = false;
+        vid.volume = 1;
+      }
       vid.play().catch(() => {});
       triggerCenterFlash('play');
     } else {
@@ -338,15 +406,20 @@ function ViewerVideoSlide({
       triggerCenterFlash('pause');
     }
     revealControls();
-  }, [failed, triggerCenterFlash, revealControls]);
+  }, [failed, autoplayMuted, isMuted, triggerCenterFlash, revealControls]);
 
   const handleStageTap = useCallback(() => {
+    const vid = videoRef.current;
+    if (autoplayMuted && vid && !vid.paused) {
+      handleUnmuteNow();
+      return;
+    }
     if (!controlsVisible) {
       revealControls();
       return;
     }
     handleTogglePlayPause();
-  }, [controlsVisible, revealControls, handleTogglePlayPause]);
+  }, [autoplayMuted, controlsVisible, handleUnmuteNow, revealControls, handleTogglePlayPause]);
 
   const handleSkipBy = useCallback((deltaSeconds: number) => {
     const vid = videoRef.current;
@@ -469,6 +542,21 @@ function ViewerVideoSlide({
           </div>
         )}
 
+        {autoplayMuted && ready && !failed && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleUnmuteNow();
+            }}
+            className="absolute top-3 left-3 z-30 inline-flex items-center gap-1.5 rounded-full bg-black/75 hover:bg-black/90 border border-white/20 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm cursor-pointer transition-colors"
+            aria-label="Aktifkan suara video"
+          >
+            <VolumeX size={14} />
+            <span>Aktifkan suara</span>
+          </button>
+        )}
+
         <video
           ref={videoRef}
           src={isHls ? undefined : src || undefined}
@@ -477,7 +565,7 @@ function ViewerVideoSlide({
           playsInline
           preload="metadata"
           loop
-          muted={isMuted}
+          muted={effectiveMuted}
           onClick={(e) => {
             e.stopPropagation();
             handleStageTap();
@@ -648,15 +736,12 @@ function ViewerVideoSlide({
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => {
-                  onToggleMute();
-                  revealControls();
-                }}
-                aria-label={isMuted ? 'Aktifkan suara' : 'Bisukan suara'}
-                title={isMuted ? 'Aktifkan suara' : 'Bisukan suara'}
+                onClick={handleMuteButtonClick}
+                aria-label={effectiveMuted ? 'Aktifkan suara' : 'Bisukan suara'}
+                title={effectiveMuted ? 'Aktifkan suara' : 'Bisukan suara'}
                 className="w-10 h-10 rounded-full hover:bg-white/15 active:scale-95 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
-                {isMuted ? <VolumeX size={19} /> : <Volume2 size={19} />}
+                {effectiveMuted ? <VolumeX size={19} /> : <Volume2 size={19} />}
               </button>
 
               <button
