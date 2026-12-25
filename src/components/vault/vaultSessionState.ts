@@ -1,7 +1,7 @@
 import type { SecretVaultItem } from '../../lib/secretVault';
 import { clearSecretVaultMediaCache } from '../../lib/secretVault';
 
-export type VaultTab = 'home' | 'search' | 'settings';
+export type VaultTab = 'home' | 'search' | 'trash' | 'settings';
 export type VaultMediaFilter = 'all' | 'video' | 'image';
 
 export interface VaultUiSnapshot {
@@ -53,7 +53,7 @@ function lastRouteStorageKey(publicMode: boolean): string {
 }
 
 /**
- * Strips known subroutes (/search, /settings, /item/:id) from the current pathname
+ * Strips known subroutes (/search, /trash, /settings, /item/:id) from the current pathname
  * so Secret Lock preserves whatever secret VAULT_PATH served the page, and publicMode
  * stays under /video.
  */
@@ -64,7 +64,7 @@ export function resolveVaultBasePath(publicMode: boolean): string {
   const raw = window.location.pathname.replace(/\/+$/, '') || '/vault';
   const stripped = raw
     .replace(/\/item\/[^/]+$/i, '')
-    .replace(/\/(?:search|settings)$/i, '')
+    .replace(/\/(?:search|trash|settings)$/i, '')
     .replace(/\/+$/, '');
   return stripped || '/vault';
 }
@@ -93,6 +93,9 @@ export function parseVaultRoute(publicMode: boolean): ParsedVaultRoute {
   if (/^\/search$/i.test(suffix)) {
     return { basePath, tab: 'search', itemId: null };
   }
+  if (/^\/trash$/i.test(suffix)) {
+    return { basePath, tab: 'trash', itemId: null };
+  }
   if (/^\/settings$/i.test(suffix)) {
     return { basePath, tab: 'settings', itemId: null };
   }
@@ -110,6 +113,7 @@ export function buildVaultRoutePath(
     return `${cleanBase}/item/${encodeURIComponent(itemId)}`;
   }
   if (tab === 'search') return `${cleanBase}/search`;
+  if (tab === 'trash') return `${cleanBase}/trash`;
   if (tab === 'settings') return `${cleanBase}/settings`;
   return cleanBase;
 }
@@ -141,7 +145,7 @@ export function loadVaultUiState(publicMode: boolean): VaultUiSnapshot {
     if (!raw) return { ...DEFAULT_UI_STATE };
     const parsed = JSON.parse(raw) as Partial<VaultUiSnapshot>;
     const validTab: VaultTab =
-      parsed.activeTab === 'search' || parsed.activeTab === 'settings'
+      parsed.activeTab === 'search' || parsed.activeTab === 'trash' || parsed.activeTab === 'settings'
         ? parsed.activeTab
         : 'home';
     const validMedia: VaultMediaFilter =

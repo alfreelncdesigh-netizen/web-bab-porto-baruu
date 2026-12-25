@@ -156,17 +156,78 @@
     },
     "SecretItem": {
       "title": "SecretItem",
-      "description": "Encrypted Secret Lock item envelope accessed by verified master admin via Firebase Web SDK (AES-256-GCM encrypted server-side).",
+      "description": "AES-256-GCM envelope-encrypted Secret Lock item (encV: 3, encrypted with random DEK + fresh 12-byte IV). Soft delete uses deletedAt timestamp.",
       "type": "object",
       "properties": {
+        "encV": { "type": "number", "description": "3 for client-side DEK envelope encryption (legacy 1/2 supported for read/migration)." },
+        "iv": { "type": "string", "maxLength": 200 },
+        "ct": { "type": "string", "maxLength": 950000 },
+        "keyVersion": { "type": "number" },
+        "revision": { "type": "number" },
+        "deletedAt": { "type": ["string", "null"], "description": "Firestore Timestamp when soft-deleted in Trash, or null when active." },
+        "createdAt": { "type": "string", "description": "Firestore serverTimestamp()." },
+        "updatedAt": { "type": "string", "description": "Firestore serverTimestamp()." }
+      },
+      "required": ["encV", "iv", "ct", "keyVersion", "revision", "deletedAt", "createdAt", "updatedAt"]
+    },
+    "SecretItemVersion": {
+      "title": "SecretItemVersion",
+      "description": "Append-only previous ciphertext snapshot archived before every item overwrite, soft delete, restore, import, or migration.",
+      "type": "object",
+      "properties": {
+        "revision": { "type": "number" },
         "encV": { "type": "number" },
         "iv": { "type": "string", "maxLength": 200 },
-        "tag": { "type": "string", "maxLength": 200 },
         "ct": { "type": "string", "maxLength": 950000 },
-        "createdAt": { "type": "string", "maxLength": 64 },
-        "updatedAt": { "type": "string", "maxLength": 64 }
+        "tag": { "type": "string", "maxLength": 200 },
+        "keyVersion": { "type": "number" },
+        "deletedAt": { "type": ["string", "null"] },
+        "archivedAt": { "type": "string", "description": "Firestore serverTimestamp()." }
       },
-      "required": ["encV", "iv", "tag", "ct", "createdAt", "updatedAt"]
+      "required": ["revision", "encV", "iv", "ct", "deletedAt", "archivedAt"]
+    },
+    "SecretItemHistory": {
+      "title": "SecretItemHistory",
+      "description": "Append-only brief audit trail of changes for each Secret Lock item.",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "enum": ["create", "update", "soft_delete", "restore", "import", "migrate"] },
+        "revision": { "type": "number" },
+        "actorEmail": { "type": "string" },
+        "createdAt": { "type": "string", "description": "Firestore serverTimestamp()." }
+      },
+      "required": ["action", "revision", "actorEmail", "createdAt"]
+    },
+    "SecretVaultKeyring": {
+      "title": "SecretVaultKeyring",
+      "description": "Wrapped 256-bit DEK metadata (PBKDF2-SHA256 >= 600,000 iterations). Never stores plaintext DEK or password.",
+      "type": "object",
+      "properties": {
+        "version": { "type": "number" },
+        "keyVersion": { "type": "number" },
+        "kdf": { "type": "string", "enum": ["PBKDF2-SHA256"] },
+        "iterations": { "type": "number" },
+        "dekFingerprint": { "type": "string", "maxLength": 64 },
+        "passwordWrap": { "type": "object" },
+        "recoveryWrap": { "type": "object" },
+        "previousPasswordWraps": { "type": "array" },
+        "createdAt": { "type": "string", "description": "Firestore serverTimestamp()." },
+        "updatedAt": { "type": "string", "description": "Firestore serverTimestamp()." }
+      },
+      "required": ["version", "keyVersion", "kdf", "iterations", "dekFingerprint", "passwordWrap", "recoveryWrap", "previousPasswordWraps", "createdAt", "updatedAt"]
+    },
+    "SecretVaultKeyringHistory": {
+      "title": "SecretVaultKeyringHistory",
+      "description": "Append-only keyring change history (setup, change_password, recover_password, rotate_recovery_key, import_backup).",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string" },
+        "keyVersion": { "type": "number" },
+        "actorEmail": { "type": "string" },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "description": "Firestore serverTimestamp()." }
+      },
+      "required": ["action", "keyVersion", "actorEmail", "createdAt"]
     },
     "SecretLockMeta": {
       "title": "SecretLockMeta",
@@ -231,11 +292,27 @@
     },
     "secret_items": {
       "schema": { "$ref": "#/entities/SecretItem" },
-      "description": "AES-256-GCM encrypted Secret Lock items accessed by verified master admin via Firebase Web SDK."
+      "description": "AES-256-GCM envelope-encrypted Secret Lock items (database: alfreelncwebsite). Soft delete sets deletedAt."
+    },
+    "secret_items/{itemId}/versions/{versionId}": {
+      "schema": { "$ref": "#/entities/SecretItemVersion" },
+      "description": "Append-only archived ciphertext snapshots before each item mutation."
+    },
+    "secret_items/{itemId}/history/{histId}": {
+      "schema": { "$ref": "#/entities/SecretItemHistory" },
+      "description": "Append-only audit trail per Secret Lock item."
+    },
+    "secret_lock_meta/vault_keyring": {
+      "schema": { "$ref": "#/entities/SecretVaultKeyring" },
+      "description": "Wrapped DEK keyring (passwordWrap, recoveryWrap, previousPasswordWraps). Never deletable."
+    },
+    "secret_lock_meta/vault_keyring/history/{histId}": {
+      "schema": { "$ref": "#/entities/SecretVaultKeyringHistory" },
+      "description": "Append-only audit history of keyring updates."
     },
     "secret_lock_meta": {
       "schema": { "$ref": "#/entities/SecretLockMeta" },
-      "description": "Hashed Secret Lock backup codes (doc: backup_codes) accessed by verified master admin via Firebase Web SDK."
+      "description": "Hashed Secret Lock OTP backup codes (doc: backup_codes) accessed by verified master admin via Firebase Web SDK."
     }
   }
 }

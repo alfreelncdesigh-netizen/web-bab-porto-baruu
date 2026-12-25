@@ -18,15 +18,114 @@ service cloud.firestore {
       return docId is string && docId.matches('^[a-zA-Z0-9_-]{1,120}$');
     }
 
-    function isValidSecretItemEnvelope(data) {
-      return data.keys().hasAll(['encV', 'iv', 'tag', 'ct', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['encV', 'iv', 'tag', 'ct', 'createdAt', 'updatedAt']) &&
-        (data.encV == 1 || data.encV == 2) &&
+    function isValidWrappedDekMap(w) {
+      return w is map &&
+        w.keys().hasAll(['salt', 'iv', 'ct', 'wrappedAt']) &&
+        w.keys().hasOnly(['salt', 'iv', 'ct', 'wrappedAt']) &&
+        w.salt is string && w.salt.size() >= 16 && w.salt.size() <= 128 &&
+        w.iv is string && w.iv.size() >= 12 && w.iv.size() <= 128 &&
+        w.ct is string && w.ct.size() >= 16 && w.ct.size() <= 512 &&
+        w.wrappedAt is string && w.wrappedAt.size() >= 1 && w.wrappedAt.size() <= 64;
+    }
+
+    function isValidVaultKeyring(data) {
+      return data.keys().hasAll([
+          'version',
+          'keyVersion',
+          'kdf',
+          'iterations',
+          'dekFingerprint',
+          'passwordWrap',
+          'recoveryWrap',
+          'previousPasswordWraps',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'version',
+          'keyVersion',
+          'kdf',
+          'iterations',
+          'dekFingerprint',
+          'passwordWrap',
+          'recoveryWrap',
+          'previousPasswordWraps',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.version == 1 &&
+        data.keyVersion is int && data.keyVersion >= 1 && data.keyVersion <= 1000000 &&
+        data.kdf == 'PBKDF2-SHA256' &&
+        data.iterations is int && data.iterations >= 600000 && data.iterations <= 5000000 &&
+        data.dekFingerprint is string && data.dekFingerprint.matches('^[0-9a-f]{64}$') &&
+        isValidWrappedDekMap(data.passwordWrap) &&
+        isValidWrappedDekMap(data.recoveryWrap) &&
+        data.previousPasswordWraps is list && data.previousPasswordWraps.size() <= 5 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidKeyringHistory(data) {
+      return data.keys().hasAll(['action', 'keyVersion', 'actorEmail', 'createdAt']) &&
+        data.keys().hasOnly(['action', 'keyVersion', 'actorEmail', 'note', 'createdAt']) &&
+        data.action in ['setup', 'change_password', 'recover_password', 'rotate_recovery_key', 'import_backup'] &&
+        data.keyVersion is int && data.keyVersion >= 1 && data.keyVersion <= 1000000 &&
+        data.actorEmail is string && data.actorEmail.lower() == request.auth.token.email.lower() &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 500)) &&
+        data.createdAt == request.time;
+    }
+
+    function isValidEnvelopeV3(data) {
+      return data.keys().hasAll([
+          'encV',
+          'iv',
+          'ct',
+          'keyVersion',
+          'revision',
+          'deletedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'encV',
+          'iv',
+          'ct',
+          'keyVersion',
+          'revision',
+          'deletedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.encV == 3 &&
         data.iv is string && data.iv.size() >= 12 && data.iv.size() <= 200 &&
-        data.tag is string && data.tag.size() >= 16 && data.tag.size() <= 200 &&
         data.ct is string && data.ct.size() >= 1 && data.ct.size() <= 950000 &&
-        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64 &&
-        data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
+        data.keyVersion is int && data.keyVersion >= 1 && data.keyVersion <= 1000000 &&
+        data.revision is int && data.revision >= 1 && data.revision <= 1000000 &&
+        (data.deletedAt == null || data.deletedAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidItemVersion(data) {
+      return data.keys().hasAll(['revision', 'encV', 'iv', 'ct', 'deletedAt', 'archivedAt']) &&
+        data.keys().hasOnly(['revision', 'encV', 'iv', 'ct', 'tag', 'keyVersion', 'deletedAt', 'archivedAt']) &&
+        data.revision is int && data.revision >= 0 && data.revision <= 1000000 &&
+        (data.encV == 1 || data.encV == 2 || data.encV == 3) &&
+        data.iv is string && data.iv.size() >= 1 && data.iv.size() <= 200 &&
+        data.ct is string && data.ct.size() >= 1 && data.ct.size() <= 950000 &&
+        (!('tag' in data) || (data.tag is string && data.tag.size() <= 200)) &&
+        (!('keyVersion' in data) || (data.keyVersion is int && data.keyVersion >= 1)) &&
+        (data.deletedAt == null || data.deletedAt is timestamp) &&
+        data.archivedAt == request.time;
+    }
+
+    function isValidItemHistory(data) {
+      return data.keys().hasAll(['action', 'revision', 'actorEmail', 'createdAt']) &&
+        data.keys().hasOnly(['action', 'revision', 'actorEmail', 'createdAt']) &&
+        data.action in ['create', 'update', 'soft_delete', 'restore', 'import', 'migrate'] &&
+        data.revision is int && data.revision >= 0 && data.revision <= 1000000 &&
+        data.actorEmail is string && data.actorEmail.lower() == request.auth.token.email.lower() &&
+        data.createdAt == request.time;
     }
 
     function isValidBackupCodesDoc(data) {
@@ -37,11 +136,74 @@ service cloud.firestore {
         data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
     }
 
-    // Secret Lock items: encrypted AES-256-GCM envelopes, admin only
+    // Secret Lock items: AES-256-GCM envelope-encrypted with random DEK (encV 3), admin only.
+    // Permanent delete is ONLY allowed after soft delete (deletedAt != null).
     match /secret_items/{itemId} {
       allow read: if isMasterAdmin();
-      allow create, update: if isMasterAdmin() && isValidSecretDocId(itemId) && isValidSecretItemEnvelope(request.resource.data);
-      allow delete: if isMasterAdmin() && isValidSecretDocId(itemId);
+      allow create: if isMasterAdmin() &&
+        isValidSecretDocId(itemId) &&
+        isValidEnvelopeV3(request.resource.data) &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if isMasterAdmin() &&
+        isValidSecretDocId(itemId) &&
+        isValidEnvelopeV3(request.resource.data) &&
+        request.resource.data.updatedAt == request.time &&
+        (
+          (resource.data.encV == 3 && request.resource.data.createdAt == resource.data.createdAt) ||
+          ((resource.data.encV == 1 || resource.data.encV == 2) && request.resource.data.createdAt == request.time)
+        );
+      allow delete: if isMasterAdmin() &&
+        isValidSecretDocId(itemId) &&
+        resource.data.deletedAt != null;
+
+      // Append-only version snapshots saved before every overwrite/delete
+      match /versions/{versionId} {
+        allow read: if isMasterAdmin();
+        allow create: if isMasterAdmin() &&
+          isValidSecretDocId(itemId) &&
+          isValidSecretDocId(versionId) &&
+          isValidItemVersion(request.resource.data);
+        allow update, delete: if false;
+      }
+
+      // Append-only change history per item
+      match /history/{histId} {
+        allow read: if isMasterAdmin();
+        allow create: if isMasterAdmin() &&
+          isValidSecretDocId(itemId) &&
+          isValidSecretDocId(histId) &&
+          isValidItemHistory(request.resource.data);
+        allow update, delete: if false;
+      }
+    }
+
+    // Envelope encryption keyring (wrapped DEK only, zero plaintext DEK/password). Never deletable.
+    match /secret_lock_meta/vault_keyring {
+      allow read: if isMasterAdmin();
+      allow create: if isMasterAdmin() &&
+        isValidVaultKeyring(request.resource.data) &&
+        request.resource.data.keyVersion == 1 &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if isMasterAdmin() &&
+        isValidVaultKeyring(request.resource.data) &&
+        request.resource.data.version == resource.data.version &&
+        request.resource.data.kdf == resource.data.kdf &&
+        request.resource.data.dekFingerprint == resource.data.dekFingerprint &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.updatedAt == request.time &&
+        request.resource.data.keyVersion >= resource.data.keyVersion;
+      allow delete: if false;
+
+      // Append-only keyring audit history
+      match /history/{histId} {
+        allow read: if isMasterAdmin();
+        allow create: if isMasterAdmin() &&
+          isValidSecretDocId(histId) &&
+          isValidKeyringHistory(request.resource.data);
+        allow update, delete: if false;
+      }
     }
 
     // Secret Lock backup codes metadata (scrypt hashes only), admin only

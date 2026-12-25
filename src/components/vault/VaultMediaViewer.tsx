@@ -17,6 +17,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  History,
   Loader2,
   Maximize2,
   Minimize2,
@@ -66,6 +67,7 @@ interface VaultMediaViewerProps {
   onDownload: (media: VaultMediaItem, label: string, slideIndex: number, btnKey: string) => void;
   onEdit: (item: SecretVaultItem) => void;
   onRequestDelete: (item: SecretVaultItem) => void;
+  onOpenHistory?: (item: SecretVaultItem) => void;
   onSlideChange?: (idx: number) => void;
   onPlaybackFailed?: (itemId: string, mediaUrl: string) => void;
 }
@@ -738,6 +740,7 @@ export function VaultMediaViewer({
   onDownload,
   onEdit,
   onRequestDelete,
+  onOpenHistory,
   onSlideChange,
   onPlaybackFailed,
 }: VaultMediaViewerProps) {
@@ -1285,6 +1288,18 @@ export function VaultMediaViewer({
                 <Download size={21} strokeWidth={1.85} />
               )}
             </button>
+
+            {onOpenHistory && (
+              <button
+                type="button"
+                onClick={() => onOpenHistory(item)}
+                aria-label="Riwayat"
+                title="Riwayat versi"
+                className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
+              >
+                <History size={20} strokeWidth={1.85} />
+              </button>
+            )}
 
             {canModify && (
               <>

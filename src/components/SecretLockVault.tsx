@@ -39,17 +39,13 @@ import {
   type SocialPlatform,
   type VaultCommentItem,
   type VaultMediaItem,
-  clearAllSecretItems,
   compressUploadedImageFile,
   computeTotpRemainingSeconds,
-  createSecretItem,
   deleteLocalVideoFile,
-  deleteSecretItem,
   destroyStoredVault,
   downloadVaultMediaItem,
   extractSocialPostMedia,
   fetchLegacyVaultMeta,
-  fetchSecretItems,
   fetchSecretLockStatus,
   getTotpClockOffsetMs,
   getVaultItemMedia,
@@ -66,10 +62,38 @@ import {
   revokeAllVaultObjectUrls,
   sanitizeExternalUrl,
   saveLocalVideoFile,
-  updateSecretItem,
   verifySecretLockOtp,
   warmSecretVaultMediaCache,
 } from '../lib/secretVault';
+import {
+  changeVaultPassword,
+  createVaultItem,
+  exportEncryptedVaultBackup,
+  fetchItemHistoryAndVersions,
+  fetchKeyringHistory,
+  fetchVaultKeyring,
+  generateStableSecretItemId,
+  importEncryptedVaultBackup,
+  loadVaultItemsFromFirestore,
+  permanentlyDeleteTrashItem,
+  recoverVaultPasswordWithKey,
+  restoreItemFromVersionSnapshot,
+  restoreVaultItem,
+  rotateVaultRecoveryKey,
+  setupVaultKeyring,
+  softDeleteAllActiveItems,
+  softDeleteVaultItem,
+  updateVaultItem,
+  verifyAndUnlockWithPassword,
+  type DecryptedVaultItemEntry,
+  type EnvelopeSecretItemRecord,
+  type KeyringHistoryEntry,
+  type LegacyVaultItemDoc,
+  type UndecryptableVaultDoc,
+  type VaultItemHistoryEntry,
+  type VaultItemVersionEntry,
+} from '../lib/secretEnvelopeStore';
+import type { VaultKeyringData } from '../lib/vaultEnvelopeCrypto';
 import { useFirebaseAuth } from '../contexts/FirebaseAuthContext';
 import {
   fetchBackendPublicVideos,
@@ -94,6 +118,17 @@ import {
 import { VaultFeedCard, VaultFeedSkeleton } from './vault/VaultFeedCard';
 import { VaultMediaViewer } from './vault/VaultMediaViewer';
 import { AddEditBottomSheet, DeleteConfirmSheet } from './vault/VaultSheets';
+import {
+  ChangePasswordModal,
+  ImportBackupModal,
+  ItemHistoryModal,
+  KeyringHistoryList,
+  RecoveryKeyModal,
+  VaultSetupScreen,
+  VaultUnlockScreen,
+  formatShortDateTime,
+} from './vault/VaultEnvelopeModals';
+import { RotateCcw, Upload } from 'lucide-react';
 
 interface SecretLockVaultProps {
   sessionMaterial?: string;
@@ -156,9 +191,38 @@ export default function SecretLockVault({
   const [stage, setStage] = useState<'loading' | 'verify_2fa' | 'unlocked'>(
     publicMode ? 'unlocked' : 'loading'
   );
+  // Single source of truth for Secret Lock is Firestore (never localStorage/sessionStorage)
   const [items, setItems] = useState<SecretVaultItem[]>(() =>
-    publicMode ? loadLocalPublicVideos() : loadSessionItemsCache(false)
+    publicMode ? loadLocalPublicVideos() : []
   );
+  const [trashItems, setTrashItems] = useState<DecryptedVaultItemEntry[]>([]);
+  const [undecryptableDocs, setUndecryptableDocs] = useState<UndecryptableVaultDoc[]>([]);
+  const [legacyDocs, setLegacyDocs] = useState<LegacyVaultItemDoc[]>([]);
+  const [keyringHistory, setKeyringHistory] = useState<KeyringHistoryEntry[]>([]);
+
+  // Envelope encryption keyring state (raw DEK stays strictly in React ref memory)
+  const [keyring, setKeyring] = useState<VaultKeyringData | null>(null);
+  const [keyringStatus, setKeyringStatus] = useState<
+    'idle' | 'loading' | 'missing' | 'ready' | 'error'
+  >('idle');
+  const [keyringError, setKeyringError] = useState<string | null>(null);
+  const [dekUnlocked, setDekUnlocked] = useState<boolean>(false);
+  const rawDekRef = useRef<Uint8Array | null>(null);
+
+  // Envelope modals & history viewer state
+  const [showChangePassword, setShowChangePassword] = useState<boolean>(false);
+  const [freshRecoveryKey, setFreshRecoveryKey] = useState<string | null>(null);
+  const [isRotatingRecoveryKey, setIsRotatingRecoveryKey] = useState<boolean>(false);
+  const [isExportingBackup, setIsExportingBackup] = useState<boolean>(false);
+  const [showImportBackup, setShowImportBackup] = useState<boolean>(false);
+  const [historyTarget, setHistoryTarget] = useState<{ id: string; title: string } | null>(null);
+  const [itemHistory, setItemHistory] = useState<VaultItemHistoryEntry[]>([]);
+  const [itemVersions, setItemVersions] = useState<VaultItemVersionEntry[]>([]);
+  const [loadingItemHistory, setLoadingItemHistory] = useState<boolean>(false);
+  const [permanentDeleteTarget, setPermanentDeleteTarget] = useState<DecryptedVaultItemEntry | null>(null);
+  const [isRestoringId, setIsRestoringId] = useState<string | null>(null);
+  const isSavingItemRef = useRef<boolean>(false);
+
   const [isLoadingItems, setIsLoadingItems] = useState<boolean>(() => !publicMode);
   const [loadError, setLoadError] = useState<{ message: string; code?: string } | null>(null);
   const [syncWarning, setSyncWarning] = useState<string | null>(null);
@@ -377,16 +441,27 @@ export default function SecretLockVault({
     }
   }, [pendingOpenItemId, items]);
 
-  // Logout (wipes secret memory, sessionStorage, SW secret caches)
+  // Logout (wipes secret memory, DEK, sessionStorage, SW secret caches)
   const handleLogout = useCallback(async () => {
     if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+    rawDekRef.current = null;
+    setDekUnlocked(false);
+    setKeyring(null);
+    setKeyringStatus('idle');
+    setKeyringError(null);
+    loadedForUidRef.current = null;
     if (!publicMode) {
       await logoutSecretLock();
       await clearSecretVaultSessionState(false);
     }
     setItems([]);
+    setTrashItems([]);
+    setUndecryptableDocs([]);
+    setLegacyDocs([]);
+    setKeyringHistory([]);
     setActiveItem(null);
     setFreshBackupCodes(null);
+    setFreshRecoveryKey(null);
     revokeAllVaultObjectUrls();
     onExit();
   }, [publicMode, onExit]);
@@ -400,7 +475,10 @@ export default function SecretLockVault({
         const lastRoute = buildVaultRoutePath(basePath, activeTab, activeItem?.id || null);
         saveVaultUiState(false, { lastRoute });
         await clearSecretVaultSessionState(true);
+        rawDekRef.current = null;
+        setDekUnlocked(false);
         setItems([]);
+        setTrashItems([]);
         setActiveItem(null);
         const statusResp = await fetchSecretLockStatus();
         if (statusResp && statusResp.stage === 'stage1') {
@@ -419,6 +497,31 @@ export default function SecretLockVault({
       events.forEach((ev) => window.removeEventListener(ev, resetTimer));
     };
   }, [publicMode, stage, basePath, activeTab, activeItem, onExit]);
+
+  // Load keyring from Firestore (alfreelncwebsite) before decrypting items
+  const loadKeyringFromFirestore = useCallback(async () => {
+    if (publicMode) return;
+    if (!firebaseAuthReady || !isFirebaseMasterAdmin) return;
+    setKeyringStatus('loading');
+    setKeyringError(null);
+    try {
+      const kr = await fetchVaultKeyring();
+      if (!kr) {
+        setKeyring(null);
+        setKeyringStatus('missing');
+      } else {
+        setKeyring(kr);
+        setKeyringStatus('ready');
+      }
+    } catch (err) {
+      setKeyringStatus('error');
+      setKeyringError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal membaca kunci enkripsi (vault_keyring) dari Firestore.'
+      );
+    }
+  }, [publicMode, firebaseAuthReady, isFirebaseMasterAdmin]);
 
   // Initial load & weak-network auto-retry
   const fetchItemsFromBackend = useCallback(
@@ -441,10 +544,7 @@ export default function SecretLockVault({
         return false;
       }
 
-      if (!firebaseAuthReady) {
-        console.log('[SecretLock] Waiting for onAuthStateChanged before querying Firestore');
-        return false;
-      }
+      if (!firebaseAuthReady) return false;
       if (!isFirebaseMasterAdmin) {
         setIsLoadingItems(false);
         setLoadError({
@@ -456,88 +556,56 @@ export default function SecretLockVault({
         return true;
       }
 
+      if (!rawDekRef.current) {
+        setIsLoadingItems(false);
+        await loadKeyringFromFirestore();
+        return true;
+      }
+
       if (isRetry) {
         setIsRetryingLoad(true);
         setLoadError(null);
         if (itemsRef.current.length === 0) setIsLoadingItems(true);
+      } else if (itemsRef.current.length === 0) {
+        setIsLoadingItems(true);
       }
 
-      let timeoutId: number | null = null;
-      const remoteItems = await Promise.race([
-        fetchSecretItems(),
-        new Promise<{ ok: false; status: number; code: string; error: string }>((resolve) => {
-          timeoutId = window.setTimeout(() => {
-            console.log('[SecretLock] Hard 10s load timeout reached');
-            resolve({
-              ok: false,
-              status: 504,
-              code: 'FIRESTORE_ERROR',
-              error:
-                'Gagal memuat: batas waktu 10 detik terlampaui saat menghubungi Secret Lock Firestore. Periksa koneksi atau database di Firebase Console.',
-            });
-          }, 10000);
-        }),
-      ]).finally(() => {
-        if (timeoutId !== null) window.clearTimeout(timeoutId);
-      });
-
-      if (isRetry) setIsRetryingLoad(false);
-
-      if (remoteItems.ok === true) {
-        console.log('[SecretLock] Loaded items successfully:', remoteItems.items.length);
-        setItems(remoteItems.items);
-        saveSessionItemsCache(false, remoteItems.items);
+      try {
+        const res = await loadVaultItemsFromFirestore(rawDekRef.current);
+        const activeList = res.activeItems.map((entry) => entry.item as SecretVaultItem);
+        setItems(activeList);
+        setTrashItems(res.trashItems);
+        setUndecryptableDocs(res.undecryptableDocs);
+        setLegacyDocs(res.legacyDocs);
         setLoadError(null);
-        setSyncWarning(remoteItems.syncWarning || null);
+        setSyncWarning(null);
         setIsWeakNetwork(false);
         setRetryAttempt(0);
         setIsLoadingItems(false);
-        void warmSecretVaultMediaCache(remoteItems.items);
+        if (activeList.length > 0) {
+          void warmSecretVaultMediaCache(activeList);
+        }
+        void fetchKeyringHistory().then(setKeyringHistory);
         return true;
-      }
-
-      const fail = remoteItems as Extract<typeof remoteItems, { ok: false }>;
-      console.log('[SecretLock] Load failed:', {
-        status: fail.status,
-        code: fail.code,
-        error: fail.error,
-      });
-      setIsLoadingItems(false);
-      if (
-        fail.code === 'FIRESTORE_AUTH_REQUIRED' ||
-        fail.code === 'FIRESTORE_PERMISSION_DENIED' ||
-        fail.code === 'FIRESTORE_QUOTA_EXCEEDED' ||
-        fail.code === 'FIRESTORE_ERROR'
-      ) {
-        setLoadError({ message: fail.error, code: fail.code });
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Gagal membaca data Secret Lock dari Firestore.';
+        setIsLoadingItems(false);
+        setLoadError({ message: msg, code: 'FIRESTORE_ERROR' });
         setIsWeakNetwork(false);
         return true;
+      } finally {
+        if (isRetry) setIsRetryingLoad(false);
       }
-
-      if (fail.status === 401) {
-        const currentRoute = buildVaultRoutePath(basePath, activeTab, activeItem?.id || null);
-        saveVaultUiState(false, { lastRoute: currentRoute });
-        await clearSecretVaultSessionState(true);
-        onExit();
-        return true;
-      }
-
-      // Network / transient failure: keep cached items visible and show weak-network banner
-      setIsWeakNetwork(true);
-      if (itemsRef.current.length === 0) {
-        setLoadError({ message: fail.error, code: fail.code });
-      }
-      return false;
     },
     [
       publicMode,
       firebaseAuthReady,
       isFirebaseMasterAdmin,
       globalGoogleAuthError,
-      basePath,
-      activeTab,
-      activeItem,
-      onExit,
+      loadKeyringFromFirestore,
     ]
   );
 
@@ -591,6 +659,7 @@ export default function SecretLockVault({
         return;
       }
       setItems([]);
+      setTrashItems([]);
       setIsLoadingItems(false);
       setAuthError('');
       setStage('verify_2fa');
@@ -601,7 +670,7 @@ export default function SecretLockVault({
     };
   }, [publicMode, onExit, fetchItemsFromBackend]);
 
-  // Single source of truth: fetch Secret Lock docs ONLY after global onAuthStateChanged finishes and user is verified admin
+  // Single source of truth: fetch keyring ONLY after global onAuthStateChanged finishes and user is verified admin
   useEffect(() => {
     if (publicMode || stage !== 'unlocked') return;
 
@@ -628,8 +697,7 @@ export default function SecretLockVault({
     }
     loadedForUidRef.current = firebaseUser.uid;
     setLoadError(null);
-    setIsLoadingItems(true);
-    void fetchItemsFromBackend(false);
+    void loadKeyringFromFirestore();
   }, [
     publicMode,
     stage,
@@ -637,8 +705,14 @@ export default function SecretLockVault({
     isFirebaseMasterAdmin,
     firebaseUser?.uid,
     globalGoogleAuthError,
-    fetchItemsFromBackend,
+    loadKeyringFromFirestore,
   ]);
+
+  // Once DEK is unlocked in memory, load encrypted items directly from Firestore
+  useEffect(() => {
+    if (publicMode || stage !== 'unlocked' || !dekUnlocked || !rawDekRef.current) return;
+    void fetchItemsFromBackend(false);
+  }, [publicMode, stage, dekUnlocked, fetchItemsFromBackend]);
 
   // Check legacy encrypted vault metadata (Secret Lock Settings)
   useEffect(() => {
@@ -679,90 +753,25 @@ export default function SecretLockVault({
     };
   }, []);
 
-  // Persist items (optimistic update + rollback on error)
+  // Persist publicMode items only (Secret Lock writes use atomic envelope transactions directly)
   const persistItems = useCallback(
     async (nextItems: SecretVaultItem[]) => {
+      if (!publicMode) return;
       const updatedAt = new Date().toISOString();
-      const prevItems = itemsRef.current;
       setItems(nextItems);
-
-      if (publicMode) {
-        saveSessionItemsCache(true, nextItems);
-        saveLocalPublicVideos(nextItems, updatedAt);
-        const res = await saveBackendPublicVideos(nextItems);
-        if (res.ok === true) {
-          if (res.strippedInlineImages > 0) {
-            showToast('Link tersimpan. Gambar unggahan besar hanya disimpan lokal.', 'warn');
-          }
-        } else {
-          const fail = res as Extract<typeof res, { ok: false }>;
-          showToast(fail.error || 'Gagal menyinkronkan ke server.', 'err');
+      saveSessionItemsCache(true, nextItems);
+      saveLocalPublicVideos(nextItems, updatedAt);
+      const res = await saveBackendPublicVideos(nextItems);
+      if (res.ok === true) {
+        if (res.strippedInlineImages > 0) {
+          showToast('Link tersimpan. Gambar unggahan besar hanya disimpan lokal.', 'warn');
         }
-        return;
-      }
-
-      const prevById = new Map(prevItems.map((it) => [it.id, it]));
-      const nextById = new Map(nextItems.map((it) => [it.id, it]));
-
-      let latestSyncWarning: string | null = null;
-      for (const item of nextItems) {
-        const prev = prevById.get(item.id);
-        if (!prev) {
-          const res = await createSecretItem(item);
-          if (res.ok === false) {
-            const fail = res as Extract<typeof res, { ok: false }>;
-            setItems(prevItems);
-            saveSessionItemsCache(false, prevItems);
-            if (fail.status === 401) {
-              void handleLogout();
-              return;
-            }
-            showToast(fail.error, 'err');
-            throw new Error(fail.error);
-          }
-          if (res.syncWarning) latestSyncWarning = res.syncWarning;
-        } else if (JSON.stringify(prev) !== JSON.stringify(item)) {
-          const res = await updateSecretItem(item);
-          if (res.ok === false) {
-            const fail = res as Extract<typeof res, { ok: false }>;
-            setItems(prevItems);
-            saveSessionItemsCache(false, prevItems);
-            if (fail.status === 401) {
-              void handleLogout();
-              return;
-            }
-            showToast(fail.error, 'err');
-            throw new Error(fail.error);
-          }
-          if (res.syncWarning) latestSyncWarning = res.syncWarning;
-        }
-      }
-
-      for (const prevItem of prevItems) {
-        if (!nextById.has(prevItem.id)) {
-          const res = await deleteSecretItem(prevItem.id);
-          if (res.ok === false) {
-            const fail = res as Extract<typeof res, { ok: false }>;
-            setItems(prevItems);
-            saveSessionItemsCache(false, prevItems);
-            if (fail.status === 401) {
-              void handleLogout();
-              return;
-            }
-            showToast(fail.error, 'err');
-            throw new Error(fail.error);
-          }
-          if (res.syncWarning) latestSyncWarning = res.syncWarning;
-        }
-      }
-
-      saveSessionItemsCache(false, nextItems);
-      setSyncWarning(latestSyncWarning);
-      if (latestSyncWarning) {
-        showToast(latestSyncWarning, 'warn');
+      } else {
+        const fail = res as Extract<typeof res, { ok: false }>;
+        showToast(fail.error || 'Gagal menyinkronkan ke server.', 'err');
       }
     },
-    [publicMode, showToast, handleLogout]
+    [publicMode, showToast]
   );
 
   // OTP Verification Handler (unchanged security logic, restores lastRoute after OTP)
@@ -1229,14 +1238,18 @@ export default function SecretLockVault({
       return;
     }
 
+    if (isSavingItemRef.current) return;
+    isSavingItemRef.current = true;
+
     const parsed = safeSource ? parseSocialSourceUrl(safeSource) : null;
     const platform = finalPlatform || parsed?.platform || 'website';
     const hostname = parsed?.hostname || 'lokal';
     const mediaUrls = finalMedia.map((m) => m.url);
-    const idPrefix = publicMode ? 'pv' : 'sl';
     const itemId = editingItem
       ? editingItem.id
-      : `${idPrefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      : publicMode
+      ? `pv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+      : generateStableSecretItemId();
 
     const newItem: SecretVaultItem = {
       id: itemId,
@@ -1256,12 +1269,34 @@ export default function SecretLockVault({
       createdAt: editingItem ? editingItem.createdAt : new Date().toISOString(),
     };
 
-    const nextItems = editingItem
-      ? items.map((it) => (it.id === editingItem.id ? newItem : it))
-      : [newItem, ...items];
-
     try {
-      await persistItems(nextItems);
+      if (publicMode) {
+        const nextItems = editingItem
+          ? items.map((it) => (it.id === editingItem.id ? newItem : it))
+          : [newItem, ...items];
+        await persistItems(nextItems);
+      } else {
+        if (!rawDekRef.current || !keyring) {
+          throw new Error('Brankas terkunci. Buka kunci dengan password terlebih dahulu.');
+        }
+        if (editingItem) {
+          const saved = await updateVaultItem(
+            rawDekRef.current,
+            keyring.keyVersion,
+            newItem as EnvelopeSecretItemRecord
+          );
+          setItems((prev) =>
+            prev.map((it) => (it.id === editingItem.id ? (saved.item as SecretVaultItem) : it))
+          );
+        } else {
+          const saved = await createVaultItem(
+            rawDekRef.current,
+            keyring.keyVersion,
+            newItem as EnvelopeSecretItemRecord
+          );
+          setItems((prev) => [saved.item as SecretVaultItem, ...prev]);
+        }
+      }
       setIsAddOpen(false);
       setEditingItem(null);
       setPrimaryUrlInput('');
@@ -1272,7 +1307,11 @@ export default function SecretLockVault({
       saveVaultUiState(publicMode, { draftUrl: '', draftTitle: '', draftCategory: '' });
       showToast(editingItem ? 'Perubahan disimpan.' : 'Berhasil disimpan.', 'ok');
     } catch (err: unknown) {
-      setFormError((err as { message?: string })?.message || 'Gagal menyimpan item.');
+      const msg = (err as { message?: string })?.message || 'Gagal menyimpan item.';
+      setFormError(msg);
+      showToast(msg, 'err');
+    } finally {
+      isSavingItemRef.current = false;
     }
   };
 
@@ -1281,16 +1320,57 @@ export default function SecretLockVault({
     setIsDeleting(true);
     const target = deleteTarget;
     try {
-      for (const m of getVaultItemMedia(target)) {
-        if (isLocalVideoRefUrl(m.url)) void deleteLocalVideoFile(m.url);
+      if (publicMode) {
+        for (const m of getVaultItemMedia(target)) {
+          if (isLocalVideoRefUrl(m.url)) void deleteLocalVideoFile(m.url);
+        }
+        const nextItems = items.filter((it) => it.id !== target.id);
+        if (activeItem?.id === target.id) setActiveItem(null);
+        await persistItems(nextItems);
+        setDeleteTarget(null);
+        showToast('Video dihapus.', 'ok');
+      } else {
+        // Soft delete: move to Tempat Sampah so data can always be restored
+        await softDeleteVaultItem(target.id);
+        if (activeItem?.id === target.id) setActiveItem(null);
+        setDeleteTarget(null);
+        await fetchItemsFromBackend(false);
+        showToast('Dipindahkan ke Tempat Sampah.', 'ok');
       }
-      const nextItems = items.filter((it) => it.id !== target.id);
-      if (activeItem?.id === target.id) setActiveItem(null);
-      await persistItems(nextItems);
-      setDeleteTarget(null);
-      showToast('Item dihapus.', 'ok');
     } catch (err: unknown) {
       showToast((err as { message?: string })?.message || 'Gagal menghapus item.', 'err');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleRestoreTrashItem = async (itemId: string) => {
+    if (publicMode || isRestoringId) return;
+    setIsRestoringId(itemId);
+    try {
+      await restoreVaultItem(itemId);
+      await fetchItemsFromBackend(false);
+      showToast('Link dipulihkan dari Tempat Sampah.', 'ok');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal memulihkan link.', 'err');
+    } finally {
+      setIsRestoringId(null);
+    }
+  };
+
+  const handleConfirmPermanentDelete = async () => {
+    if (!permanentDeleteTarget || isDeleting) return;
+    setIsDeleting(true);
+    try {
+      await permanentlyDeleteTrashItem(permanentDeleteTarget.item.id);
+      for (const m of getVaultItemMedia(permanentDeleteTarget.item as SecretVaultItem)) {
+        if (isLocalVideoRefUrl(m.url)) void deleteLocalVideoFile(m.url);
+      }
+      setPermanentDeleteTarget(null);
+      await fetchItemsFromBackend(false);
+      showToast('Item dihapus permanen (arsip akhir tersimpan).', 'ok');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menghapus permanen.', 'err');
     } finally {
       setIsDeleting(false);
     }
@@ -1304,14 +1384,139 @@ export default function SecretLockVault({
       onExit();
       return;
     }
-    const clearRes = await clearAllSecretItems();
-    if (clearRes.ok === false) {
-      const fail = clearRes as Extract<typeof clearRes, { ok: false }>;
-      showToast(fail.error, 'err');
-      return;
+    try {
+      const moved = await softDeleteAllActiveItems(items.map((it) => it.id));
+      setConfirmReset(false);
+      await fetchItemsFromBackend(false);
+      showToast(`${moved} link dipindahkan ke Tempat Sampah.`, 'ok');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal memindahkan link.', 'err');
     }
-    destroyStoredVault();
-    await handleLogout();
+  };
+
+  // Envelope encryption handlers
+  const handleSetupKeyring = async (password: string) => {
+    const { keyring: created, rawDek, recoveryKey } = await setupVaultKeyring(password);
+    rawDekRef.current = rawDek;
+    setKeyring(created);
+    setKeyringStatus('ready');
+    showToast('DEK 256-bit dan Recovery Key berhasil dibuat.', 'ok');
+    return { recoveryKey };
+  };
+
+  const handleUnlockWithPassword = async (password: string) => {
+    if (!keyring) throw new Error('Keyring belum dimuat.');
+    const { rawDek, usedPreviousWrap } = await verifyAndUnlockWithPassword(keyring, password);
+    rawDekRef.current = rawDek;
+    setDekUnlocked(true);
+    if (usedPreviousWrap) {
+      showToast('Terbuka dengan pembungkus password lama. Segera perbarui password.', 'warn');
+    }
+  };
+
+  const handleRecoverWithKey = async (recoveryKeyInput: string, newPassword: string) => {
+    const { keyring: updated, rawDek } = await recoverVaultPasswordWithKey(
+      recoveryKeyInput,
+      newPassword
+    );
+    rawDekRef.current = rawDek;
+    setKeyring(updated);
+    setDekUnlocked(true);
+    showToast('Password baru aktif & brankas terbuka tanpa kehilangan data.', 'ok');
+  };
+
+  const handleChangeVaultPassword = async (oldPassword: string, newPassword: string) => {
+    const { keyring: updated, rawDek } = await changeVaultPassword(oldPassword, newPassword);
+    rawDekRef.current = rawDek;
+    setKeyring(updated);
+    void fetchKeyringHistory().then(setKeyringHistory);
+    showToast('Password diganti (data link tidak perlu dienkripsi ulang).', 'ok');
+  };
+
+  const handleRotateRecoveryKey = async () => {
+    if (!rawDekRef.current || isRotatingRecoveryKey) return;
+    setIsRotatingRecoveryKey(true);
+    try {
+      const { keyring: updated, recoveryKey } = await rotateVaultRecoveryKey(rawDekRef.current);
+      setKeyring(updated);
+      setFreshRecoveryKey(recoveryKey);
+      void fetchKeyringHistory().then(setKeyringHistory);
+      showToast('Recovery Key baru dibuat.', 'ok');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal membuat ulang Recovery Key.', 'err');
+    } finally {
+      setIsRotatingRecoveryKey(false);
+    }
+  };
+
+  const handleExportBackup = async () => {
+    if (!keyring || isExportingBackup) return;
+    setIsExportingBackup(true);
+    try {
+      const backup = await exportEncryptedVaultBackup(keyring);
+      const blob = new Blob([JSON.stringify(backup, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `secret-lock-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      showToast(`Cadangan diekspor (${backup.items.length} item terenkripsi).`, 'ok');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mengekspor cadangan.', 'err');
+    } finally {
+      setIsExportingBackup(false);
+    }
+  };
+
+  const handleImportBackup = async (rawJson: unknown, backupSecret?: string) => {
+    if (!rawDekRef.current || !keyring) {
+      throw new Error('Buka brankas terlebih dahulu sebelum mengimpor cadangan.');
+    }
+    const res = await importEncryptedVaultBackup({
+      rawJson,
+      activeRawDek: rawDekRef.current,
+      activeKeyring: keyring,
+      backupSecret,
+    });
+    await fetchItemsFromBackend(false);
+    showToast(`Impor selesai: +${res.imported} baru, ${res.updated} diperbarui.`, 'ok');
+    return res;
+  };
+
+  const handleOpenItemHistory = async (item: SecretVaultItem) => {
+    if (publicMode) return;
+    setHistoryTarget({ id: item.id, title: item.title || item.accountName || item.hostname });
+    setItemHistory([]);
+    setItemVersions([]);
+    setLoadingItemHistory(true);
+    try {
+      const res = await fetchItemHistoryAndVersions(item.id);
+      setItemHistory(res.history);
+      setItemVersions(res.versions);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal memuat riwayat versi.', 'err');
+    } finally {
+      setLoadingItemHistory(false);
+    }
+  };
+
+  const handleRestoreVersionSnapshot = async (ver: VaultItemVersionEntry) => {
+    if (!historyTarget || !rawDekRef.current || !keyring) return;
+    try {
+      await restoreItemFromVersionSnapshot(
+        rawDekRef.current,
+        keyring.keyVersion,
+        historyTarget.id,
+        ver
+      );
+      await fetchItemsFromBackend(false);
+      showToast(`Versi #${ver.revision} dipulihkan.`, 'ok');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal memulihkan versi.', 'err');
+    }
   };
 
   const handleCopy = async (id: string, value: string) => {
@@ -1437,7 +1642,7 @@ export default function SecretLockVault({
 
   // Infinite scroll sentinel (+20 per page)
   useEffect(() => {
-    if (!hasMoreItems || activeTab === 'settings') return;
+    if (!hasMoreItems || activeTab === 'settings' || activeTab === 'trash') return;
     const node = sentinelRef.current;
     if (!node || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
@@ -1628,7 +1833,9 @@ export default function SecretLockVault({
                   { id: 'search' as const, label: 'Cari', Icon: Search },
                 ] as const
               ).map(({ id, label, Icon }) => {
-                const active = activeTab === id || (id === 'home' && activeTab === 'settings');
+                const active =
+                  activeTab === id ||
+                  (id === 'home' && (activeTab === 'settings' || activeTab === 'trash'));
                 return (
                   <button
                     key={id}
@@ -1939,6 +2146,72 @@ export default function SecretLockVault({
     );
   }
 
+  // Secret Lock Envelope Keyring Gate (ONLY after OTP & Google Admin login succeed)
+  if (!publicMode && stage === 'unlocked' && firebaseAuthReady && isFirebaseMasterAdmin) {
+    if (keyringStatus === 'idle' || keyringStatus === 'loading') {
+      return (
+        <div className="fixed inset-0 z-[200000] bg-black text-white flex flex-col items-center justify-center gap-3 px-6 text-center">
+          <Loader2 className="w-7 h-7 text-[#1d9bf0] animate-spin" />
+          <p className="text-sm text-zinc-400">Memeriksa kunci enkripsi brankas di Firestore...</p>
+        </div>
+      );
+    }
+
+    if (keyringStatus === 'error') {
+      return (
+        <div className="fixed inset-0 z-[200000] bg-black text-white flex items-center justify-center px-6">
+          <div className="w-full max-w-md rounded-2xl border border-rose-500/30 bg-zinc-950 p-6 space-y-4 text-center">
+            <div className="w-12 h-12 rounded-full bg-rose-500/15 text-rose-400 mx-auto flex items-center justify-center">
+              <AlertCircle size={24} />
+            </div>
+            <h1 className="text-lg font-bold">Gagal Membaca Keyring</h1>
+            <p className="text-xs text-zinc-400 leading-relaxed break-words">
+              {keyringError || 'Tidak dapat memuat dokumen secret_lock_meta/vault_keyring.'}
+            </p>
+            <div className="flex items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => void loadKeyringFromFirestore()}
+                className="min-h-[44px] px-5 rounded-xl bg-[#1d9bf0] hover:bg-[#1a8cd8] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+              >
+                <RefreshCw size={15} />
+                <span>Coba lagi</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="min-h-[44px] px-5 rounded-xl border border-white/[0.14] text-zinc-300 hover:bg-white/[0.06] text-sm font-medium cursor-pointer"
+              >
+                Keluar
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (keyringStatus === 'missing') {
+      return (
+        <VaultSetupScreen
+          onSetup={handleSetupKeyring}
+          onComplete={() => setDekUnlocked(true)}
+          onExit={() => void handleLogout()}
+        />
+      );
+    }
+
+    if (keyringStatus === 'ready' && keyring && !dekUnlocked) {
+      return (
+        <VaultUnlockScreen
+          keyring={keyring}
+          onUnlockPassword={handleUnlockWithPassword}
+          onRecoverWithKey={handleRecoverWithKey}
+          onExit={() => void handleLogout()}
+        />
+      );
+    }
+  }
+
   return (
     <div
       ref={scrollContainerRef}
@@ -1960,12 +2233,13 @@ export default function SecretLockVault({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Inline tab toggle: Beranda / Cari / Pengaturan */}
+            {/* Inline tab toggle: Beranda / Cari / Sampah / Pengaturan */}
             <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-100/90 dark:bg-[#141414] border border-zinc-200/70 dark:border-zinc-800">
               {(
                 [
                   { id: 'home' as const, label: 'Beranda', Icon: Home },
                   { id: 'search' as const, label: 'Cari', Icon: Search },
+                  { id: 'trash' as const, label: 'Sampah', Icon: Trash2 },
                   { id: 'settings' as const, label: 'Pengaturan', Icon: Settings },
                 ] as const
               ).map(({ id, label, Icon }) => {
@@ -1990,12 +2264,17 @@ export default function SecretLockVault({
                   >
                     <Icon size={15} />
                     <span className="hidden sm:inline">{label}</span>
+                    {id === 'trash' && trashItems.length > 0 && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-500/15 text-rose-500 tabular-nums">
+                        {trashItems.length}
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
 
-            {canModify && activeTab !== 'settings' && (
+            {canModify && activeTab !== 'settings' && activeTab !== 'trash' && (
               <button
                 type="button"
                 onClick={openAddSheet}
@@ -2066,6 +2345,37 @@ export default function SecretLockVault({
                 <RefreshCw size={13} className={isRetryingLoad ? 'animate-spin' : ''} />
                 <span>Sinkron</span>
               </button>
+            </motion.div>
+          )}
+          {undecryptableDocs.length > 0 && !publicMode && (
+            <motion.div
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              className="mt-4 flex items-start gap-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-500/35 px-4 py-3 text-xs text-rose-800 dark:text-rose-200"
+            >
+              <AlertCircle size={15} className="shrink-0 mt-0.5" />
+              <div className="space-y-1 min-w-0">
+                <p className="font-semibold">
+                  {undecryptableDocs.length} dokumen tidak dapat didekripsi (data tetap aman & tidak dihapus).
+                </p>
+                <p className="text-rose-700/80 dark:text-rose-300/80 break-words">
+                  ID: {undecryptableDocs.map((d) => d.id).join(', ')}
+                </p>
+              </div>
+            </motion.div>
+          )}
+          {legacyDocs.length > 0 && !publicMode && (
+            <motion.div
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              className="mt-4 flex items-center gap-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-500/35 px-4 py-2.5 text-xs text-sky-800 dark:text-sky-200"
+            >
+              <History size={15} className="shrink-0" />
+              <span>
+                {legacyDocs.length} dokumen format lama (encV 1/2) tetap utuh di Firestore dan tidak dihapus.
+              </span>
             </motion.div>
           )}
         </AnimatePresence>
@@ -2303,88 +2613,257 @@ export default function SecretLockVault({
             </>
           )}
 
-          {/* TAB 3: PENGATURAN */}
-          {activeTab === 'settings' && (
-            <div className="max-w-2xl divide-y divide-zinc-200/70 dark:divide-zinc-800/70 rounded-2xl border border-zinc-200/70 dark:border-zinc-800/70 bg-zinc-50/70 dark:bg-[#111113] mt-4 overflow-hidden">
-              <div className="px-5 py-4 flex items-center justify-between">
+          {/* TAB 3: TEMPAT SAMPAH (SOFT DELETE) */}
+          {activeTab === 'trash' && (
+            <div className="space-y-4 mt-4 max-w-3xl">
+              <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-sm font-semibold text-zinc-950 dark:text-white">Total Item</p>
-                  <p className="text-xs text-zinc-500 mt-0.5">
-                    Koleksi Secret Lock
+                  <h2 className="text-lg font-bold text-zinc-950 dark:text-white">Tempat Sampah</h2>
+                  <p className="text-xs text-zinc-500">
+                    Link yang dihapus tetap tersimpan di Firestore (soft delete) dan bisa dipulihkan kapan saja.
                   </p>
                 </div>
-                <span className="text-lg font-bold tabular-nums text-[#1d9bf0]">
-                  {items.length}
+                <span className="text-xs font-semibold tabular-nums text-zinc-500">
+                  {trashItems.length} item
                 </span>
               </div>
 
-              <button
-                type="button"
-                disabled={isGeneratingBackupCodes}
-                onClick={() => void handleGenerateBackupCodes()}
-                className="w-full px-5 py-4 min-h-[60px] flex items-center justify-between text-left hover:bg-zinc-100 dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-3">
-                  <KeyRound size={20} className="text-[#1d9bf0]" />
+              {trashItems.length === 0 ? (
+                <div className="rounded-2xl border border-zinc-200/70 dark:border-zinc-800/70 bg-zinc-50/70 dark:bg-[#111113] py-16 text-center space-y-2">
+                  <Trash2 size={22} className="mx-auto text-zinc-400" />
+                  <p className="text-sm font-medium text-zinc-900 dark:text-white">
+                    Tempat sampah kosong
+                  </p>
+                </div>
+              ) : (
+                <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70 rounded-2xl border border-zinc-200/70 dark:border-zinc-800/70 bg-zinc-50/70 dark:bg-[#111113] overflow-hidden">
+                  {trashItems.map((entry) => (
+                    <div
+                      key={entry.item.id}
+                      className="p-4 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <p className="text-sm font-semibold text-zinc-950 dark:text-white truncate">
+                          {entry.item.title || entry.item.accountName || entry.item.sourceUrl || entry.item.id}
+                        </p>
+                        <p className="text-xs text-zinc-500 truncate">
+                          {entry.item.sourceUrl || entry.item.hostname || '-'}
+                        </p>
+                        <p className="text-[11px] text-zinc-400">
+                          Dihapus: {formatShortDateTime(entry.meta.deletedAt)} · rev #{entry.meta.revision}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isRestoringId === entry.item.id}
+                          onClick={() => void handleRestoreTrashItem(entry.item.id)}
+                          className="min-h-[38px] px-3.5 rounded-xl bg-[#1d9bf0] hover:bg-[#1a8cd8] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          {isRestoringId === entry.item.id ? (
+                            <Loader2 size={14} className="animate-spin" />
+                          ) : (
+                            <RotateCcw size={14} />
+                          )}
+                          <span>Pulihkan</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPermanentDeleteTarget(entry)}
+                          className="min-h-[38px] px-3 rounded-xl border border-rose-500/30 text-rose-500 hover:bg-rose-500/10 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 size={13} />
+                          <span className="hidden sm:inline">Hapus Permanen</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 4: PENGATURAN */}
+          {activeTab === 'settings' && (
+            <div className="max-w-2xl space-y-5 mt-4">
+              <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70 rounded-2xl border border-zinc-200/70 dark:border-zinc-800/70 bg-zinc-50/70 dark:bg-[#111113] overflow-hidden">
+                <div className="px-5 py-4 flex items-center justify-between gap-4">
                   <div>
-                    <p className="text-sm font-medium text-zinc-950 dark:text-white">Buat 8 Kode Cadangan</p>
-                    <p className="text-xs text-zinc-500">
-                      Tersisa {remainingBackupCodes} kode cadangan
+                    <p className="text-sm font-semibold text-zinc-950 dark:text-white">
+                      Status Enkripsi Envelope
+                    </p>
+                    <p className="text-xs text-zinc-500 mt-0.5 break-all">
+                      {keyring
+                        ? `keyVersion #${keyring.keyVersion} · PBKDF2 ${keyring.iterations.toLocaleString('id-ID')} iterasi · ID: ${keyring.dekFingerprint.slice(0, 16)}…`
+                        : 'Aktif'}
                     </p>
                   </div>
+                  <div className="text-right shrink-0">
+                    <span className="text-lg font-bold tabular-nums text-[#1d9bf0]">{items.length}</span>
+                    <p className="text-[11px] text-zinc-500">{trashItems.length} di sampah</p>
+                  </div>
                 </div>
-                {isGeneratingBackupCodes && <Loader2 size={18} className="animate-spin" />}
-              </button>
 
-              {(legacyVaultMeta?.hasLegacyVault || legacyVaultMeta?.hasLocalBlob) && (
                 <button
                   type="button"
-                  onClick={() => setShowLegacyRestoreModal(true)}
+                  onClick={() => setShowChangePassword(true)}
+                  className="w-full px-5 py-4 min-h-[60px] flex items-center gap-3 text-left hover:bg-zinc-100 dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
+                >
+                  <Lock size={20} className="text-[#1d9bf0]" />
+                  <div>
+                    <p className="text-sm font-medium text-zinc-950 dark:text-white">
+                      Ganti Password Brankas
+                    </p>
+                    <p className="text-xs text-zinc-500">
+                      Bungkus ulang DEK saja tanpa mengenkripsi ulang data link
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isRotatingRecoveryKey}
+                  onClick={() => void handleRotateRecoveryKey()}
                   className="w-full px-5 py-4 min-h-[60px] flex items-center justify-between text-left hover:bg-zinc-100 dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3">
-                    <History size={20} className="text-zinc-500 dark:text-zinc-300" />
+                    <KeyRound size={20} className="text-amber-500" />
                     <div>
-                      <p className="text-sm font-medium text-zinc-950 dark:text-white">Pulihkan Arsip Lama</p>
-                      <p className="text-xs text-zinc-500">Arsip terenkripsi ditemukan</p>
+                      <p className="text-sm font-medium text-zinc-950 dark:text-white">
+                        Buat Ulang Recovery Key
+                      </p>
+                      <p className="text-xs text-zinc-500">
+                        Mengganti kode pemulihan lama untuk lupa password
+                      </p>
                     </div>
                   </div>
+                  {isRotatingRecoveryKey && <Loader2 size={18} className="animate-spin" />}
                 </button>
-              )}
 
-              <button
-                type="button"
-                onClick={() => setConfirmReset(true)}
-                className="w-full px-5 py-4 min-h-[60px] flex items-center gap-3 text-left text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
-              >
-                <Trash2 size={20} />
-                <div>
-                  <p className="text-sm font-medium">Hapus Semua Data Vault</p>
-                  <p className="text-xs text-rose-500/80 dark:text-rose-400/70">Tindakan permanen</p>
+                <button
+                  type="button"
+                  disabled={isExportingBackup}
+                  onClick={() => void handleExportBackup()}
+                  className="w-full px-5 py-4 min-h-[60px] flex items-center justify-between text-left hover:bg-zinc-100 dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3">
+                    <Download size={20} className="text-emerald-500" />
+                    <div>
+                      <p className="text-sm font-medium text-zinc-950 dark:text-white">
+                        Ekspor Cadangan (JSON Terenkripsi)
+                      </p>
+                      <p className="text-xs text-zinc-500">
+                        Berisi ciphertext & keyring terbungkus (tanpa plaintext)
+                      </p>
+                    </div>
+                  </div>
+                  {isExportingBackup && <Loader2 size={18} className="animate-spin" />}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowImportBackup(true)}
+                  className="w-full px-5 py-4 min-h-[60px] flex items-center gap-3 text-left hover:bg-zinc-100 dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
+                >
+                  <Upload size={20} className="text-sky-500" />
+                  <div>
+                    <p className="text-sm font-medium text-zinc-950 dark:text-white">
+                      Impor Cadangan (JSON Terenkripsi)
+                    </p>
+                    <p className="text-xs text-zinc-500">
+                      Arsipkan versi lama sebelum memperbarui dokumen
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isGeneratingBackupCodes}
+                  onClick={() => void handleGenerateBackupCodes()}
+                  className="w-full px-5 py-4 min-h-[60px] flex items-center justify-between text-left hover:bg-zinc-100 dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3">
+                    <ShieldCheck size={20} className="text-[#1d9bf0]" />
+                    <div>
+                      <p className="text-sm font-medium text-zinc-950 dark:text-white">
+                        Buat 8 Kode Cadangan OTP
+                      </p>
+                      <p className="text-xs text-zinc-500">
+                        Tersisa {remainingBackupCodes} kode cadangan
+                      </p>
+                    </div>
+                  </div>
+                  {isGeneratingBackupCodes && <Loader2 size={18} className="animate-spin" />}
+                </button>
+
+                {(legacyVaultMeta?.hasLegacyVault || legacyVaultMeta?.hasLocalBlob) && (
+                  <button
+                    type="button"
+                    onClick={() => setShowLegacyRestoreModal(true)}
+                    className="w-full px-5 py-4 min-h-[60px] flex items-center justify-between text-left hover:bg-zinc-100 dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3">
+                      <History size={20} className="text-zinc-500 dark:text-zinc-300" />
+                      <div>
+                        <p className="text-sm font-medium text-zinc-950 dark:text-white">
+                          Pulihkan Arsip Lama
+                        </p>
+                        <p className="text-xs text-zinc-500">Arsip terenkripsi ditemukan</p>
+                      </div>
+                    </div>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={items.length === 0}
+                  onClick={() => setConfirmReset(true)}
+                  className="w-full px-5 py-4 min-h-[60px] flex items-center gap-3 text-left text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 disabled:opacity-45 transition-colors cursor-pointer"
+                >
+                  <Trash2 size={20} />
+                  <div>
+                    <p className="text-sm font-medium">Pindahkan Semua ke Tempat Sampah</p>
+                    <p className="text-xs text-rose-500/80 dark:text-rose-400/70">
+                      Soft delete — tetap bisa dipulihkan
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void fetchItemsFromBackend(true)}
+                  disabled={isRetryingLoad}
+                  className="w-full px-5 py-4 min-h-[60px] flex items-center gap-3 text-left hover:bg-zinc-100 dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
+                >
+                  <RefreshCw
+                    size={20}
+                    className={`text-zinc-500 dark:text-zinc-300 ${isRetryingLoad ? 'animate-spin' : ''}`}
+                  />
+                  <span className="text-sm font-medium text-zinc-950 dark:text-white">
+                    Segarkan Data
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  className="w-full px-5 py-4 min-h-[60px] flex items-center gap-3 text-left text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
+                >
+                  <LogOut size={20} />
+                  <span className="text-sm font-medium">Keluar</span>
+                </button>
+              </div>
+
+              {/* Keyring Change History */}
+              <div className="rounded-2xl border border-zinc-200/70 dark:border-zinc-800/70 bg-zinc-50/70 dark:bg-[#111113] overflow-hidden">
+                <div className="px-5 py-3 border-b border-zinc-200/70 dark:border-zinc-800/70 flex items-center gap-2">
+                  <History size={16} className="text-[#1d9bf0]" />
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                    Riwayat Perubahan Kunci
+                  </h3>
                 </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void fetchItemsFromBackend(true)}
-                disabled={isRetryingLoad}
-                className="w-full px-5 py-4 min-h-[60px] flex items-center gap-3 text-left hover:bg-zinc-100 dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
-              >
-                <RefreshCw
-                  size={20}
-                  className={`text-zinc-500 dark:text-zinc-300 ${isRetryingLoad ? 'animate-spin' : ''}`}
-                />
-                <span className="text-sm font-medium text-zinc-950 dark:text-white">Segarkan Data</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void handleLogout()}
-                className="w-full px-5 py-4 min-h-[60px] flex items-center gap-3 text-left text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
-              >
-                <LogOut size={20} />
-                <span className="text-sm font-medium">Keluar</span>
-              </button>
+                <KeyringHistoryList entries={keyringHistory} />
+              </div>
             </div>
           )}
         </main>
@@ -2425,6 +2904,7 @@ export default function SecretLockVault({
             }
             onEdit={openEditSheet}
             onRequestDelete={(it) => setDeleteTarget(it)}
+            onOpenHistory={(it) => void handleOpenItemHistory(it)}
             onSlideChange={(idx) => setActiveSlideIndex(idx)}
           />
         )}
@@ -2470,25 +2950,62 @@ export default function SecretLockVault({
         onSubmit={(e) => void handleSaveItem(e)}
       />
 
-      {/* Delete Single Item Confirmation Bottom Sheet */}
+      {/* Delete Single Item Confirmation Bottom Sheet (Soft Delete) */}
       <DeleteConfirmSheet
         open={Boolean(deleteTarget)}
-        title="Hapus Item?"
-        description="Item ini akan dihapus dari koleksi Anda. Tindakan ini tidak bisa dibatalkan."
-        confirmLabel="Hapus"
+        title="Pindahkan ke Tempat Sampah?"
+        description="Item ini akan ditandai terhapus (soft delete) dan tetap bisa dipulihkan dari tab Sampah."
+        confirmLabel="Pindahkan"
         busy={isDeleting}
         onCancel={() => setDeleteTarget(null)}
         onConfirm={() => void handleConfirmDeleteItem()}
       />
 
-      {/* Reset Vault Confirmation Bottom Sheet */}
+      {/* Permanent Delete from Trash Confirmation */}
+      <DeleteConfirmSheet
+        open={Boolean(permanentDeleteTarget)}
+        title="Hapus Permanen dari Sampah?"
+        description="Dokumen utama akan dihapus dari daftar (snapshot versi terakhir tetap diarsipkan)."
+        confirmLabel="Hapus Permanen"
+        busy={isDeleting}
+        onCancel={() => setPermanentDeleteTarget(null)}
+        onConfirm={() => void handleConfirmPermanentDelete()}
+      />
+
+      {/* Move All Active Items to Trash Confirmation */}
       <DeleteConfirmSheet
         open={confirmReset}
-        title="Hapus Semua Data Vault?"
-        description="Seluruh item di Secret Lock akan dihapus permanen dan sesi Anda akan ditutup."
-        confirmLabel="Hapus & Keluar"
+        title="Pindahkan Semua ke Sampah?"
+        description="Seluruh link aktif akan dipindahkan ke Tempat Sampah (soft delete) dan masih bisa dipulihkan."
+        confirmLabel="Pindahkan Semua"
         onCancel={() => setConfirmReset(false)}
         onConfirm={() => void handleResetVault()}
+      />
+
+      {/* Envelope Encryption Modals */}
+      <ChangePasswordModal
+        open={showChangePassword}
+        onClose={() => setShowChangePassword(false)}
+        onSubmit={handleChangeVaultPassword}
+      />
+      <RecoveryKeyModal
+        recoveryKey={freshRecoveryKey}
+        onClose={() => setFreshRecoveryKey(null)}
+      />
+      <ImportBackupModal
+        open={showImportBackup}
+        activeKeyring={keyring}
+        onClose={() => setShowImportBackup(false)}
+        onImport={handleImportBackup}
+      />
+      <ItemHistoryModal
+        open={Boolean(historyTarget)}
+        title={historyTarget?.title || ''}
+        history={itemHistory}
+        versions={itemVersions}
+        loading={loadingItemHistory}
+        onRestoreVersion={handleRestoreVersionSnapshot}
+        onClose={() => setHistoryTarget(null)}
       />
 
       {/* Backup Codes Modal */}
