@@ -156,22 +156,28 @@
     },
     "SecretItem": {
       "title": "SecretItem",
-      "description": "Backend-only Secret Lock item accessed exclusively via Firebase Admin SDK after full session verification.",
+      "description": "Encrypted Secret Lock item envelope accessed by verified master admin via Firebase Web SDK (AES-256-GCM encrypted server-side).",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 120 },
-        "imageUrl": { "type": "string", "maxLength": 4000 },
-        "sourceUrl": { "type": "string", "maxLength": 4000 },
-        "platform": { "type": "string", "maxLength": 40 },
-        "accountName": { "type": "string", "maxLength": 150 },
-        "hostname": { "type": "string", "maxLength": 200 },
-        "title": { "type": "string", "maxLength": 300 },
-        "caption": { "type": "string", "maxLength": 10000 },
-        "category": { "type": "string", "maxLength": 100 },
-        "note": { "type": "string", "maxLength": 10000 },
-        "createdAt": { "type": "string", "maxLength": 64 }
+        "encV": { "type": "number" },
+        "iv": { "type": "string", "maxLength": 200 },
+        "tag": { "type": "string", "maxLength": 200 },
+        "ct": { "type": "string", "maxLength": 950000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
       },
-      "required": ["id", "createdAt"]
+      "required": ["encV", "iv", "tag", "ct", "createdAt", "updatedAt"]
+    },
+    "SecretLockMeta": {
+      "title": "SecretLockMeta",
+      "description": "Secret Lock backup codes metadata (scrypt hashes only), accessed by verified master admin via Firebase Web SDK.",
+      "type": "object",
+      "properties": {
+        "version": { "type": "number" },
+        "codes": { "type": "array", "description": "List of hashed single-use backup code entries." },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["version", "codes", "updatedAt"]
     }
   },
   "firestore": {
@@ -225,7 +231,11 @@
     },
     "secret_items": {
       "schema": { "$ref": "#/entities/SecretItem" },
-      "description": "Backend-only Secret Lock items (client read/write denied via firestore.rules)."
+      "description": "AES-256-GCM encrypted Secret Lock items accessed by verified master admin via Firebase Web SDK."
+    },
+    "secret_lock_meta": {
+      "schema": { "$ref": "#/entities/SecretLockMeta" },
+      "description": "Hashed Secret Lock backup codes (doc: backup_codes) accessed by verified master admin via Firebase Web SDK."
     }
   }
 }

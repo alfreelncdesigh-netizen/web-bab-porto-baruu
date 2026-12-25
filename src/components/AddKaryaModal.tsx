@@ -217,10 +217,20 @@ export default function AddKaryaModal({
     setInfoMsg(null);
 
     if (mode === 'undangan') {
-      const safeUrl = sanitizeHttpsProjectUrl(urlInput);
+      const trimmedInput = urlInput.trim();
+      const normalizedCandidate =
+        trimmedInput && !/^(https?|javascript|data|file|vbscript|blob):/i.test(trimmedInput)
+          ? `https://${trimmedInput.replace(/^\/+/, '')}`
+          : /^http:\/\//i.test(trimmedInput)
+          ? trimmedInput.replace(/^http:\/\//i, 'https://')
+          : trimmedInput;
+      const safeUrl = sanitizeHttpsProjectUrl(normalizedCandidate);
       if (!safeUrl) {
-        setErrorMsg('URL undangan wajib diawali https:// dan valid (bukan http/javascript/data).');
+        setErrorMsg('URL undangan tidak valid. Masukkan tautan website yang valid (contoh: https://undangan.com/nama).');
         return;
+      }
+      if (safeUrl !== trimmedInput) {
+        setUrlInput(safeUrl);
       }
 
       let resolvedThumb = thumbnailUrl.trim();
@@ -277,6 +287,10 @@ export default function AddKaryaModal({
       setIsSaving(true);
       try {
         const res = await saveProjectToBlob(payload);
+        if (res.persistedToCloud === false) {
+          setErrorMsg('Link belum tersimpan permanen di server backend. Silakan coba klik Simpan lagi.');
+          return;
+        }
         onSaved?.(res.item);
         onClose();
       } catch (err: any) {

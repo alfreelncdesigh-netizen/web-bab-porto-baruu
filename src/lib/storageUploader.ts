@@ -9,6 +9,11 @@ export const PORTFOLIO_MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const PDF_MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 const ALLOWED_PORTFOLIO_MIME_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
 const ALLOWED_PORTFOLIO_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+const CLOUDINARY_ONLY_FOLDERS = new Set(['banners', 'hero', 'collaboration']);
+
+export function isCloudinaryOnlyFolder(folder?: string): boolean {
+  return CLOUDINARY_ONLY_FOLDERS.has(normalizeStorageFolder(folder));
+}
 
 export interface VercelBlobUploadResult {
   url: string;
@@ -121,28 +126,40 @@ async function uploadToVercelBlob(
   timeoutMs = 30000
 ): Promise<{ url: string; pathname: string; size: number }> {
   const targetFolder = normalizeStorageFolder(folder);
+  const requireCloudinary = isCloudinaryOnlyFolder(targetFolder);
   const safeName = filename || (fileOrBlob instanceof File ? fileOrBlob.name : `asset_${Date.now()}.webp`);
 
   const formData = new FormData();
   formData.append('file', fileOrBlob, safeName);
 
+  const queryParams = new URLSearchParams({ folder: targetFolder });
+  if (requireCloudinary) {
+    queryParams.set('provider', 'cloudinary');
+  }
+
+  const headers: Record<string, string> = {
+    'x-admin-token': 'alfreelnc_admin_auth_verified',
+    'x-filename': safeName,
+    'x-blob-folder': targetFolder,
+  };
+  if (requireCloudinary) {
+    headers['x-storage-provider'] = 'cloudinary';
+  }
+
+  const targetProviderLabel = requireCloudinary ? 'Cloudinary' : 'Vercel Blob';
   const response = await withTimeout(
-    fetch(`/api/blob-upload?folder=${encodeURIComponent(targetFolder)}`, {
+    fetch(`/api/blob-upload?${queryParams.toString()}`, {
       method: 'POST',
-      headers: {
-        'x-admin-token': 'alfreelnc_admin_auth_verified',
-        'x-filename': safeName,
-        'x-blob-folder': targetFolder,
-      },
+      headers,
       body: formData,
     }),
     timeoutMs,
-    'Batas waktu upload ke Vercel Blob terlampaui.'
+    `Batas waktu upload ke ${targetProviderLabel} terlampaui.`
   );
 
   const data = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(data?.error || `Upload ke Vercel Blob gagal (HTTP ${response.status}).`);
+    throw new Error(data?.error || `Upload ke ${targetProviderLabel} gagal (HTTP ${response.status}).`);
   }
 
   const rawPublicUrl = typeof data?.url === 'string' ? data.url.trim() : '';
@@ -158,7 +175,12 @@ async function uploadToVercelBlob(
     throw new Error('Server tidak mengembalikan URL media yang valid.');
   }
 
-  if (!isServerOrLocalUrl && !/^https:\/\//i.test(sanitizedUrl)) {
+  if (requireCloudinary && !/^https:\/\/res\.cloudinary\.com\//i.test(sanitizedUrl)) {
+    console.error('[StorageUploader] Upload banner/logo wajib menghasilkan URL Cloudinary:', sanitizedUrl);
+    throw new Error('Server tidak mengembalikan URL Cloudinary yang valid. Pastikan Cloudinary sudah dikonfigurasi.');
+  }
+
+  if (!requireCloudinary && !isServerOrLocalUrl && !/^https:\/\//i.test(sanitizedUrl)) {
     console.error('[StorageUploader] URL Vercel Blob produksi wajib diawali https://:', sanitizedUrl);
     throw new Error('Server Vercel Blob tidak mengembalikan URL https:// yang valid.');
   }
@@ -274,8 +296,8 @@ export async function uploadCollaborationLogoToVercelBlob(file: File): Promise<s
   }
 
   const uploaded = await uploadToVercelBlob(fileToUpload, uploadName, 'collaboration', 30000);
-  if (!uploaded.url || uploaded.url.startsWith('data:') || uploaded.url.startsWith('blob:')) {
-    throw new Error('Upload logo tidak menghasilkan URL Vercel Blob yang valid.');
+  if (!uploaded.url || !/^https:\/\/res\.cloudinary\.com\//i.test(uploaded.url)) {
+    throw new Error('Upload logo tidak menghasilkan URL Cloudinary yang valid.');
   }
 
   recordMediaPermanently(uploaded.url, uploaded.pathname, uploaded.size, 'collaboration').catch(() => {});

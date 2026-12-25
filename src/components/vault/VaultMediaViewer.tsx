@@ -145,17 +145,50 @@ function ViewerVideoSlide({
   const [bufferedEnd, setBufferedEnd] = useState<number>(0);
   const [isSeeking, setIsSeeking] = useState<boolean>(false);
   const [centerFlash, setCenterFlash] = useState<'play' | 'pause' | null>(null);
+  const [controlsVisible, setControlsVisible] = useState<boolean>(true);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const isSeekingRef = useRef<boolean>(false);
   const flashTimerRef = useRef<number | null>(null);
+  const hideControlsTimerRef = useRef<number | null>(null);
+
+  const clearHideControlsTimer = useCallback(() => {
+    if (hideControlsTimerRef.current) {
+      window.clearTimeout(hideControlsTimerRef.current);
+      hideControlsTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHideControls = useCallback(() => {
+    clearHideControlsTimer();
+    hideControlsTimerRef.current = window.setTimeout(() => {
+      if (!isSeekingRef.current) {
+        setControlsVisible(false);
+      }
+    }, 1000);
+  }, [clearHideControlsTimer]);
+
+  const revealControls = useCallback(() => {
+    setControlsVisible(true);
+    scheduleHideControls();
+  }, [scheduleHideControls]);
 
   useEffect(() => {
     return () => {
       if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
+      clearHideControlsTimer();
     };
-  }, []);
+  }, [clearHideControlsTimer]);
+
+  useEffect(() => {
+    if (isActive && !failed) {
+      setControlsVisible(true);
+      scheduleHideControls();
+    } else {
+      clearHideControlsTimer();
+    }
+  }, [isActive, failed, media.url, scheduleHideControls, clearHideControlsTimer]);
 
   const triggerCenterFlash = useCallback((state: 'play' | 'pause') => {
     setCenterFlash(state);
@@ -282,7 +315,16 @@ function ViewerVideoSlide({
       vid.pause();
       triggerCenterFlash('pause');
     }
-  }, [failed, triggerCenterFlash]);
+    revealControls();
+  }, [failed, triggerCenterFlash, revealControls]);
+
+  const handleStageTap = useCallback(() => {
+    if (!controlsVisible) {
+      revealControls();
+      return;
+    }
+    handleTogglePlayPause();
+  }, [controlsVisible, revealControls, handleTogglePlayPause]);
 
   const handleSkipBy = useCallback((deltaSeconds: number) => {
     const vid = videoRef.current;
@@ -295,15 +337,20 @@ function ViewerVideoSlide({
       // Ignore seek error while loading
     }
     setCurrentTime(next);
-  }, [duration]);
+    revealControls();
+  }, [duration, revealControls]);
 
   const handleScrubStart = () => {
     isSeekingRef.current = true;
     setIsSeeking(true);
+    setControlsVisible(true);
+    clearHideControlsTimer();
   };
 
   const handleScrubChange = (nextVal: number) => {
     setCurrentTime(nextVal);
+    setControlsVisible(true);
+    clearHideControlsTimer();
     const vid = videoRef.current;
     if (vid && Number.isFinite(nextVal)) {
       try {
@@ -317,9 +364,11 @@ function ViewerVideoSlide({
   const handleScrubEnd = () => {
     isSeekingRef.current = false;
     setIsSeeking(false);
+    scheduleHideControls();
   };
 
   const handleFullscreen = () => {
+    revealControls();
     onToggleExpand();
   };
 
@@ -361,7 +410,14 @@ function ViewerVideoSlide({
   }
 
   return (
-    <div ref={stageRef} className="flex flex-col items-center justify-center w-full h-full bg-black/0">
+    <div
+      ref={stageRef}
+      onClick={(e) => {
+        e.stopPropagation();
+        handleStageTap();
+      }}
+      className="relative flex flex-col items-center justify-center w-full h-full bg-black/0 cursor-pointer"
+    >
       {/* Video Display Surface */}
       <div className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
         {(!ready || isBuffering) && (
@@ -382,7 +438,7 @@ function ViewerVideoSlide({
 
         {centerFlash && ready && (
           <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
-            <div className="w-16 h-16 rounded-full bg-black/60 backdrop-blur-sm border border-white/15 flex items-center justify-center text-white animate-ping [animation-iteration-count:1] [animation-duration:450ms]">
+            <div className="w-16 h-16 rounded-full bg-black/50 backdrop-blur-sm flex items-center justify-center text-white animate-ping [animation-iteration-count:1] [animation-duration:450ms]">
               {centerFlash === 'play' ? <Play size={26} fill="currentColor" className="ml-0.5" /> : <Pause size={26} fill="currentColor" />}
             </div>
           </div>
@@ -399,7 +455,7 @@ function ViewerVideoSlide({
           muted={isMuted}
           onClick={(e) => {
             e.stopPropagation();
-            handleTogglePlayPause();
+            handleStageTap();
           }}
           onLoadedMetadata={(e) => {
             setReady(true);
@@ -439,9 +495,12 @@ function ViewerVideoSlide({
         />
       </div>
 
-      {/* Dedicated Smooth Video Navigation Controls Bar (isolated from viewer swipe gestures) */}
+      {/* Slightly Elevated Transparent Video Navigation Controls (auto-hide after 1s inactivity) */}
       <div
-        className="relative z-30 w-full max-w-2xl mx-auto px-3 sm:px-4 pt-2 pb-2 shrink-0 select-none"
+        className={`absolute inset-x-0 bottom-5 sm:bottom-7 z-30 w-full max-w-2xl mx-auto px-4 sm:px-5 select-none transition-opacity duration-200 ${
+          controlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        }`}
+        aria-hidden={!controlsVisible}
         onTouchStart={stopGesturePropagation}
         onTouchMove={stopGesturePropagation}
         onTouchEnd={stopGesturePropagation}
@@ -450,21 +509,24 @@ function ViewerVideoSlide({
         onPointerMove={stopGesturePropagation}
         onPointerUp={stopGesturePropagation}
         onMouseDown={stopGesturePropagation}
-        onClick={stopGesturePropagation}
+        onClick={(e) => {
+          stopGesturePropagation(e);
+          revealControls();
+        }}
       >
-        <div className="rounded-2xl bg-zinc-950/90 backdrop-blur-md border border-white/12 px-3 sm:px-4 py-2.5 shadow-2xl space-y-1.5">
+        <div className="bg-transparent px-1 sm:px-2 py-1 space-y-1 drop-shadow-[0_1px_5px_rgba(0,0,0,0.85)]">
           {/* Timeline Scrubber + Time Readout */}
           <div className="flex items-center gap-2.5">
-            <span className="text-[11px] sm:text-xs font-mono tabular-nums text-zinc-200 min-w-[38px] text-left">
+            <span className="text-[11px] sm:text-xs font-mono tabular-nums text-white min-w-[38px] text-left">
               {formatVideoTime(currentTime)}
             </span>
 
             <div className="relative flex-1 h-8 flex items-center group">
               {/* Background Track */}
-              <div className="pointer-events-none absolute left-0 right-0 h-1.5 rounded-full bg-white/20 overflow-hidden">
+              <div className="pointer-events-none absolute left-0 right-0 h-1.5 rounded-full bg-white/30 overflow-hidden">
                 {/* Buffered Track */}
                 <div
-                  className="h-full bg-white/30 transition-all duration-150"
+                  className="h-full bg-white/45 transition-all duration-150"
                   style={{ width: `${bufferedPct}%` }}
                 />
               </div>
@@ -500,7 +562,7 @@ function ViewerVideoSlide({
               />
             </div>
 
-            <span className="text-[11px] sm:text-xs font-mono tabular-nums text-zinc-400 min-w-[38px] text-right">
+            <span className="text-[11px] sm:text-xs font-mono tabular-nums text-white/90 min-w-[38px] text-right">
               {duration > 0 ? formatVideoTime(duration) : '--:--'}
             </span>
           </div>
@@ -513,7 +575,7 @@ function ViewerVideoSlide({
                 onClick={handleTogglePlayPause}
                 aria-label={isPlaying ? 'Jeda video' : 'Putar video'}
                 title={isPlaying ? 'Jeda' : 'Putar'}
-                className="w-10 h-10 rounded-full bg-white text-black hover:bg-zinc-200 active:scale-95 flex items-center justify-center cursor-pointer transition-all"
+                className="w-10 h-10 rounded-full bg-white/90 text-black hover:bg-white active:scale-95 flex items-center justify-center cursor-pointer transition-all"
               >
                 {isPlaying ? (
                   <Pause size={18} fill="currentColor" />
@@ -527,7 +589,7 @@ function ViewerVideoSlide({
                 onClick={() => handleSkipBy(-10)}
                 aria-label="Mundur 10 detik"
                 title="Mundur 10 detik"
-                className="h-10 px-2.5 rounded-full hover:bg-white/10 active:scale-95 text-zinc-200 hover:text-white flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors"
+                className="h-10 px-2.5 rounded-full hover:bg-white/15 active:scale-95 text-white flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors"
               >
                 <RotateCcw size={16} />
                 <span>10d</span>
@@ -538,7 +600,7 @@ function ViewerVideoSlide({
                 onClick={() => handleSkipBy(10)}
                 aria-label="Maju 10 detik"
                 title="Maju 10 detik"
-                className="h-10 px-2.5 rounded-full hover:bg-white/10 active:scale-95 text-zinc-200 hover:text-white flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors"
+                className="h-10 px-2.5 rounded-full hover:bg-white/15 active:scale-95 text-white flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors"
               >
                 <RotateCw size={16} />
                 <span>10d</span>
@@ -548,10 +610,13 @@ function ViewerVideoSlide({
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={onToggleMute}
+                onClick={() => {
+                  onToggleMute();
+                  revealControls();
+                }}
                 aria-label={isMuted ? 'Aktifkan suara' : 'Bisukan suara'}
                 title={isMuted ? 'Aktifkan suara' : 'Bisukan suara'}
-                className="w-10 h-10 rounded-full hover:bg-white/10 active:scale-95 text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                className="w-10 h-10 rounded-full hover:bg-white/15 active:scale-95 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
                 {isMuted ? <VolumeX size={19} /> : <Volume2 size={19} />}
               </button>
@@ -560,7 +625,7 @@ function ViewerVideoSlide({
                 type="button"
                 onClick={handleFullscreen}
                 aria-label={isExpanded ? 'Keluar layar penuh' : 'Perlebar layar'}
-                className="w-10 h-10 rounded-full hover:bg-white/10 active:scale-95 text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                className="w-10 h-10 rounded-full hover:bg-white/15 active:scale-95 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
                 {isExpanded ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
               </button>

@@ -5,10 +5,9 @@ import {
   normalizeBackupCodeInput,
   verifyTotpAgainstSecret,
 } from './otpService.js';
-import {
-  readBackupCodesFromFirestore,
-  saveBackupCodesToFirestore,
-  type BackupCodeHashEntry,
+import type {
+  BackupCodeHashEntry,
+  StoredBackupCodesDoc,
 } from './firebaseAdmin.js';
 
 export type SecretLockSessionStage = 'none' | 'stage1' | 'full';
@@ -644,18 +643,34 @@ function parseEnvBackupCodeHashes(): BackupCodeHashEntry[] {
     }));
 }
 
-// In-memory backup code cache used only as fallback if Firestore IAM isn't granted yet
+// In-memory backup code cache (client persists canonical copy to Firestore via Web SDK)
 let memoryBackupCodes: BackupCodeHashEntry[] | null = null;
 
-export async function loadActiveBackupCodes(): Promise<BackupCodeHashEntry[]> {
-  try {
-    const doc = await readBackupCodesFromFirestore();
-    if (doc && Array.isArray(doc.codes) && doc.codes.length > 0) {
-      memoryBackupCodes = doc.codes;
-      return doc.codes;
-    }
-  } catch (err) {
-    console.warn('[SECRET_LOCK] Gagal membaca kode cadangan dari Firestore, memeriksa fallback:', (err as Error)?.message);
+function sanitizeBackupCodesDoc(raw: unknown): BackupCodeHashEntry[] | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const arr = (raw as any).codes;
+  if (!Array.isArray(arr) || arr.length === 0) return null;
+  const clean: BackupCodeHashEntry[] = [];
+  for (let i = 0; i < Math.min(arr.length, 32); i++) {
+    const c = arr[i];
+    if (!c || typeof c.hash !== 'string' || !c.hash.includes(':')) continue;
+    clean.push({
+      id: String(c.id || `bc_${i}`).slice(0, 80),
+      hash: String(c.hash).slice(0, 260),
+      used: Boolean(c.used),
+      ...(typeof c.usedAt === 'string' ? { usedAt: c.usedAt.slice(0, 64) } : {}),
+    });
+  }
+  return clean.length > 0 ? clean : null;
+}
+
+export async function loadActiveBackupCodes(
+  docOverride?: unknown
+): Promise<BackupCodeHashEntry[]> {
+  const fromClient = sanitizeBackupCodesDoc(docOverride);
+  if (fromClient && fromClient.length > 0) {
+    memoryBackupCodes = fromClient;
+    return fromClient;
   }
   if (memoryBackupCodes && memoryBackupCodes.length > 0) {
     return memoryBackupCodes;
@@ -667,25 +682,19 @@ export async function loadActiveBackupCodes(): Promise<BackupCodeHashEntry[]> {
   return envEntries;
 }
 
-export async function saveActiveBackupCodes(codes: BackupCodeHashEntry[]): Promise<boolean> {
+export function buildStoredBackupCodesDoc(codes: BackupCodeHashEntry[]): StoredBackupCodesDoc {
   memoryBackupCodes = codes;
-  try {
-    await saveBackupCodesToFirestore({
-      version: 1,
-      codes,
-      updatedAt: new Date().toISOString(),
-    });
-    return true;
-  } catch (err) {
-    console.warn('[SECRET_LOCK] Gagal menyimpan kode cadangan ke Firestore:', (err as Error)?.message);
-    return false;
-  }
+  return {
+    version: 1,
+    codes,
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 export async function regenerateEightBackupCodes(): Promise<{
   plainCodes: string[];
   remainingCount: number;
-  persistedToFirestore: boolean;
+  backupCodesDoc: StoredBackupCodesDoc;
 }> {
   const plainCodes: string[] = [];
   const entries: BackupCodeHashEntry[] = [];
@@ -703,11 +712,11 @@ export async function regenerateEightBackupCodes(): Promise<{
     });
   }
 
-  const persistedToFirestore = await saveActiveBackupCodes(entries);
+  const backupCodesDoc = buildStoredBackupCodesDoc(entries);
   return {
     plainCodes,
     remainingCount: entries.length,
-    persistedToFirestore,
+    backupCodesDoc,
   };
 }
 
@@ -716,8 +725,14 @@ export async function verifySecretLockSecondFactor(params: {
   rawCode: unknown;
   clientTimeMs?: number;
   rateLimitKey: string;
+  backupCodesDoc?: unknown;
 }): Promise<
-  | { ok: true; method: 'totp' | 'backup'; remainingBackupCodes?: number }
+  | {
+      ok: true;
+      method: 'totp' | 'backup';
+      remainingBackupCodes?: number;
+      updatedBackupCodesDoc?: StoredBackupCodesDoc;
+    }
   | {
       ok: false;
       statusCode: number;
@@ -749,7 +764,7 @@ export async function verifySecretLockSecondFactor(params: {
       };
     }
 
-    const codes = await loadActiveBackupCodes();
+    const codes = await loadActiveBackupCodes(params.backupCodesDoc);
     const matchedIdx = codes.findIndex((c) => !c.used && verifyScryptHash(cleanBackup, c.hash));
     if (matchedIdx === -1) {
       const fail = recordFailedAttempt(params.rateLimitKey);
@@ -767,12 +782,13 @@ export async function verifySecretLockSecondFactor(params: {
     const nextCodes = codes.map((c, idx) =>
       idx === matchedIdx ? { ...c, used: true, usedAt: new Date().toISOString() } : c
     );
-    await saveActiveBackupCodes(nextCodes);
+    const updatedBackupCodesDoc = buildStoredBackupCodesDoc(nextCodes);
     clearFailedAttempts(params.rateLimitKey);
     return {
       ok: true,
       method: 'backup',
       remainingBackupCodes: nextCodes.filter((c) => !c.used).length,
+      updatedBackupCodesDoc,
     };
   }
 

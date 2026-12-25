@@ -421,7 +421,7 @@ export default function Hero() {
       </div>
 
       {/* Banner Promosi Carousel */}
-      <div className="hidden md:block w-full max-w-[1600px] 2xl:max-w-[1760px] mx-auto px-8 lg:px-12 xl:px-16 2xl:px-20 pt-2 md:pt-4 pb-4 md:pb-6 relative z-10">
+      <div className="w-full max-w-[1600px] 2xl:max-w-[1760px] mx-auto px-4 sm:px-6 md:px-8 lg:px-12 xl:px-16 2xl:px-20 pt-2 md:pt-4 pb-4 md:pb-6 relative z-10">
         <HeroBannerCarousel banners={settings.heroBanners} />
       </div>
     </section>

@@ -37,15 +37,12 @@ import {
   verifySecretLockSecondFactor,
 } from './secretLockAuth.js';
 import {
-  clearAllSecretItemsFromFirestore,
-  deleteSecretItemFromFirestore,
+  decryptSecretItemDoc,
+  encryptSecretItemDoc,
+  getSecretItemEncryptionVersion,
   isSecretItemEncryptionEnabled,
   isValidSecretItemId,
-  listSecretItemsFromFirestore,
-  listSecretItemsWithMetaFromFirestore,
-  reencryptPlaintextSecretItems,
-  saveSecretItemToFirestore,
-  updateSecretItemInFirestore,
+  type EncryptedSecretItemDoc,
   type SecretItemRecord,
 } from './firebaseAdmin.js';
 
@@ -141,62 +138,12 @@ function sendSecretJson(res: ServerResponse, statusCode: number, data: unknown):
   sendJson(res, statusCode, data, 'no-store, no-cache, must-revalidate, private');
 }
 
-function handleFirestorePermissionError(err: any, res: ServerResponse, fallbackMsg: string): void {
-  const msg = String(err?.message || err || '');
-  const code = String(err?.code ?? '');
-  if (code === '7' || msg.includes('PERMISSION_DENIED') || msg.includes('403')) {
-    sendSecretJson(res, 503, {
-      ok: false,
-      code: 'FIRESTORE_PERMISSION_DENIED',
-      error:
-        'Akses Firestore backend ditolak (PERMISSION_DENIED). Pastikan akun layanan preview sudah diberi role roles/datastore.user di IAM proyek Firebase Anda, atau pasang FIREBASE_SERVICE_ACCOUNT valid di Vercel.',
-    });
-    return;
-  }
-  if (
-    code === '16' ||
-    msg.includes('UNAUTHENTICATED') ||
-    msg.includes('Could not load the default credentials') ||
-    msg.includes('FIREBASE_SERVICE_ACCOUNT') ||
-    msg.includes('FIREBASE_PROJECT_ID') ||
-    msg.includes('invalid_grant')
-  ) {
-    sendSecretJson(res, 503, {
-      ok: false,
-      code: 'FIRESTORE_AUTH_ERROR',
-      error:
-        'Kredensial backend Firestore belum valid atau belum dikonfigurasi. Periksa environment variable FIREBASE_SERVICE_ACCOUNT (JSON/base64 JSON lengkap) dan FIRESTORE_DATABASE_ID di server lalu redeploy.',
-    });
-    return;
-  }
-  if (code === '5' || msg.includes('NOT_FOUND') || msg.toLowerCase().includes('database does not exist')) {
-    sendSecretJson(res, 503, {
-      ok: false,
-      code: 'FIRESTORE_DB_NOT_FOUND',
-      error:
-        'Database Firestore tidak ditemukan. Pastikan FIRESTORE_DATABASE_ID cocok dengan ID database di Firebase Console (ai-studio-portofoliodesain-16b96d08-efff-4e76-af75-1c33dc5adab7).',
-    });
-    return;
-  }
-  if (code === '8' || msg.includes('RESOURCE_EXHAUSTED') || msg.toLowerCase().includes('quota exceeded')) {
-    sendSecretJson(res, 429, {
-      ok: false,
-      code: 'FIRESTORE_QUOTA_EXCEEDED',
-      error:
-        'Kuota harian Firestore sudah habis. Kuota akan direset otomatis keesokan harinya (tengah malam waktu Pacific).',
-    });
-    return;
-  }
-  if (code === '9' || msg.includes('FAILED_PRECONDITION')) {
-    sendSecretJson(res, 503, {
-      ok: false,
-      code: 'FIRESTORE_PRECONDITION_FAILED',
-      error:
-        'Query Firestore memerlukan indeks atau kondisi database belum siap. Coba muat ulang beberapa saat lagi.',
-    });
-    return;
-  }
-  sendSecretJson(res, 500, { ok: false, error: fallbackMsg });
+function sendEncryptionUnavailable(res: ServerResponse): void {
+  sendSecretJson(res, 503, {
+    ok: false,
+    code: 'ENCRYPTION_NOT_CONFIGURED',
+    error: 'ADMIN_USERNAME dan ADMIN_PASSWORD_HASH wajib dikonfigurasi untuk enkripsi data Secret Lock.',
+  });
 }
 
 const LEGACY_PBKDF2_ITERATIONS = 120_000;
@@ -535,11 +482,7 @@ export function buildExpandedLegacyCandidates(params: {
   return Array.from(out).slice(0, MAX_LEGACY_CANDIDATES_PRIMARY);
 }
 
-function isFirestorePermissionErr(err: any): boolean {
-  const msg = String(err?.message || err || '');
-  const code = String(err?.code || '');
-  return code === '7' || msg.includes('PERMISSION_DENIED') || msg.includes('403');
-}
+
 
 export default async function secretLockHandler(req: ApiRequest, res: ServerResponse): Promise<void> {
   applySecretLockSecurityHeaders(res);
@@ -790,6 +733,7 @@ export default async function secretLockHandler(req: ApiRequest, res: ServerResp
         rawCode: body?.code ?? body?.token ?? '',
         clientTimeMs: typeof body?.clientTimeMs === 'number' ? body.clientTimeMs : undefined,
         rateLimitKey: `sl:otp:${clientIp}`,
+        backupCodesDoc: body?.backupCodesDoc,
       });
 
       if (result.ok === false) {
@@ -812,7 +756,7 @@ export default async function secretLockHandler(req: ApiRequest, res: ServerResp
         return;
       }
 
-      const codes = await loadActiveBackupCodes().catch(() => []);
+      const codes = await loadActiveBackupCodes(result.updatedBackupCodesDoc ?? body?.backupCodesDoc).catch(() => []);
       sendSecretJson(res, 200, {
         ok: true,
         stage: 'full',
@@ -822,6 +766,9 @@ export default async function secretLockHandler(req: ApiRequest, res: ServerResp
           typeof result.remainingBackupCodes === 'number'
             ? result.remainingBackupCodes
             : codes.filter((c) => !c.used).length,
+        ...(result.updatedBackupCodesDoc
+          ? { updatedBackupCodesDoc: result.updatedBackupCodesDoc }
+          : {}),
         serverTimeMs: Date.now(),
       });
       return;
@@ -834,7 +781,7 @@ export default async function secretLockHandler(req: ApiRequest, res: ServerResp
       return;
     }
 
-    // 5. Regenerate 8 single-use hashed backup codes (FULL session required)
+    // 5. Regenerate 8 single-use hashed backup codes (FULL session required; client persists via Web SDK)
     if (subPath === 'backup-codes' && method === 'POST') {
       const active = getValidSecretLockSession(req, res, { allowTouch: true });
       if (!active || active.session.stage !== 'full') {
@@ -846,7 +793,7 @@ export default async function secretLockHandler(req: ApiRequest, res: ServerResp
         ok: true,
         codes: generated.plainCodes,
         remainingCount: generated.remainingCount,
-        persistedToFirestore: generated.persistedToFirestore,
+        backupCodesDoc: generated.backupCodesDoc,
       });
       return;
     }
@@ -1068,81 +1015,44 @@ export default async function secretLockHandler(req: ApiRequest, res: ServerResp
       }
       const recoveredItems = Array.from(dedupedById.values());
 
-      // Safely merge into Firestore secret_items (encrypted at rest using ADMIN_PASSWORD_HASH)
-      // without deleting any existing items or the legacy backup archive.
-      let existingItems: SecretItemRecord[] = [];
-      let plaintextDocIds: string[] = [];
-      let permissionDenied = false;
-      let firestoreFailed = false;
-      try {
-        const existingMeta = await listSecretItemsWithMetaFromFirestore(500);
-        existingItems = existingMeta.items;
-        plaintextDocIds = existingMeta.plaintextDocIds;
-      } catch (err) {
-        logSafeApiError('SECRET_LOCK LEGACY LIST', err);
-        if (isFirestorePermissionErr(err)) permissionDenied = true;
-        else firestoreFailed = true;
-      }
-
-      const existingIds = new Set(existingItems.map((it) => it.id));
-      let savedToFirestoreCount = 0;
-
-      if (!permissionDenied && !firestoreFailed) {
-        // Re-encrypt any older plaintext docs in secret_items with current ADMIN_PASSWORD_HASH
-        if (plaintextDocIds.length > 0 && isSecretItemEncryptionEnabled()) {
-          try {
-            await reencryptPlaintextSecretItems(existingItems, plaintextDocIds);
-          } catch (err) {
-            logSafeApiError('SECRET_LOCK LEGACY REENCRYPT', err);
-          }
-        }
+      // Encrypt recovered items server-side; client merges & writes them directly via Firebase Web SDK.
+      const encryptedWithNewHash = isSecretItemEncryptionEnabled();
+      const encryptedEntries: Array<{
+        id: string;
+        item: SecretItemRecord;
+        doc: EncryptedSecretItemDoc;
+      }> = [];
+      if (encryptedWithNewHash) {
+        const nowIso = new Date().toISOString();
         for (const rec of recoveredItems) {
-          if (existingIds.has(rec.id)) continue;
-          try {
-            await saveSecretItemToFirestore(rec);
-            savedToFirestoreCount += 1;
-            existingIds.add(rec.id);
-          } catch (err) {
-            logSafeApiError('SECRET_LOCK LEGACY SAVE', err);
-            if (isFirestorePermissionErr(err)) {
-              permissionDenied = true;
-              break;
-            }
-            firestoreFailed = true;
-            break;
-          }
+          const payload: SecretItemRecord = {
+            ...rec,
+            createdAt: rec.createdAt || nowIso,
+            updatedAt: nowIso,
+          };
+          encryptedEntries.push({
+            id: payload.id,
+            item: payload,
+            doc: encryptSecretItemDoc(payload),
+          });
         }
       }
 
-      const mergedMap = new Map<string, SecretItemRecord>();
-      for (const it of existingItems) mergedMap.set(it.id, it);
-      for (const it of recoveredItems) {
-        if (!mergedMap.has(it.id)) mergedMap.set(it.id, it);
-      }
-      const mergedItems = Array.from(mergedMap.values()).sort((a, b) =>
+      const sortedItems = [...recoveredItems].sort((a, b) =>
         String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
       );
 
-      const encryptedWithNewHash = isSecretItemEncryptionEnabled();
-
       sendSecretJson(res, 200, {
         ok: true,
-        items: mergedItems,
-        recoveredCount: recoveredItems.length,
-        savedToFirestoreCount,
-        persistedToFirestore: !permissionDenied && !firestoreFailed,
+        items: sortedItems,
+        encryptedEntries,
+        recoveredCount: sortedItems.length,
         encryptedWithNewHash,
-        permissionDenied,
-        warning: permissionDenied
-          ? 'Link berhasil dipulihkan ke layar, tetapi penyimpanan permanen terenkripsi ke koleksi Firestore secret_items ditolak (PERMISSION_DENIED). Beri role roles/datastore.user ke akun layanan preview di IAM Firebase Anda agar tersimpan permanen.'
-          : firestoreFailed
-          ? 'Link berhasil dipulihkan ke layar, tetapi sebagian gagal disimpan ke Firestore.'
-          : undefined,
       });
       return;
     }
 
-    // 6. Firestore `secret_items` CRUD (FULL session strictly required)
+    // 6. Pure crypto & session gate endpoints for client-side Firebase Web SDK CRUD (FULL session strictly required)
     if (subPath === 'items' || subPath.startsWith('items/')) {
       const active = getValidSecretLockSession(req, res, { allowTouch: true });
       if (!active || active.session.stage !== 'full') {
@@ -1154,141 +1064,123 @@ export default async function secretLockHandler(req: ApiRequest, res: ServerResp
         return;
       }
 
-      const itemId = subPath.startsWith('items/')
+      const itemSub = subPath.startsWith('items/')
         ? decodeURIComponent(subPath.slice('items/'.length)).trim()
         : '';
 
-      if (method === 'POST' && itemId === 'bulk') {
+      // 6a. Decrypt raw Firestore documents fetched on the client via Firebase Web SDK
+      if (method === 'POST' && itemSub === 'decrypt') {
         const body = await readJsonBody(req).catch(() => null);
-        const rawList = Array.isArray(body?.items) ? body.items : [];
-        if (rawList.length === 0) {
-          sendSecretJson(res, 400, { ok: false, error: 'Daftar item kosong.' });
-          return;
-        }
-        try {
-          const existing = await listSecretItemsFromFirestore(500);
-          const existingIds = new Set(existing.map((it) => it.id));
-          let importedCount = 0;
-          for (const rawItem of rawList.slice(0, 500)) {
-            const sanitized = sanitizeSecretItemInput(rawItem);
-            if (!sanitized || existingIds.has(sanitized.id)) continue;
-            await saveSecretItemToFirestore(sanitized);
-            existingIds.add(sanitized.id);
-            importedCount += 1;
-          }
-          const finalItems = await listSecretItemsFromFirestore(500);
-          sendSecretJson(res, 200, {
-            ok: true,
-            importedCount,
-            items: finalItems,
-            expiresAt: active.session.expiresAt,
-          });
-        } catch (err) {
-          logSafeApiError('SECRET_LOCK BULK IMPORT', err);
-          handleFirestorePermissionError(err, res, 'Gagal mengimpor item Secret Lock ke Firestore.');
-        }
-        return;
-      }
+        const rawDocs = Array.isArray(body?.docs) ? body.docs : [];
+        const items: SecretItemRecord[] = [];
+        const reencryptDocs: Array<{ id: string; doc: EncryptedSecretItemDoc }> = [];
+        const encryptionVersion = getSecretItemEncryptionVersion();
+        let undecryptableCount = 0;
 
-      if (method === 'GET' && !itemId) {
-        try {
-          const meta = await listSecretItemsWithMetaFromFirestore(500);
-          // Await transparent encryption upgrade (plaintext/v1/previous credentials -> current v2 key)
-          // so Vercel serverless functions finish re-encrypting before terminating.
-          let reencryptedCount = 0;
-          if (meta.reencryptDocIds.length > 0 && meta.encryptedAtRest) {
-            try {
-              reencryptedCount = await reencryptPlaintextSecretItems(meta.items, meta.reencryptDocIds);
-            } catch (err) {
-              logSafeApiError('SECRET_LOCK AUTO REENCRYPT', err);
+        for (const entry of rawDocs.slice(0, 500)) {
+          const docId = String(entry?.id || '').trim();
+          const data = entry?.data;
+          if (!isValidSecretItemId(docId) || !data || typeof data !== 'object') continue;
+          const decoded = decryptSecretItemDoc(docId, data as Record<string, any>);
+          if (decoded.decryptFailed) {
+            undecryptableCount += 1;
+            continue;
+          }
+          if (decoded.item) {
+            items.push(decoded.item);
+            if (decoded.needsReencrypt && encryptionVersion > 0) {
+              try {
+                reencryptDocs.push({
+                  id: decoded.item.id,
+                  doc: encryptSecretItemDoc(decoded.item),
+                });
+              } catch (err) {
+                logSafeApiError('SECRET_LOCK REENCRYPT PREP', err);
+              }
             }
           }
-          sendSecretJson(res, 200, {
-            ok: true,
-            items: meta.items,
-            encryptedAtRest: meta.encryptedAtRest,
-            encryptionVersion: meta.encryptionVersion,
-            reencryptedCount,
-            undecryptableCount: meta.undecryptableCount,
-            expiresAt: active.session.expiresAt,
-          });
-        } catch (err) {
-          logSafeApiError('SECRET_LOCK LIST ITEMS', err);
-          handleFirestorePermissionError(err, res, 'Gagal membaca data Secret Lock dari Firestore.');
         }
+
+        items.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+        sendSecretJson(res, 200, {
+          ok: true,
+          items,
+          reencryptDocs,
+          encryptedAtRest: encryptionVersion > 0,
+          encryptionVersion,
+          undecryptableCount,
+          expiresAt: active.session.expiresAt,
+        });
         return;
       }
 
-      if (method === 'POST' && !itemId) {
+      // 6b. Sanitize & AES-256-GCM encrypt single or multiple items for client Firebase Web SDK write
+      if (method === 'POST' && itemSub === 'encrypt') {
+        if (!isSecretItemEncryptionEnabled()) {
+          sendEncryptionUnavailable(res);
+          return;
+        }
         const body = await readJsonBody(req).catch(() => null);
-        const sanitized = sanitizeSecretItemInput(body?.item ?? body);
+        const nowIso = new Date().toISOString();
+
+        if (Array.isArray(body?.items)) {
+          const entries: Array<{
+            id: string;
+            item: SecretItemRecord;
+            doc: EncryptedSecretItemDoc;
+          }> = [];
+          for (const rawItem of body.items.slice(0, 500)) {
+            const sanitized = sanitizeSecretItemInput(rawItem);
+            if (!sanitized) continue;
+            const payload: SecretItemRecord = {
+              ...sanitized,
+              createdAt: sanitized.createdAt || nowIso,
+              updatedAt: nowIso,
+            };
+            entries.push({
+              id: payload.id,
+              item: payload,
+              doc: encryptSecretItemDoc(payload),
+            });
+          }
+          sendSecretJson(res, 200, {
+            ok: true,
+            entries,
+            expiresAt: active.session.expiresAt,
+          });
+          return;
+        }
+
+        const forcedId =
+          typeof body?.id === 'string' && isValidSecretItemId(body.id.trim())
+            ? body.id.trim()
+            : undefined;
+        const sanitized = sanitizeSecretItemInput(body?.item ?? body, forcedId);
         if (!sanitized) {
           sendSecretJson(res, 400, { ok: false, error: 'Format item tidak valid.' });
           return;
         }
-        try {
-          const saved = await saveSecretItemToFirestore(sanitized);
-          sendSecretJson(res, 201, { ok: true, item: saved, expiresAt: active.session.expiresAt });
-        } catch (err) {
-          logSafeApiError('SECRET_LOCK CREATE ITEM', err);
-          handleFirestorePermissionError(err, res, 'Gagal menyimpan item ke Firestore.');
-        }
+        const payload: SecretItemRecord = {
+          ...sanitized,
+          createdAt: sanitized.createdAt || nowIso,
+          updatedAt: nowIso,
+        };
+        const encryptedDoc = encryptSecretItemDoc(payload);
+        sendSecretJson(res, 200, {
+          ok: true,
+          item: payload,
+          doc: encryptedDoc,
+          expiresAt: active.session.expiresAt,
+        });
         return;
       }
 
-      if ((method === 'PUT' || method === 'PATCH') && itemId) {
-        if (!isValidSecretItemId(itemId)) {
-          sendSecretJson(res, 400, { ok: false, error: 'ID item tidak valid.' });
-          return;
-        }
-        const body = await readJsonBody(req).catch(() => null);
-        const sanitized = sanitizeSecretItemInput(body?.item ?? body, itemId);
-        if (!sanitized) {
-          sendSecretJson(res, 400, { ok: false, error: 'Format pembaruan item tidak valid.' });
-          return;
-        }
-        try {
-          const updated = await updateSecretItemInFirestore(itemId, sanitized);
-          if (!updated) {
-            const saved = await saveSecretItemToFirestore(sanitized);
-            sendSecretJson(res, 200, { ok: true, item: saved, expiresAt: active.session.expiresAt });
-            return;
-          }
-          sendSecretJson(res, 200, { ok: true, item: updated, expiresAt: active.session.expiresAt });
-        } catch (err) {
-          logSafeApiError('SECRET_LOCK UPDATE ITEM', err);
-          handleFirestorePermissionError(err, res, 'Gagal memperbarui item di Firestore.');
-        }
-        return;
-      }
-
-      if (method === 'DELETE' && itemId) {
-        if (!isValidSecretItemId(itemId)) {
-          sendSecretJson(res, 400, { ok: false, error: 'ID item tidak valid.' });
-          return;
-        }
-        try {
-          await deleteSecretItemFromFirestore(itemId);
-          sendSecretJson(res, 200, { ok: true, deletedId: itemId, expiresAt: active.session.expiresAt });
-        } catch (err) {
-          logSafeApiError('SECRET_LOCK DELETE ITEM', err);
-          handleFirestorePermissionError(err, res, 'Gagal menghapus item dari Firestore.');
-        }
-        return;
-      }
-
-      if (method === 'DELETE' && !itemId) {
-        try {
-          const count = await clearAllSecretItemsFromFirestore();
-          sendSecretJson(res, 200, { ok: true, deletedCount: count, expiresAt: active.session.expiresAt });
-        } catch (err) {
-          logSafeApiError('SECRET_LOCK CLEAR ITEMS', err);
-          handleFirestorePermissionError(err, res, 'Gagal membersihkan koleksi secret_items.');
-        }
-        return;
-      }
-
-      sendSecretJson(res, 405, { ok: false, error: 'Method tidak diizinkan.' });
+      // Direct server-side Firestore CRUD endpoints are retired on Starter Tier projects.
+      sendSecretJson(res, 410, {
+        ok: false,
+        code: 'USE_CLIENT_SDK',
+        error: 'Akses Firestore dipindahkan ke Firebase Web SDK di sisi klien.',
+      });
       return;
     }
 

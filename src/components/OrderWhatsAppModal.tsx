@@ -106,6 +106,7 @@ export default function OrderWhatsAppModal({
   const [isSavingImage, setIsSavingImage] = useState(false);
   const [savedFilename, setSavedFilename] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
   const [refImgFailed, setRefImgFailed] = useState(false);
   const [codeCopied, setCodeCopied] = useState(false);
 
@@ -113,6 +114,7 @@ export default function OrderWhatsAppModal({
     if (isOpen) {
       setSavedFilename(null);
       setExportError(null);
+      setPreviewDataUrl(null);
       setRefImgFailed(false);
       setCodeCopied(false);
     }
@@ -133,6 +135,8 @@ export default function OrderWhatsAppModal({
   }, [isOpen, onClose]);
 
   const resolvedRefUrl = referensiUrl ? resolveImageUrl(referensiUrl) : '';
+  const isInlineRefUrl =
+    resolvedRefUrl.startsWith('data:') || resolvedRefUrl.startsWith('blob:');
   const openableRefLink = /^https?:\/\//i.test(referensiUrl.trim())
     ? referensiUrl.trim()
     : /^https?:\/\//i.test(resolvedRefUrl)
@@ -186,13 +190,87 @@ export default function OrderWhatsAppModal({
     .filter(Boolean)
     .join(' · ');
 
+  const dataUrlToBlob = (dataUrl: string): Blob | null => {
+    try {
+      const parts = dataUrl.split(',');
+      if (parts.length < 2) return null;
+      const mimeMatch = parts[0].match(/data:([^;]+)/i);
+      const mime = mimeMatch ? mimeMatch[1] : 'image/png';
+      const binary = atob(parts[1]);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return new Blob([bytes], { type: mime });
+    } catch {
+      return null;
+    }
+  };
+
   const triggerDownload = (dataUrl: string, filename: string) => {
+    const blob = dataUrlToBlob(dataUrl);
+    if (blob) {
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.download = filename;
+      link.href = blobUrl;
+      link.rel = 'noopener';
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
+      return;
+    }
     const link = document.createElement('a');
     link.download = filename;
     link.href = dataUrl;
+    link.rel = 'noopener';
+    link.style.display = 'none';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+  };
+
+  const inlineExternalImagesForExport = async (root: HTMLElement): Promise<Array<() => void>> => {
+    const restores: Array<() => void> = [];
+    const imgs = Array.from(root.querySelectorAll('img'));
+    await Promise.all(
+      imgs.map(async (img) => {
+        const currentSrc = img.getAttribute('src') || '';
+        if (!currentSrc || currentSrc.startsWith('data:')) return;
+        const origSrc = currentSrc;
+        const origCrossOrigin = img.getAttribute('crossorigin');
+        const restore = () => {
+          img.setAttribute('src', origSrc);
+          if (origCrossOrigin !== null) img.setAttribute('crossorigin', origCrossOrigin);
+          else img.removeAttribute('crossorigin');
+        };
+        try {
+          const resp = await fetch(currentSrc, { mode: 'cors', credentials: 'omit' });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const blob = await resp.blob();
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(new Error('FileReader gagal'));
+            reader.readAsDataURL(blob);
+          });
+          if (dataUrl.startsWith('data:')) {
+            img.removeAttribute('crossorigin');
+            img.setAttribute('src', dataUrl);
+            restores.push(restore);
+            return;
+          }
+        } catch {
+          // Fallback ke placeholder aman agar canvas tidak tainted / gagal CORS
+        }
+        img.removeAttribute('crossorigin');
+        img.setAttribute('src', REFERENCE_PLACEHOLDER_SVG);
+        restores.push(restore);
+      })
+    );
+    return restores;
   };
 
   const handleSaveImage = async () => {
@@ -204,15 +282,17 @@ export default function OrderWhatsAppModal({
 
     const filename = buildOrderSummaryFilename(nama, cleanOrderCode);
     const backgroundColor = isDark ? '#111113' : '#FFFFFF';
+    let restores: Array<() => void> = [];
 
     try {
+      restores = await inlineExternalImagesForExport(node);
       let dataUrl = '';
 
-      // Prioritas 1: html-to-image (mendukung penuh warna modern Tailwind v4 oklch & dark mode)
+      // Prioritas 1: html-to-image tanpa cacheBust agar data/blob/proxy URL tetap aman
       try {
         dataUrl = await toPng(node, {
           pixelRatio: 2,
-          cacheBust: true,
+          cacheBust: false,
           backgroundColor,
           skipAutoScale: true,
           style: {
@@ -220,22 +300,38 @@ export default function OrderWhatsAppModal({
           },
         });
       } catch (primaryErr) {
-        console.warn('[OrderWhatsAppModal] toPng fallback to html2canvas:', primaryErr);
-        // Prioritas 2: html2canvas dengan scale 2 & useCORS true
-        const canvas = await html2canvas(node, {
-          scale: 2,
-          useCORS: true,
-          allowTaint: false,
-          backgroundColor,
-          logging: false,
-        });
-        dataUrl = canvas.toDataURL('image/png');
+        console.warn('[OrderWhatsAppModal] toPng retry with skipFonts:', primaryErr);
+        // Prioritas 2: retry skipFonts untuk menghindari SecurityError dari stylesheet font eksternal
+        try {
+          dataUrl = await toPng(node, {
+            pixelRatio: 2,
+            cacheBust: false,
+            skipFonts: true,
+            backgroundColor,
+            skipAutoScale: true,
+            style: {
+              margin: '0',
+            },
+          });
+        } catch (secondErr) {
+          console.warn('[OrderWhatsAppModal] toPng fallback to html2canvas:', secondErr);
+          // Prioritas 3: html2canvas
+          const canvas = await html2canvas(node, {
+            scale: 2,
+            useCORS: true,
+            allowTaint: false,
+            backgroundColor,
+            logging: false,
+          });
+          dataUrl = canvas.toDataURL('image/png');
+        }
       }
 
       if (!dataUrl || !dataUrl.startsWith('data:image/png')) {
         throw new Error('Hasil gambar PNG tidak valid.');
       }
 
+      setPreviewDataUrl(dataUrl);
       triggerDownload(dataUrl, filename);
       setSavedFilename(filename);
     } catch (err) {
@@ -244,6 +340,7 @@ export default function OrderWhatsAppModal({
         'Gambar ringkasan gagal dibuat otomatis di perangkat ini. Silakan ambil tangkapan layar (screenshot) kartu di atas, lalu Anda tetap dapat langsung menekan Lanjutkan ke WhatsApp.'
       );
     } finally {
+      restores.forEach((fn) => fn());
       setIsSavingImage(false);
     }
   };
@@ -488,10 +585,13 @@ export default function OrderWhatsAppModal({
                       <img
                         src={refImgFailed ? REFERENCE_PLACEHOLDER_SVG : resolvedRefUrl}
                         alt="Referensi"
-                        crossOrigin="anonymous"
+                        crossOrigin={refImgFailed || isInlineRefUrl ? undefined : 'anonymous'}
                         onError={() => setRefImgFailed(true)}
-                        style={{ borderColor: '#10b981' }}
-                        className="w-11 h-11 rounded-lg object-cover border shrink-0 bg-zinc-200"
+                        style={{
+                          borderColor: '#10b981',
+                          backgroundColor: isDark ? '#27272A' : '#E4E4E7',
+                        }}
+                        className="w-11 h-11 rounded-lg object-cover border shrink-0"
                       />
                       <span
                         style={{ color: isDark ? '#6EE7B7' : '#047857' }}
@@ -563,11 +663,30 @@ export default function OrderWhatsAppModal({
 
               {/* Status Simpan Gambar */}
               {savedFilename && (
-                <div className="flex items-start gap-2.5 p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/60 text-xs text-emerald-800 dark:text-emerald-200">
-                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
-                  <p className="break-all">
-                    Gambar berhasil disimpan sebagai <strong>{savedFilename}</strong>. Lanjutkan ke WhatsApp untuk mengirim teks dan melampirkannya.
-                  </p>
+                <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/60 text-xs text-emerald-800 dark:text-emerald-200 space-y-2.5">
+                  <div className="flex items-start gap-2.5">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+                    <p className="break-all">
+                      Gambar siap sebagai <strong>{savedFilename}</strong>. Jika unduhan tidak muncul otomatis, tekan tahan gambar di bawah lalu simpan atau tekan tombol Unduh Lagi.
+                    </p>
+                  </div>
+                  {previewDataUrl && (
+                    <div className="flex items-center gap-3 pt-1">
+                      <img
+                        src={previewDataUrl}
+                        alt="Pratinjau ringkasan pesanan"
+                        className="w-16 h-16 rounded-lg object-cover border border-emerald-300/70 dark:border-emerald-700/70 shrink-0 bg-white dark:bg-zinc-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => triggerDownload(previewDataUrl, savedFilename)}
+                        className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Unduh Lagi</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 

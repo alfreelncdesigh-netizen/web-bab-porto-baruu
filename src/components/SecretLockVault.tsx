@@ -71,6 +71,12 @@ import {
   warmSecretVaultMediaCache,
 } from '../lib/secretVault';
 import {
+  getSecretLockGoogleAuthStatus,
+  isVerifiedMasterAdminUser,
+  signInSecretLockGoogleAdmin,
+  subscribeSecretLockAuthState,
+} from '../lib/secretItemsClient';
+import {
   fetchBackendPublicVideos,
   loadLocalPublicVideos,
   saveBackendPublicVideos,
@@ -151,6 +157,7 @@ export default function SecretLockVault({
   );
   const [isLoadingItems, setIsLoadingItems] = useState<boolean>(() => !publicMode);
   const [loadError, setLoadError] = useState<{ message: string; code?: string } | null>(null);
+  const [isGoogleAuthBusy, setIsGoogleAuthBusy] = useState(false);
   const [isWeakNetwork, setIsWeakNetwork] = useState<boolean>(false);
   const [isRetryingLoad, setIsRetryingLoad] = useState<boolean>(false);
   const [retryAttempt, setRetryAttempt] = useState<number>(0);
@@ -446,17 +453,21 @@ export default function SecretLockVault({
 
       const fail = remoteItems as Extract<typeof remoteItems, { ok: false }>;
       setIsLoadingItems(false);
+      if (
+        fail.code === 'FIRESTORE_AUTH_REQUIRED' ||
+        fail.code === 'FIRESTORE_PERMISSION_DENIED' ||
+        fail.code === 'FIRESTORE_QUOTA_EXCEEDED'
+      ) {
+        setLoadError({ message: fail.error, code: fail.code });
+        setIsWeakNetwork(false);
+        return true;
+      }
+
       if (fail.status === 401) {
         const currentRoute = buildVaultRoutePath(basePath, activeTab, activeItem?.id || null);
         saveVaultUiState(false, { lastRoute: currentRoute });
         await clearSecretVaultSessionState(true);
         onExit();
-        return true;
-      }
-
-      if (fail.code === 'FIRESTORE_PERMISSION_DENIED') {
-        setLoadError({ message: fail.error, code: fail.code });
-        setIsWeakNetwork(false);
         return true;
       }
 
@@ -530,6 +541,22 @@ export default function SecretLockVault({
       active = false;
     };
   }, [publicMode, onExit, fetchItemsFromBackend]);
+
+  // Auto-reload Secret Lock vault once Firebase Auth restores or completes master admin sign-in
+  useEffect(() => {
+    if (publicMode || stage !== 'unlocked') return;
+    if (loadError?.code !== 'FIRESTORE_AUTH_REQUIRED' && loadError?.code !== 'FIRESTORE_PERMISSION_DENIED') {
+      return;
+    }
+    const unsubscribe = subscribeSecretLockAuthState((user) => {
+      if (isVerifiedMasterAdminUser(user)) {
+        setLoadError(null);
+        setIsLoadingItems(true);
+        void fetchItemsFromBackend(false);
+      }
+    });
+    return () => unsubscribe();
+  }, [publicMode, stage, loadError?.code, fetchItemsFromBackend]);
 
   // Check legacy encrypted vault metadata (Secret Lock Settings)
   useEffect(() => {
@@ -764,7 +791,14 @@ export default function SecretLockVault({
         setFreshBackupCodes(res.codes);
         setRemainingBackupCodes(res.remainingCount);
         setCopiedBackupAll(false);
-        showToast('8 kode cadangan baru dibuat.', 'ok');
+        if (res.persistedToFirestore) {
+          showToast('8 kode cadangan baru dibuat & tersimpan ke Firestore.', 'ok');
+        } else {
+          showToast(
+            '8 kode cadangan dibuat, tapi belum tersimpan ke Firestore. Verifikasi Google Admin terlebih dahulu.',
+            'warn'
+          );
+        }
       } else {
         const fail = res as Extract<typeof res, { ok: false }>;
         if (fail.status === 401) {
@@ -777,6 +811,25 @@ export default function SecretLockVault({
       setIsGeneratingBackupCodes(false);
     }
   }, [isGeneratingBackupCodes, publicMode, showToast, handleLogout]);
+
+  const handleGoogleAdminVerify = useCallback(async () => {
+    if (isGoogleAuthBusy) return;
+    setIsGoogleAuthBusy(true);
+    try {
+      const res = await signInSecretLockGoogleAdmin();
+      if (res.ok === false) {
+        setLoadError({ message: res.error, code: 'FIRESTORE_AUTH_REQUIRED' });
+        showToast(res.error, 'err');
+        return;
+      }
+      showToast(`Google Admin terverifikasi (${res.email}).`, 'ok');
+      setLoadError(null);
+      setIsLoadingItems(true);
+      await fetchItemsFromBackend(false);
+    } finally {
+      setIsGoogleAuthBusy(false);
+    }
+  }, [isGoogleAuthBusy, showToast, fetchItemsFromBackend]);
 
   const handleLegacyRestore = async (e?: FormEvent) => {
     if (e) e.preventDefault();
@@ -1800,71 +1853,92 @@ export default function SecretLockVault({
     <div
       ref={scrollContainerRef}
       onScroll={handleScroll}
-      className="fixed inset-0 z-[200000] bg-black text-white overflow-y-auto overflow-x-clip font-sans"
+      className="fixed inset-0 z-[200000] bg-white dark:bg-[#0A0A0C] text-zinc-950 dark:text-white overflow-y-auto overflow-x-clip overscroll-contain touch-pan-y font-sans"
     >
-      {/* Centered Mobile-First X Column (max 600px on desktop) */}
-      <div className="min-h-full max-w-[600px] mx-auto sm:border-x sm:border-white/[0.09] flex flex-col">
-        {/* Thin Sticky Top Header: ONLY title left + Keluar icon right */}
-        <header className="sticky top-0 z-30 bg-black/90 backdrop-blur-md border-b border-white/[0.09] pt-[env(safe-area-inset-top)]">
-          <div className="h-14 px-4 flex items-center justify-between">
-            <h1 className="text-[19px] font-bold tracking-tight text-white truncate">
+      <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-8 md:px-10 lg:px-14 xl:px-18 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(4rem,env(safe-area-inset-bottom))] min-h-full">
+        {/* Inline Header matching Video menu */}
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-zinc-200/70 dark:border-zinc-800/70">
+          <div className="flex items-baseline gap-2.5 min-w-0">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-zinc-950 dark:text-white truncate">
               Secret Lock
             </h1>
+            {items.length > 0 && (
+              <span className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+                · {items.length}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Inline tab toggle: Beranda / Cari / Pengaturan */}
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-100/90 dark:bg-[#141414] border border-zinc-200/70 dark:border-zinc-800">
+              {(
+                [
+                  { id: 'home' as const, label: 'Beranda', Icon: Home },
+                  { id: 'search' as const, label: 'Cari', Icon: Search },
+                  { id: 'settings' as const, label: 'Pengaturan', Icon: Settings },
+                ] as const
+              ).map(({ id, label, Icon }) => {
+                const active = activeTab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(id);
+                      if (id === 'home' && activeTab === 'home') {
+                        scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
+                    }}
+                    aria-label={label}
+                    aria-pressed={active}
+                    className={`min-h-[38px] px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white'
+                        : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon size={15} />
+                    <span className="hidden sm:inline">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {canModify && activeTab !== 'settings' && (
+              <button
+                type="button"
+                onClick={openAddSheet}
+                aria-label="Tambah media"
+                className="min-h-[42px] px-4 rounded-xl bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors active:scale-95 cursor-pointer"
+              >
+                <Plus size={16} strokeWidth={2.2} />
+                <span className="hidden sm:inline">Tambah Media</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => void handleLogout()}
               aria-label="Keluar"
               title="Keluar"
-              className="w-12 h-12 -mr-2 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-white transition-colors cursor-pointer"
+              className="min-h-[42px] px-3 rounded-xl border border-zinc-200/80 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 text-zinc-700 dark:text-zinc-200 text-xs font-medium inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
             >
-              <LogOut size={20} />
+              <LogOut size={16} />
+              <span className="hidden sm:inline">Keluar</span>
             </button>
           </div>
-
-          {/* Horizontal Category Filter Chips under header (Beranda) */}
-          {activeTab === 'home' && availableCategories.length > 0 && (
-            <div className="flex items-center gap-2 overflow-x-auto px-4 pb-2.5 pt-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <button
-                type="button"
-                onClick={() => setCategoryFilter('all')}
-                className={`shrink-0 min-h-[36px] px-4 rounded-full text-[13px] font-medium transition-colors duration-150 cursor-pointer ${
-                  categoryFilter === 'all'
-                    ? 'bg-[#1d9bf0] text-white'
-                    : 'border border-white/[0.14] text-zinc-300 hover:bg-white/[0.06]'
-                }`}
-              >
-                Semua
-              </button>
-              {availableCategories.map((cat) => {
-                const active = categoryFilter === cat;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setCategoryFilter(active ? 'all' : cat)}
-                    className={`shrink-0 min-h-[36px] px-4 rounded-full text-[13px] font-medium transition-colors duration-150 cursor-pointer ${
-                      active
-                        ? 'bg-[#1d9bf0] text-white'
-                        : 'border border-white/[0.14] text-zinc-300 hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </header>
+        </div>
 
         {/* Weak-Network Auto-Retry Banner */}
         <AnimatePresence>
           {isWeakNetwork && (
             <motion.div
-              initial={{ opacity: 0, y: -8 }}
+              initial={{ opacity: 0, y: -6 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
+              exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.16 }}
-              className="flex items-center justify-between gap-2 bg-amber-950/70 border-b border-amber-500/30 px-4 py-2.5 text-[13px] text-amber-200"
+              className="mt-4 flex items-center justify-between gap-2 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-500/30 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200"
             >
               <div className="flex items-center gap-2 min-w-0">
                 <WifiOff size={15} className="shrink-0" />
@@ -1874,7 +1948,7 @@ export default function SecretLockVault({
                 type="button"
                 disabled={isRetryingLoad}
                 onClick={() => void fetchItemsFromBackend(true)}
-                className="shrink-0 inline-flex items-center gap-1 text-xs font-semibold text-white cursor-pointer"
+                className="shrink-0 inline-flex items-center gap-1 font-semibold cursor-pointer"
               >
                 <RefreshCw size={13} className={isRetryingLoad ? 'animate-spin' : ''} />
                 <span>Coba</span>
@@ -1883,51 +1957,204 @@ export default function SecretLockVault({
           )}
         </AnimatePresence>
 
+        {/* Category Filter Chips (matching Video menu) */}
+        {activeTab === 'home' && availableCategories.length > 0 && (
+          <div className="flex items-center gap-2 overflow-x-auto py-4 -mx-6 px-6 sm:mx-0 sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('all')}
+              className={`shrink-0 min-h-[38px] px-4 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                categoryFilter === 'all'
+                  ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 border-transparent'
+                  : 'bg-zinc-50/90 dark:bg-[#121214] text-zinc-700 dark:text-zinc-300 border-zinc-200/70 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
+              }`}
+            >
+              Semua
+            </button>
+            {availableCategories.map((cat) => {
+              const active = categoryFilter === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategoryFilter(active ? 'all' : cat)}
+                  className={`shrink-0 min-h-[38px] px-4 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 border-transparent'
+                      : 'bg-zinc-50/90 dark:bg-[#121214] text-zinc-700 dark:text-zinc-300 border-zinc-200/70 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
+                  }`}
+                >
+                  {cat}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Search & Filter Panel (matching Video menu) */}
+        {activeTab === 'search' && (
+          <div className="py-4 space-y-3 border-b border-zinc-200/70 dark:border-zinc-800/70 mb-6">
+            <div className="relative max-w-lg">
+              <Search
+                size={17}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none"
+              />
+              <input
+                type="search"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Cari akun, caption, judul, atau kategori..."
+                autoFocus
+                className="w-full min-h-[44px] rounded-xl border border-zinc-200/80 dark:border-zinc-800 focus:border-zinc-500 dark:focus:border-zinc-500 bg-zinc-50 dark:bg-[#121214] pl-10 pr-10 text-sm text-zinc-900 dark:text-white placeholder:text-zinc-400 outline-none transition-colors"
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm('')}
+                  aria-label="Hapus pencarian"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-500 flex items-center justify-center cursor-pointer"
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {(
+                [
+                  { id: 'all', label: 'Semua', Icon: LayoutGrid },
+                  { id: 'video', label: 'Video', Icon: Film },
+                  { id: 'image', label: 'Gambar', Icon: ImageIcon },
+                ] as const
+              ).map(({ id, label, Icon }) => {
+                const active = mediaTypeFilter === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setMediaTypeFilter(id)}
+                    className={`shrink-0 inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 border-transparent'
+                        : 'border-zinc-200/80 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300'
+                    }`}
+                  >
+                    <Icon size={14} />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {availableCategories.length > 0 && (
+              <div className="flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <button
+                  type="button"
+                  onClick={() => setCategoryFilter('all')}
+                  className={`shrink-0 min-h-[34px] px-3.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                    categoryFilter === 'all'
+                      ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 border-transparent'
+                      : 'border-zinc-200/80 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300'
+                  }`}
+                >
+                  Semua kategori
+                </button>
+                {availableCategories.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setCategoryFilter(categoryFilter === cat ? 'all' : cat)}
+                    className={`shrink-0 min-h-[34px] px-3.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                      categoryFilter === cat
+                        ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 border-transparent'
+                        : 'border-zinc-200/80 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Main Content Area */}
-        <main className="flex-1 pb-[calc(5.25rem+env(safe-area-inset-bottom))]">
-          {/* TAB 1: BERANDA (FEED) */}
-          {activeTab === 'home' && (
+        <main className="pt-2">
+          {/* BERANDA & CARI share exact Video menu grid & cards */}
+          {(activeTab === 'home' || activeTab === 'search') && (
             <>
               {isLoadingItems && items.length === 0 ? (
-                <VaultFeedSkeleton />
-              ) : !publicMode && loadError && items.length === 0 ? (
-                <div className="px-6 py-20 text-center space-y-4">
-                  <div className="w-12 h-12 rounded-full bg-rose-500/15 text-rose-400 mx-auto flex items-center justify-center">
-                    <AlertCircle size={24} />
+                <VaultFeedSkeleton embeddedMode />
+              ) : !publicMode && loadError && items.length === 0 && activeTab === 'home' ? (
+                <div className="px-6 py-20 text-center space-y-4 max-w-md mx-auto">
+                  <div className="w-12 h-12 rounded-full bg-rose-500/15 text-rose-500 mx-auto flex items-center justify-center">
+                    {loadError.code === 'FIRESTORE_AUTH_REQUIRED' ? (
+                      <ShieldCheck size={24} />
+                    ) : (
+                      <AlertCircle size={24} />
+                    )}
                   </div>
-                  <h2 className="text-[17px] font-bold text-white">Gagal memuat data</h2>
-                  <p className="text-sm text-zinc-400 leading-relaxed">{loadError.message}</p>
-                  <button
-                    type="button"
-                    onClick={() => void fetchItemsFromBackend(true)}
-                    disabled={isRetryingLoad}
-                    className="inline-flex items-center gap-2 min-h-[48px] px-6 rounded-full bg-[#1d9bf0] text-white text-[15px] font-semibold cursor-pointer"
-                  >
-                    <RefreshCw size={16} className={isRetryingLoad ? 'animate-spin' : ''} />
-                    <span>Coba lagi</span>
-                  </button>
+                  <h2 className="text-[17px] font-bold text-zinc-950 dark:text-white">
+                    {loadError.code === 'FIRESTORE_AUTH_REQUIRED'
+                      ? 'Verifikasi Akun Google Admin'
+                      : 'Gagal memuat data'}
+                  </h2>
+                  <p className="text-sm text-zinc-500 dark:text-zinc-400 leading-relaxed break-words">
+                    {loadError.message}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                    {(loadError.code === 'FIRESTORE_AUTH_REQUIRED' ||
+                      loadError.code === 'FIRESTORE_PERMISSION_DENIED' ||
+                      !getSecretLockGoogleAuthStatus().isMasterAdmin) && (
+                      <button
+                        type="button"
+                        onClick={() => void handleGoogleAdminVerify()}
+                        disabled={isGoogleAuthBusy}
+                        className="inline-flex items-center gap-2 min-h-[44px] px-6 rounded-xl bg-[#1d9bf0] hover:bg-[#1a8cd8] disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
+                      >
+                        {isGoogleAuthBusy ? (
+                          <Loader2 size={16} className="animate-spin" />
+                        ) : (
+                          <ShieldCheck size={16} />
+                        )}
+                        <span>
+                          {isGoogleAuthBusy ? 'Memverifikasi...' : 'Masuk dengan Google Admin'}
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void fetchItemsFromBackend(true)}
+                      disabled={isRetryingLoad}
+                      className="inline-flex items-center gap-2 min-h-[44px] px-6 rounded-xl bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-sm font-semibold cursor-pointer"
+                    >
+                      <RefreshCw size={16} className={isRetryingLoad ? 'animate-spin' : ''} />
+                      <span>Coba lagi</span>
+                    </button>
+                  </div>
                 </div>
               ) : pagedItems.length === 0 ? (
-                <div className="px-6 py-24 text-center space-y-3">
-                  <div className="w-12 h-12 rounded-full border border-white/[0.12] text-zinc-500 mx-auto flex items-center justify-center">
-                    <LayoutGrid size={22} />
+                <div className="py-20 text-center space-y-2.5">
+                  <div className="w-12 h-12 rounded-full border border-zinc-200 dark:border-zinc-800 text-zinc-400 mx-auto flex items-center justify-center">
+                    <Film size={20} />
                   </div>
-                  <p className="text-[16px] font-semibold text-white">
+                  <p className="text-sm font-medium text-zinc-900 dark:text-white">
                     {items.length === 0 ? 'Belum ada media tersimpan' : 'Tidak ada media yang cocok'}
                   </p>
-                  <p className="text-sm text-zinc-500">
-                    {canModify
-                      ? 'Ketuk tombol + di kanan bawah untuk menambahkan link.'
-                      : 'Belum ada koleksi video untuk ditampilkan.'}
-                  </p>
+                  {canModify && (
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                      Tekan tombol Tambah Media di atas untuk menyimpan link atau file baru.
+                    </p>
+                  )}
                 </div>
               ) : (
                 <>
-                  <div className="grid grid-cols-2 gap-2.5 sm:gap-3 px-3 py-3">
+                  <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6">
                     {pagedItems.map((it) => (
                       <VaultFeedCard
                         key={it.id}
                         item={it}
+                        embeddedMode
                         onOpen={handleOpenCard}
                         onCategoryClick={(cat) =>
                           setCategoryFilter((prev) => (prev === cat ? 'all' : cat))
@@ -1936,13 +2163,12 @@ export default function SecretLockVault({
                     ))}
                   </div>
 
-                  {/* Pagination Sentinel (+20 items/page) */}
                   {hasMoreItems && (
-                    <div ref={sentinelRef} className="px-4 py-6 flex justify-center">
+                    <div ref={sentinelRef} className="pt-8 flex justify-center">
                       <button
                         type="button"
                         onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
-                        className="min-h-[48px] px-6 rounded-full border border-white/[0.16] hover:bg-white/[0.08] text-sm font-medium text-zinc-200 cursor-pointer transition-colors"
+                        className="min-h-[44px] px-6 rounded-xl border border-zinc-200/80 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 text-xs font-semibold text-zinc-700 dark:text-zinc-200 cursor-pointer transition-colors"
                       >
                         Muat lebih banyak ({filteredItems.length - visibleCount} lagi)
                       </button>
@@ -1953,133 +2179,12 @@ export default function SecretLockVault({
             </>
           )}
 
-          {/* TAB 2: CARI & FILTER */}
-          {activeTab === 'search' && (
-            <div className="space-y-2">
-              <div className="px-4 pt-3 pb-2 space-y-3 border-b border-white/[0.09]">
-                <div className="relative">
-                  <Search
-                    size={18}
-                    className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none"
-                  />
-                  <input
-                    type="search"
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="Cari akun, caption, judul, atau kategori..."
-                    autoFocus
-                    className="w-full min-h-[48px] rounded-full border border-white/[0.14] focus:border-[#1d9bf0] bg-zinc-950 pl-11 pr-10 text-[15px] text-white placeholder:text-zinc-500 outline-none transition-colors"
-                  />
-                  {searchTerm && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchTerm('')}
-                      aria-label="Hapus pencarian"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full hover:bg-white/10 text-zinc-400 flex items-center justify-center cursor-pointer"
-                    >
-                      <X size={16} />
-                    </button>
-                  )}
-                </div>
-
-                {/* Media type chips */}
-                <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                  {(
-                    [
-                      { id: 'all', label: 'Semua', Icon: LayoutGrid },
-                      { id: 'video', label: 'Video', Icon: Film },
-                      { id: 'image', label: 'Gambar', Icon: ImageIcon },
-                    ] as const
-                  ).map(({ id, label, Icon }) => {
-                    const active = mediaTypeFilter === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setMediaTypeFilter(id)}
-                        className={`shrink-0 inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-full text-[13px] font-medium transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[#1d9bf0] text-white'
-                            : 'border border-white/[0.14] text-zinc-300 hover:bg-white/[0.06]'
-                        }`}
-                      >
-                        <Icon size={14} />
-                        <span>{label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Category filter chips */}
-                {availableCategories.length > 0 && (
-                  <div className="flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                    <button
-                      type="button"
-                      onClick={() => setCategoryFilter('all')}
-                      className={`shrink-0 min-h-[34px] px-3.5 rounded-full text-xs font-medium cursor-pointer ${
-                        categoryFilter === 'all'
-                          ? 'bg-white text-black'
-                          : 'border border-white/[0.14] text-zinc-300'
-                      }`}
-                    >
-                      Semua kategori
-                    </button>
-                    {availableCategories.map((cat) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setCategoryFilter(categoryFilter === cat ? 'all' : cat)}
-                        className={`shrink-0 min-h-[34px] px-3.5 rounded-full text-xs font-medium cursor-pointer ${
-                          categoryFilter === cat
-                            ? 'bg-white text-black'
-                            : 'border border-white/[0.14] text-zinc-300'
-                        }`}
-                      >
-                        {cat}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {pagedItems.length === 0 ? (
-                <p className="px-6 py-16 text-center text-sm text-zinc-500">
-                  Tidak ada hasil untuk filter ini.
-                </p>
-              ) : (
-                <>
-                  <div className="grid grid-cols-2 gap-2.5 sm:gap-3 px-3 py-3">
-                  {pagedItems.map((it) => (
-                    <VaultFeedCard
-                      key={it.id}
-                      item={it}
-                      onOpen={handleOpenCard}
-                      onCategoryClick={(cat) => setCategoryFilter(cat)}
-                    />
-                  ))}
-                </div>
-                {hasMoreItems && (
-                  <div ref={sentinelRef} className="px-4 py-6 flex justify-center">
-                      <button
-                        type="button"
-                        onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
-                        className="min-h-[48px] px-6 rounded-full border border-white/[0.16] text-sm font-medium text-zinc-200 cursor-pointer"
-                      >
-                        Muat lebih banyak
-                      </button>
-                    </div>
-                )}
-              </>
-              )}
-            </div>
-          )}
-
           {/* TAB 3: PENGATURAN */}
           {activeTab === 'settings' && (
-            <div className="divide-y divide-white/[0.09]">
-              <div className="px-4 py-4 flex items-center justify-between">
+            <div className="max-w-2xl divide-y divide-zinc-200/70 dark:divide-zinc-800/70 rounded-2xl border border-zinc-200/70 dark:border-zinc-800/70 bg-zinc-50/70 dark:bg-[#111113] mt-4 overflow-hidden">
+              <div className="px-5 py-4 flex items-center justify-between">
                 <div>
-                  <p className="text-[15px] font-semibold text-white">Total Item</p>
+                  <p className="text-sm font-semibold text-zinc-950 dark:text-white">Total Item</p>
                   <p className="text-xs text-zinc-500 mt-0.5">
                     Koleksi Secret Lock
                   </p>
@@ -2093,12 +2198,12 @@ export default function SecretLockVault({
                 type="button"
                 disabled={isGeneratingBackupCodes}
                 onClick={() => void handleGenerateBackupCodes()}
-                className="w-full px-4 py-4 min-h-[60px] flex items-center justify-between text-left hover:bg-white/[0.04] transition-colors cursor-pointer"
+                className="w-full px-5 py-4 min-h-[60px] flex items-center justify-between text-left hover:bg-zinc-100 dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
               >
                 <div className="flex items-center gap-3">
                   <KeyRound size={20} className="text-[#1d9bf0]" />
                   <div>
-                    <p className="text-[15px] font-medium text-white">Buat 8 Kode Cadangan</p>
+                    <p className="text-sm font-medium text-zinc-950 dark:text-white">Buat 8 Kode Cadangan</p>
                     <p className="text-xs text-zinc-500">
                       Tersisa {remainingBackupCodes} kode cadangan
                     </p>
@@ -2111,12 +2216,12 @@ export default function SecretLockVault({
                 <button
                   type="button"
                   onClick={() => setShowLegacyRestoreModal(true)}
-                  className="w-full px-4 py-4 min-h-[60px] flex items-center justify-between text-left hover:bg-white/[0.04] transition-colors cursor-pointer"
+                  className="w-full px-5 py-4 min-h-[60px] flex items-center justify-between text-left hover:bg-zinc-100 dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3">
-                    <History size={20} className="text-zinc-300" />
+                    <History size={20} className="text-zinc-500 dark:text-zinc-300" />
                     <div>
-                      <p className="text-[15px] font-medium text-white">Pulihkan Arsip Lama</p>
+                      <p className="text-sm font-medium text-zinc-950 dark:text-white">Pulihkan Arsip Lama</p>
                       <p className="text-xs text-zinc-500">Arsip terenkripsi ditemukan</p>
                     </div>
                   </div>
@@ -2126,12 +2231,12 @@ export default function SecretLockVault({
               <button
                 type="button"
                 onClick={() => setConfirmReset(true)}
-                className="w-full px-4 py-4 min-h-[60px] flex items-center gap-3 text-left text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                className="w-full px-5 py-4 min-h-[60px] flex items-center gap-3 text-left text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
               >
                 <Trash2 size={20} />
                 <div>
-                  <p className="text-[15px] font-medium">Hapus Semua Data Vault</p>
-                  <p className="text-xs text-rose-400/70">Tindakan permanen</p>
+                  <p className="text-sm font-medium">Hapus Semua Data Vault</p>
+                  <p className="text-xs text-rose-500/80 dark:text-rose-400/70">Tindakan permanen</p>
                 </div>
               </button>
 
@@ -2139,77 +2244,27 @@ export default function SecretLockVault({
                 type="button"
                 onClick={() => void fetchItemsFromBackend(true)}
                 disabled={isRetryingLoad}
-                className="w-full px-4 py-4 min-h-[60px] flex items-center gap-3 text-left hover:bg-white/[0.04] transition-colors cursor-pointer"
+                className="w-full px-5 py-4 min-h-[60px] flex items-center gap-3 text-left hover:bg-zinc-100 dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
               >
                 <RefreshCw
                   size={20}
-                  className={`text-zinc-300 ${isRetryingLoad ? 'animate-spin' : ''}`}
+                  className={`text-zinc-500 dark:text-zinc-300 ${isRetryingLoad ? 'animate-spin' : ''}`}
                 />
-                <span className="text-[15px] font-medium text-white">Segarkan Data</span>
+                <span className="text-sm font-medium text-zinc-950 dark:text-white">Segarkan Data</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => void handleLogout()}
-                className="w-full px-4 py-4 min-h-[60px] flex items-center gap-3 text-left text-zinc-200 hover:bg-white/[0.04] transition-colors cursor-pointer"
+                className="w-full px-5 py-4 min-h-[60px] flex items-center gap-3 text-left text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
               >
                 <LogOut size={20} />
-                <span className="text-[15px] font-medium">Keluar</span>
+                <span className="text-sm font-medium">Keluar</span>
               </button>
             </div>
           )}
         </main>
       </div>
-
-      {/* Floating Action Button (+) — Thumb Zone */}
-      {canModify && activeTab !== 'settings' && (
-        <button
-          type="button"
-          onClick={openAddSheet}
-          aria-label="Tambah link"
-          title="Tambah link"
-          className="fixed right-[max(1rem,calc(50%-284px),env(safe-area-inset-right))] bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-40 w-14 h-14 rounded-full bg-[#1d9bf0] hover:bg-[#1a8cd8] text-white shadow-[0_6px_24px_rgba(29,155,240,0.45)] flex items-center justify-center active:scale-95 transition-transform duration-150 cursor-pointer"
-        >
-          <Plus size={26} strokeWidth={2.4} />
-        </button>
-      )}
-
-      {/* Thin Bottom Navigation (3 icons, >= 48x48px touch targets, safe-area inset) */}
-      <nav
-        aria-label="Navigasi utama"
-        className="fixed bottom-0 inset-x-0 z-30 bg-black/95 backdrop-blur-md border-t border-white/[0.09] pb-[env(safe-area-inset-bottom)]"
-      >
-        <div className="max-w-[600px] mx-auto h-14 flex items-center justify-around px-4">
-          {(
-            [
-              { id: 'home' as const, label: 'Beranda', Icon: Home },
-              { id: 'search' as const, label: 'Cari', Icon: Search },
-              { id: 'settings' as const, label: 'Pengaturan', Icon: Settings },
-            ] as const
-          ).map(({ id, label, Icon }) => {
-            const active = activeTab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  setActiveTab(id);
-                  if (id === 'home' && activeTab === 'home') {
-                    scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-                  }
-                }}
-                aria-label={label}
-                aria-current={active ? 'page' : undefined}
-                className={`w-14 h-12 rounded-full flex items-center justify-center transition-colors duration-150 cursor-pointer active:scale-95 ${
-                  active ? 'text-[#1d9bf0]' : 'text-zinc-500 hover:text-zinc-200'
-                }`}
-              >
-                <Icon size={23} strokeWidth={active ? 2.4 : 1.85} />
-              </button>
-            );
-          })}
-        </div>
-      </nav>
 
       {/* Fullscreen X-Style Media Viewer */}
       <AnimatePresence>

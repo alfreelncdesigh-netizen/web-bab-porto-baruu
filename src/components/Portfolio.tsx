@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence, type Variants } from 'framer-motion';
-import { ExternalLink, Link2, X, Check, Calendar, User, Share2, Copy, Layers, ArrowLeft, ArrowRight, ArrowUpRight, Search, MessageCircle, Maximize2, Minimize2, Handshake, AlertTriangle, RefreshCw, Lock, Download, Plus, Pencil, Trash2 } from 'lucide-react';
+import { ExternalLink, Link2, X, Check, Calendar, User, Share2, Copy, Layers, ArrowLeft, ArrowRight, ArrowUpRight, Search, MessageCircle, Maximize2, Minimize2, Handshake, AlertTriangle, RefreshCw, Lock, Download } from 'lucide-react';
 import {
   Project,
   getProjectExternalUrl,
@@ -10,7 +10,7 @@ import {
   isLinkPortfolioProject,
   isUndanganProject,
 } from '../types/project';
-import { getStoredProjects, cleanProjects, sortProjectsByRecency, subscribeProjectsRealtime, subscribeContentBlobErrors, fetchProjectsFromBlob, deleteProjectFromBlob, patchProjectInBlob, getStoredSettings, subscribeSettingsRealtime } from '../lib/contentStorage';
+import { getStoredProjects, cleanProjects, sortProjectsByRecency, subscribeProjectsRealtime, subscribeContentBlobErrors, fetchProjectsFromBlob, patchProjectInBlob, getStoredSettings, subscribeSettingsRealtime } from '../lib/contentStorage';
 import { resolveImageUrl, resolveProtectedArtworkUrl, handleImageError, FALLBACK_IMAGE } from '../lib/imageResolver';
 import {
   isImageAlreadyLoaded,
@@ -22,8 +22,6 @@ import {
 import ImageWithSkeleton from './ImageWithSkeleton';
 import ArtworkWatermark from './ArtworkWatermark';
 import ShareProjectModal from './ShareProjectModal';
-import AddKaryaModal from './AddKaryaModal';
-import ConfirmModal from './ConfirmModal';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useHideHeaderWhileOpen } from '../lib/overlayVisibility';
 import { isAdminModeActive, downloadMediaInAdmin } from '../lib/contentProtection';
@@ -374,8 +372,6 @@ interface PortfolioLinkCardProps {
   onOpenInvitation?: (project: Project) => void;
   onShare?: (project: Project, e?: React.MouseEvent) => void;
   isAdminAuth?: boolean;
-  onEdit?: (project: Project) => void;
-  onDelete?: (project: Project) => void;
   onMeasuredDimensions?: (projectId: string, width: number, height: number) => void;
   translateDynamic: (text: string) => string;
 }
@@ -386,8 +382,6 @@ function PortfolioLinkCard({
   onOpenInvitation,
   onShare,
   isAdminAuth = false,
-  onEdit,
-  onDelete,
   onMeasuredDimensions,
   translateDynamic,
 }: PortfolioLinkCardProps) {
@@ -497,33 +491,6 @@ function PortfolioLinkCard({
           </div>
         )}
 
-        {/* Admin Edit & Delete controls (hidden for regular visitors) */}
-        {isAdminAuth && (
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5"
-          >
-            <button
-              type="button"
-              onClick={() => onEdit?.(project)}
-              aria-label={`Edit ${project.title}`}
-              title="Edit"
-              className="w-10 h-10 rounded-full bg-white/95 dark:bg-zinc-900/95 hover:bg-white dark:hover:bg-zinc-800 text-zinc-900 dark:text-white border border-black/10 dark:border-white/15 flex items-center justify-center transition-colors active:scale-95 cursor-pointer"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onDelete?.(project)}
-              aria-label={`Hapus ${project.title}`}
-              title="Hapus"
-              className="w-10 h-10 rounded-full bg-white/95 dark:bg-zinc-900/95 hover:bg-red-600 text-red-600 hover:text-white border border-black/10 dark:border-white/15 flex items-center justify-center transition-colors active:scale-95 cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
         {/* Bottom-right actions: small Share button + Open button */}
         <div
           onClick={(e) => e.stopPropagation()}
@@ -598,10 +565,6 @@ export default function Portfolio({
       return false;
     }
   });
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [editingProject, setEditingProject] = useState<Project | null>(null);
-  const [deletingProject, setDeletingProject] = useState<Project | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
 
   useEffect(() => {
     const syncAdmin = (e?: Event) => {
@@ -670,19 +633,6 @@ export default function Portfolio({
       return;
     }
     handleOpenArticle(project);
-  };
-
-  const handleConfirmDelete = async () => {
-    if (!deletingProject) return;
-    setIsDeleting(true);
-    try {
-      await deleteProjectFromBlob(String(deletingProject.id));
-      setDeletingProject(null);
-    } catch {
-      // keep modal open if delete fails
-    } finally {
-      setIsDeleting(false);
-    }
   };
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
@@ -1744,7 +1694,7 @@ export default function Portfolio({
               </h2>
             </div>
 
-            {/* Fitur Pencarian Proyek & Tombol Tambah Karya (Khusus Admin) */}
+            {/* Fitur Pencarian Proyek */}
             <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full lg:w-auto">
               <div className="w-full lg:w-72 xl:w-80 relative">
                 <div className="relative flex items-center">
@@ -1768,20 +1718,6 @@ export default function Portfolio({
                   )}
                 </div>
               </div>
-
-              {isAdminAuth && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingProject(null);
-                    setIsAddModalOpen(true);
-                  }}
-                  className="min-h-[42px] px-4 rounded-xl bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap shadow-xs transition-all active:scale-95 cursor-pointer"
-                >
-                  <Plus className="w-4 h-4 shrink-0" />
-                  <span>Tambah Karya</span>
-                </button>
-              )}
             </div>
           </motion.div>
           
@@ -1960,34 +1896,6 @@ export default function Portfolio({
                               onTouchStart={() => preloadProjectGallery(project)}
                               onClick={() => handleOpenArticle(project)}
                             >
-                              {isAdminAuth && (
-                                <div
-                                  onClick={(e) => e.stopPropagation()}
-                                  className="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 z-20 flex items-center gap-1.5"
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setEditingProject(project);
-                                      setIsAddModalOpen(true);
-                                    }}
-                                    aria-label={`Edit ${project.title}`}
-                                    title="Edit"
-                                    className="w-8 h-8 rounded-full bg-white/95 dark:bg-zinc-900/95 hover:bg-white dark:hover:bg-zinc-800 text-zinc-900 dark:text-white border border-black/10 dark:border-white/15 shadow-sm flex items-center justify-center transition-all active:scale-95 cursor-pointer"
-                                  >
-                                    <Pencil className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setDeletingProject(project)}
-                                    aria-label={`Hapus ${project.title}`}
-                                    title="Hapus"
-                                    className="w-8 h-8 rounded-full bg-white/95 dark:bg-zinc-900/95 hover:bg-red-600 text-red-600 hover:text-white border border-black/10 dark:border-white/15 shadow-sm flex items-center justify-center transition-all active:scale-95 cursor-pointer"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              )}
                               {totalCardImages > 1 && (
                                 <div
                                   aria-label={`Gambar 1 dari ${totalCardImages}`}
@@ -2141,11 +2049,6 @@ export default function Portfolio({
                       onShare={handleShareProject}
                       isAdminAuth={isAdminAuth}
                       onMeasuredDimensions={handleMeasuredUndanganDimensions}
-                      onEdit={(p) => {
-                        setEditingProject(p);
-                        setIsAddModalOpen(true);
-                      }}
-                      onDelete={(p) => setDeletingProject(p)}
                       translateDynamic={translateDynamic}
                     />
                   ))}
@@ -2217,35 +2120,6 @@ export default function Portfolio({
           </div>
         )}
       </div>
-
-      {/* Admin-only Add/Edit Karya Modal */}
-      {isAdminAuth && (
-        <AddKaryaModal
-          isOpen={isAddModalOpen}
-          editingProject={editingProject}
-          onClose={() => {
-            setIsAddModalOpen(false);
-            setEditingProject(null);
-          }}
-        />
-      )}
-
-      {/* Admin-only Delete Confirmation Modal */}
-      {isAdminAuth && (
-        <ConfirmModal
-          isOpen={Boolean(deletingProject)}
-          title="Hapus Karya"
-          message={`Apakah Anda yakin ingin menghapus "${deletingProject?.title || 'karya ini'}"? Tindakan ini tidak dapat dibatalkan.`}
-          confirmText="Hapus"
-          cancelText="Batal"
-          variant="danger"
-          isProcessing={isDeleting}
-          onConfirm={handleConfirmDelete}
-          onClose={() => {
-            if (!isDeleting) setDeletingProject(null);
-          }}
-        />
-      )}
 
       {/* Quick View Project Modal */}
       <AnimatePresence>

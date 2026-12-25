@@ -48,6 +48,12 @@ import {
   saveMediaToServerCache,
 } from './api/_lib/serverCache';
 import {
+  CloudinaryUploadError,
+  getCloudinaryConfigStatus,
+  isCloudinaryProviderRequested,
+  uploadBufferToCloudinary,
+} from './api/_lib/cloudinaryUpload';
+import {
   createInitialPortfolioSeed,
   createInitialSiteSettingsSeed,
   type PortfolioJsonData,
@@ -202,8 +208,8 @@ try {
   console.warn('Notice: Failed loading firebase-applet-config.json in server:', e);
 }
 
-const FIREBASE_PROJECT_ID = firebaseAppConfig.projectId || 'portofolio-c368b';
-const FIRESTORE_DATABASE_ID = firebaseAppConfig.firestoreDatabaseId || 'ai-studio-portofoliodesain-16b96d08-efff-4e76-af75-1c33dc5adab7';
+const FIREBASE_PROJECT_ID = firebaseAppConfig.projectId || 'portofolio-albianfreelnc';
+const FIRESTORE_DATABASE_ID = firebaseAppConfig.firestoreDatabaseId || '(default)';
 const FIREBASE_API_KEY = firebaseAppConfig.apiKey || process.env.FIREBASE_API_KEY || '';
 
 const getFirestoreRestDocUrl = (collection: string, docId: string): string => {
@@ -1305,11 +1311,6 @@ app.all('/api/public-videos', (req: Request, res: Response): void => {
   void extractHandler(req as any, res);
 });
 
-app.all('/api/public-videos', (req: Request, res: Response): void => {
-  req.query = { ...(req.query || {}), mode: 'public-videos' };
-  void extractHandler(req as any, res);
-});
-
 app.get('/og/hero/:version', (req: Request, res: Response): void => {
   req.query = { ...(req.query || {}), type: 'hero', v: req.params.version };
   void ogImageHandler(req as any, res);
@@ -2258,6 +2259,39 @@ app.post('/api/blob-upload', (req: Request, res: Response): void => {
       .replace(/^-+|-+$/g, '')
       .slice(0, 60) || 'asset';
     const blobPathname = `${targetFolder}/${Date.now()}-${rawBase}${typeInfo.ext}`;
+    const providerHint =
+      (req.headers['x-storage-provider'] as string | undefined) ||
+      (req.query.provider as string | undefined) ||
+      req.body?.provider;
+    const requireCloudinary = isCloudinaryProviderRequested(targetFolder, providerHint);
+
+    if (requireCloudinary) {
+      if (typeInfo.ext === '.pdf') {
+        res.status(400).json({
+          error: 'Banner beranda dan logo kolaborator harus berupa gambar (PNG, JPG, WebP, atau SVG).',
+        });
+        return;
+      }
+
+      const uploaded = await uploadBufferToCloudinary({
+        buffer: fileBuffer,
+        filename,
+        mimeType: typeInfo.mime,
+        folder: targetFolder,
+      });
+
+      res.status(200).json({
+        url: uploaded.url,
+        publicId: uploaded.publicId,
+        pathname: uploaded.pathname,
+        size: uploaded.size,
+        width: uploaded.width,
+        height: uploaded.height,
+        format: uploaded.format,
+        storage: 'cloudinary',
+      });
+      return;
+    }
 
     if (!token) {
       const localName = `${targetFolder}_${Date.now()}_${rawBase}${typeInfo.ext}`;
@@ -2366,8 +2400,12 @@ app.post('/api/blob-upload', (req: Request, res: Response): void => {
         const fileBuffer = Buffer.from(base64Data, 'base64');
         await uploadToVercelBlob(fileBuffer, rawFilename, mimeMatch?.[1]);
       } catch (err: any) {
-        console.error('[VERCEL BLOB UPLOAD ERROR]', err);
-        res.status(500).json({ error: err?.message || 'Gagal mengunggah file ke Vercel Blob.' });
+        const status = err instanceof CloudinaryUploadError ? err.statusCode : 500;
+        console.error('[MEDIA UPLOAD ERROR]', err);
+        res.status(status).json({
+          error: err?.message || 'Gagal mengunggah file.',
+          code: err?.code,
+        });
       }
     })();
     return;
@@ -2434,9 +2472,10 @@ app.post('/api/blob-upload', (req: Request, res: Response): void => {
 
       await uploadToVercelBlob(fileBuffer, filename, partMime);
     } catch (err: any) {
-      const msg = err?.message || String(err) || 'Upload ke Vercel Blob gagal diproses.';
-      console.error('[VERCEL BLOB UPLOAD ERROR]', err);
-      res.status(500).json({ error: msg });
+      const status = err instanceof CloudinaryUploadError ? err.statusCode : 500;
+      const msg = err?.message || String(err) || 'Upload media gagal diproses.';
+      console.error('[MEDIA UPLOAD ERROR]', err);
+      res.status(status).json({ error: msg, code: err?.code });
     }
   });
 });
@@ -2448,6 +2487,8 @@ app.get(['/api/health', '/health', '/healthz', '/_health'], (_req: Request, res:
     timestamp: new Date().toISOString(),
     blobStoreId: getBlobStoreId(),
     blobConnected: Boolean(getOptionalBlobToken()),
+    cloudinaryConfigured: getCloudinaryConfigStatus().configured,
+    cloudinaryMode: getCloudinaryConfigStatus().mode,
   });
 });
 

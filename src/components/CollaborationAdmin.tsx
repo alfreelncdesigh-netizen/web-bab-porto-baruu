@@ -59,6 +59,7 @@ export default function CollaborationAdmin() {
   const [newAccountPassword, setNewAccountPassword] = useState('');
   const [newAccountPartner, setNewAccountPartner] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [uploadingAccountLogoId, setUploadingAccountLogoId] = useState<string | null>(null);
 
   // State Log & Lacak Aktivitas Kolaborator Realtime
   const [logs, setLogs] = useState<CollaboratorActivityLog[]>(() => getStoredCollaboratorLogs());
@@ -247,7 +248,7 @@ export default function CollaborationAdmin() {
     const baseCollab = collabOverride || latestCollabRef.current;
     const rawLogo = (baseCollab.partnerLogo || '').trim();
     if (rawLogo.startsWith('data:') || rawLogo.startsWith('blob:')) {
-      throw new Error('URL base64 atau blob tidak diizinkan. Unggah file gambar langsung ke Vercel Blob.');
+      throw new Error('URL base64 atau blob tidak diizinkan. Unggah file gambar logo langsung ke Cloudinary.');
     }
 
     const primaryUser = (
@@ -369,10 +370,7 @@ export default function CollaborationAdmin() {
       const logoUrl = await uploadCollaborationLogoToVercelBlob(file);
 
       const baseCollab = latestCollabRef.current;
-      const nextAccounts = getEffectiveAccounts(baseCollab).map((acc) => ({
-        ...acc,
-        partnerLogo: logoUrl,
-      }));
+      const nextAccounts = getEffectiveAccounts(baseCollab);
       const nextCollab: CollaborationConfig = {
         ...baseCollab,
         enabled: true,
@@ -384,13 +382,69 @@ export default function CollaborationAdmin() {
       setCollab(nextCollab);
       await syncCollaboratorAccountsToStorageAndCloud(nextAccounts, undefined, undefined, nextCollab);
       setTextSyncStatus('saved');
-      showToast("Logo kolaborator berhasil diunggah ke Vercel Blob & tampil di website!");
+      showToast("Logo kolaborator berhasil diunggah ke Cloudinary & tampil di website!");
     } catch (err: any) {
       console.error("Upload collaboration logo error:", err);
-      showToast(err?.message || "Gagal mengunggah logo mitra ke Vercel Blob", "error");
+      showToast(err?.message || "Gagal mengunggah logo mitra", "error");
     } finally {
       setUploadingLogo(false);
       e.target.value = '';
+    }
+  };
+
+  const handleAccountLogoUpload = async (accountId: string, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setUploadingAccountLogoId(accountId);
+    try {
+      const logoUrl = await uploadCollaborationLogoToVercelBlob(file);
+      const baseCollab = latestCollabRef.current;
+      const nextAccounts = getEffectiveAccounts(baseCollab).map((acc) =>
+        acc.id === accountId ? { ...acc, partnerLogo: logoUrl } : acc
+      );
+      const nextCollab: CollaborationConfig = {
+        ...baseCollab,
+        enabled: true,
+        collaboratorAccounts: nextAccounts,
+      };
+
+      latestCollabRef.current = nextCollab;
+      setCollab(nextCollab);
+      await syncCollaboratorAccountsToStorageAndCloud(nextAccounts, undefined, undefined, nextCollab);
+      setTextSyncStatus('saved');
+      showToast("Logo akun kolaborator berhasil diunggah ke Cloudinary & tampil di website!");
+    } catch (err: any) {
+      console.error("Upload account collaboration logo error:", err);
+      showToast(err?.message || "Gagal mengunggah logo kolaborator", "error");
+    } finally {
+      setUploadingAccountLogoId(null);
+      e.target.value = '';
+    }
+  };
+
+  const handleRemoveAccountLogo = async (accountId: string) => {
+    if (saving || uploadingLogo || uploadingAccountLogoId) return;
+    setSaving(true);
+    try {
+      const baseCollab = latestCollabRef.current;
+      const nextAccounts = getEffectiveAccounts(baseCollab).map((acc) =>
+        acc.id === accountId ? { ...acc, partnerLogo: '' } : acc
+      );
+      const nextCollab: CollaborationConfig = {
+        ...baseCollab,
+        collaboratorAccounts: nextAccounts,
+      };
+
+      latestCollabRef.current = nextCollab;
+      setCollab(nextCollab);
+      await syncCollaboratorAccountsToStorageAndCloud(nextAccounts, undefined, undefined, nextCollab);
+      setTextSyncStatus('saved');
+      showToast("Logo akun kolaborator dihapus.");
+    } catch (err: any) {
+      showToast(err?.message || "Gagal menghapus logo kolaborator.", "error");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -399,10 +453,7 @@ export default function CollaborationAdmin() {
     setSaving(true);
     try {
       const baseCollab = latestCollabRef.current;
-      const nextAccounts = getEffectiveAccounts(baseCollab).map((acc) => ({
-        ...acc,
-        partnerLogo: '',
-      }));
+      const nextAccounts = getEffectiveAccounts(baseCollab);
       const nextCollab: CollaborationConfig = {
         ...baseCollab,
         partnerLogo: '',
@@ -413,10 +464,10 @@ export default function CollaborationAdmin() {
       setCollab(nextCollab);
       await syncCollaboratorAccountsToStorageAndCloud(nextAccounts, undefined, undefined, nextCollab);
       setTextSyncStatus('saved');
-      showToast("Logo kolaborator berhasil dihapus & perubahan tersimpan ke Vercel Blob!");
+      showToast("Logo utama kolaborator dihapus & perubahan tersimpan!");
     } catch (err: any) {
       console.error("Remove collaboration logo error:", err);
-      showToast(err?.message || "Gagal menghapus logo kolaborator dari Vercel Blob.", "error");
+      showToast(err?.message || "Gagal menghapus logo kolaborator.", "error");
     } finally {
       setSaving(false);
     }
@@ -519,10 +570,10 @@ export default function CollaborationAdmin() {
       const savedCollab = await syncCollaboratorAccountsToStorageAndCloud(accounts, undefined, undefined, collab);
       setCollab(savedCollab);
       markSaved(savedCollab);
-      showToast("Pengaturan kolaborasi & logo mitra berhasil disimpan ke Vercel Blob!");
+      showToast("Pengaturan kolaborasi & logo mitra berhasil disimpan!");
     } catch (err: any) {
       console.error("Failed saving collaboration settings:", err);
-      showToast(err?.message || "Gagal menyimpan pengaturan kolaborasi ke Vercel Blob.", "error");
+      showToast(err?.message || "Gagal menyimpan pengaturan kolaborasi.", "error");
     } finally {
       setSaving(false);
     }
@@ -920,7 +971,7 @@ export default function CollaborationAdmin() {
                         onClick={handleRemoveLogo}
                         disabled={saving || uploadingLogo}
                         className="absolute inset-0 bg-black/60 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer disabled:opacity-40"
-                        title="Hapus Logo dari Vercel Blob"
+                        title="Hapus Logo Kolaborator"
                       >
                         <Trash2 size={18} className="text-red-400" />
                       </button>
@@ -937,7 +988,7 @@ export default function CollaborationAdmin() {
                   <div className="flex flex-wrap items-center gap-2">
                     <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all active:scale-95 shadow-sm">
                       <Upload size={14} />
-                      <span>{uploadingLogo ? 'Mengunggah ke Vercel Blob...' : collab.partnerLogo ? 'Ganti Logo Mitra' : 'Pilih File Logo'}</span>
+                      <span>{uploadingLogo ? 'Mengunggah ke Cloudinary...' : collab.partnerLogo ? 'Ganti Logo Mitra' : 'Pilih File Logo'}</span>
                       <input
                         type="file"
                         accept="image/*"
@@ -968,7 +1019,7 @@ export default function CollaborationAdmin() {
                         const val = e.target.value;
                         const trimmed = val.trim().toLowerCase();
                         if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
-                          showToast('Format base64 atau blob URL tidak didukung. Unggah file gambar langsung ke Vercel Blob atau masukkan URL https://.', 'error');
+                          showToast('Format base64 atau blob URL tidak didukung. Unggah file gambar langsung ke Cloudinary atau masukkan URL https://.', 'error');
                           return;
                         }
                         updateCollabTextAndAutoSave(prev => ({ ...prev, partnerLogo: val }));
@@ -978,7 +1029,7 @@ export default function CollaborationAdmin() {
                     />
                   </div>
                   <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                    Gambar diunggah langsung ke Vercel Blob tanpa base64, sedangkan perubahan teks otomatis tersimpan ke backend.
+                    Gambar logo disimpan eksklusif di Cloudinary tanpa base64, sedangkan perubahan teks otomatis tersimpan ke backend.
                   </p>
                 </div>
               </div>
@@ -1163,6 +1214,52 @@ export default function CollaborationAdmin() {
                             {isPassVisible ? <EyeOff size={14} /> : <Eye size={14} />}
                           </button>
                         </div>
+                      </div>
+                    </div>
+
+                    {/* Logo Khusus Akun Kolaborator (semua logo aktif tampil berdampingan di Header) */}
+                    <div className="pt-2.5 border-t border-zinc-100 dark:border-zinc-800/80 flex flex-wrap items-center gap-3">
+                      <div className="w-11 h-11 rounded-xl border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 flex items-center justify-center p-1 overflow-hidden shrink-0">
+                        {account.partnerLogo ? (
+                          <img
+                            src={resolveImageUrl(account.partnerLogo)}
+                            alt={account.partnerName || account.username || 'Logo Kolaborator'}
+                            className="w-full h-full object-contain"
+                            onError={handleImageError}
+                          />
+                        ) : (
+                          <ImageIcon size={15} className="text-zinc-400" />
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-[11px] font-semibold text-zinc-800 dark:text-zinc-100 transition-colors">
+                          <Upload size={12} />
+                          <span>
+                            {uploadingAccountLogoId === account.id
+                              ? 'Mengunggah...'
+                              : account.partnerLogo
+                              ? 'Ganti Logo'
+                              : 'Tambah Logo Mitra'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={(e) => handleAccountLogoUpload(account.id, e)}
+                            disabled={uploadingAccountLogoId === account.id || saving}
+                            className="hidden"
+                          />
+                        </label>
+                        {account.partnerLogo && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveAccountLogo(account.id)}
+                            disabled={saving || uploadingAccountLogoId === account.id}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 size={12} />
+                            <span>Hapus</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>

@@ -776,19 +776,19 @@ export async function readJsonFromBlob<T>(
     if (!isVercelProduction()) {
       const existingLocal = readLocalJsonDirect<T>(pathname);
       if (existingLocal) {
-        void syncJsonToServerCache(pathname, existingLocal.data, existingLocal.etag);
+        void syncJsonToServerCache(pathname, existingLocal.data, existingLocal.etag, { skipFirestore: true });
         return existingLocal;
       }
 
       const publicRes = await fetchPublicBlobJsonDirect<T>(pathname);
       if (publicRes.kind === 'ok') {
-        void syncJsonToServerCache(pathname, publicRes.data, publicRes.etag);
+        void syncJsonToServerCache(pathname, publicRes.data, publicRes.etag, { skipFirestore: true });
         return { data: publicRes.data, etag: publicRes.etag };
       }
 
       try {
         const localRes = await readJsonFromLocal<T>(pathname, seedFactory);
-        void syncJsonToServerCache(pathname, localRes.data, localRes.etag);
+        void syncJsonToServerCache(pathname, localRes.data, localRes.etag, { skipFirestore: true });
         return localRes;
       } catch {
         // Continue to server cache fallback
@@ -798,7 +798,7 @@ export async function readJsonFromBlob<T>(
     // Di Vercel (production/preview), selalu baca langsung dari CDN publik Vercel Blob terlebih dahulu
     const publicRes = await fetchPublicBlobJsonDirect<T>(pathname);
     if (publicRes.kind === 'ok') {
-      void syncJsonToServerCache(pathname, publicRes.data, publicRes.etag);
+      void syncJsonToServerCache(pathname, publicRes.data, publicRes.etag, { skipFirestore: true });
       return { data: publicRes.data, etag: publicRes.etag };
     }
 
@@ -827,14 +827,14 @@ export async function readJsonFromBlob<T>(
     const existing = await fetchBlobJsonDirect<T>(pathname, authOpts, { requireExactEtag: false });
     if (existing) {
       blobCircuitOpenUntil = 0;
-      void syncJsonToServerCache(pathname, existing.data, existing.etag);
+      void syncJsonToServerCache(pathname, existing.data, existing.etag, { skipFirestore: true });
       return existing;
     }
 
     // Double-check CDN publik sebelum menganggap file JSON belum ada di store
     const publicVerify = await fetchPublicBlobJsonDirect<T>(pathname);
     if (publicVerify.kind === 'ok') {
-      void syncJsonToServerCache(pathname, publicVerify.data, publicVerify.etag);
+      void syncJsonToServerCache(pathname, publicVerify.data, publicVerify.etag, { skipFirestore: true });
       return { data: publicVerify.data, etag: publicVerify.etag };
     }
 
@@ -842,13 +842,13 @@ export async function readJsonFromBlob<T>(
     return await withPathLock(pathname, async () => {
       const doubleCheck = await fetchBlobJsonDirect<T>(pathname, authOpts, { requireExactEtag: false });
       if (doubleCheck) {
-        void syncJsonToServerCache(pathname, doubleCheck.data, doubleCheck.etag);
+        void syncJsonToServerCache(pathname, doubleCheck.data, doubleCheck.etag, { skipFirestore: true });
         return doubleCheck;
       }
 
       const publicLockVerify = await fetchPublicBlobJsonDirect<T>(pathname);
       if (publicLockVerify.kind === 'ok') {
-        void syncJsonToServerCache(pathname, publicLockVerify.data, publicLockVerify.etag);
+        void syncJsonToServerCache(pathname, publicLockVerify.data, publicLockVerify.etag, { skipFirestore: true });
         return { data: publicLockVerify.data, etag: publicLockVerify.etag };
       }
 
@@ -871,7 +871,7 @@ export async function readJsonFromBlob<T>(
         if (isRetryableBlobError(putErr)) {
           const raceRead = await fetchBlobJsonDirect<T>(pathname, authOpts, { requireExactEtag: false });
           if (raceRead) {
-            void syncJsonToServerCache(pathname, raceRead.data, raceRead.etag);
+            void syncJsonToServerCache(pathname, raceRead.data, raceRead.etag, { skipFirestore: true });
             return raceRead;
           }
         }
@@ -883,7 +883,7 @@ export async function readJsonFromBlob<T>(
     const publicFallback = await fetchPublicBlobJsonDirect<T>(pathname);
     if (publicFallback.kind === 'ok') {
       console.info(`[BlobJsonStore:PUBLIC_CDN_FALLBACK] Menyajikan ${pathname} via URL publik Vercel Blob setelah error SDK.`);
-      void syncJsonToServerCache(pathname, publicFallback.data, publicFallback.etag);
+      void syncJsonToServerCache(pathname, publicFallback.data, publicFallback.etag, { skipFirestore: true });
       return { data: publicFallback.data, etag: publicFallback.etag };
     }
 
@@ -1241,7 +1241,7 @@ export async function incrementStatsView(): Promise<{
       };
       const expiresAt = Date.now() + STATS_CACHE_TTL_MS;
       statsMemoryCache = { data: nextStats, expiresAt };
-      void syncJsonToServerCache(BLOB_PATHS.STATS, nextStats, computeLocalEtag(JSON.stringify(nextStats)));
+      void syncJsonToServerCache(BLOB_PATHS.STATS, nextStats, computeLocalEtag(JSON.stringify(nextStats)), { skipFirestore: true });
       return { data: nextStats, cachedUntil: expiresAt };
     }
     throw err;

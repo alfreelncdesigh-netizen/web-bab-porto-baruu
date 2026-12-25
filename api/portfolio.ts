@@ -135,10 +135,16 @@ function normalizeProjectRecord(raw: any, existing?: any, isWrite = true): any {
   };
 
   const sanitizeHttpsOnlyUrl = (value: unknown): string => {
-    const str = String(value ?? '').trim();
-    if (!str || !/^https:\/\//i.test(str)) return '';
+    const rawStr = String(value ?? '').trim();
+    if (!rawStr) return '';
+    if (/^(javascript|data|file|vbscript|blob):/i.test(rawStr)) return '';
+    const candidate = /^https:\/\//i.test(rawStr)
+      ? rawStr
+      : /^http:\/\//i.test(rawStr)
+      ? rawStr.replace(/^http:\/\//i, 'https://')
+      : `https://${rawStr.replace(/^\/+/, '')}`;
     try {
-      const parsed = new URL(str);
+      const parsed = new URL(candidate);
       if (parsed.protocol !== 'https:') return '';
       if (parsed.username || parsed.password) return '';
       const host = parsed.hostname.toLowerCase().trim().replace(/^\[|\]$/g, '');
@@ -388,12 +394,29 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
           createInitialPortfolioSeed,
           3
         );
-        await saveKaryaLinksToBackend(sortPortfolioNewestFirst(nextLinkItems), linkStore.version);
+        const preservedLinkItems =
+          nextLinkItems.length === 0 && linkStore.items.length > 0 && body?.allowClearLinks !== true
+            ? linkStore.items
+            : nextLinkItems;
+        const linkSaveResult = await saveKaryaLinksToBackend(
+          sortPortfolioNewestFirst(preservedLinkItems),
+          linkStore.version
+        );
+        if (!linkSaveResult.ok) {
+          sendJson(res, linkSaveResult.skippedTooLarge ? 413 : 503, {
+            error: linkSaveResult.skippedTooLarge
+              ? 'Data link karya di backend sudah mencapai batas kapasitas penyimpanan.'
+              : 'Gagal menyimpan link karya ke backend secara permanen. Silakan coba lagi.',
+            code: linkSaveResult.skippedTooLarge ? 'BACKEND_CAPACITY_EXCEEDED' : 'BACKEND_PERSIST_FAILED',
+          });
+          return;
+        }
 
-        const mergedAll = mergePortfolioItems(data.items, nextLinkItems);
+        const mergedAll = mergePortfolioItems(data.items, preservedLinkItems);
         clearOgMetaCache();
         sendJson(res, 200, {
           success: true,
+          persistedToCloud: linkSaveResult.firestoreSynced,
           items: sortPortfolioNewestFirst(mergedAll.filter((p: any) => p.isArchived !== true)),
           updatedAt: data.updatedAt,
           version: data.version,
@@ -451,29 +474,34 @@ export default async function handler(req: ApiRequest, res: ServerResponse): Pro
 
         const sortedLinks = sortPortfolioNewestFirst(nextLinkItems);
         const savedResult = await saveKaryaLinksToBackend(sortedLinks, linkStore.version);
-        if (!savedResult.ok && savedResult.skippedTooLarge) {
+        if (savedResult.ok) {
+          const mergedAll = mergePortfolioItems(
+            Array.isArray(blobSnapshot.data?.items) ? blobSnapshot.data.items : [],
+            sortedLinks
+          );
+          clearOgMetaCache();
+          sendJson(res, 200, {
+            success: true,
+            storage: 'backend',
+            persistedToCloud: savedResult.firestoreSynced || savedResult.localSaved,
+            firestoreSynced: savedResult.firestoreSynced,
+            item: savedItem,
+            items: sortPortfolioNewestFirst(mergedAll.filter((p: any) => p.isArchived !== true)),
+            updatedAt: savedResult.envelope.updatedAt,
+            version: (blobSnapshot.data?.version || 1) + savedResult.envelope.version,
+          });
+          return;
+        }
+        if (savedResult.skippedTooLarge) {
           sendJson(res, 413, {
             error: 'Data link karya di backend sudah mencapai batas kapasitas penyimpanan.',
             code: 'BACKEND_CAPACITY_EXCEEDED',
           });
           return;
         }
-
-        const mergedAll = mergePortfolioItems(
-          Array.isArray(blobSnapshot.data?.items) ? blobSnapshot.data.items : [],
-          sortedLinks
-        );
-        clearOgMetaCache();
-        sendJson(res, 200, {
-          success: true,
-          storage: 'backend',
-          persistedToCloud: savedResult.firestoreSynced,
-          item: savedItem,
-          items: sortPortfolioNewestFirst(mergedAll.filter((p: any) => p.isArchived !== true)),
-          updatedAt: savedResult.envelope.updatedAt,
-          version: (blobSnapshot.data?.version || 1) + savedResult.envelope.version,
-        });
-        return;
+        // Fallback: Firestore quota (429) or read-only FS prevented backend link save —
+        // fall through to BLOB_PATHS.PORTFOLIO JSON store so the invitation link is NOT lost.
+        console.warn('[API PORTFOLIO] Primary link store unavailable (e.g. Firestore 429), falling back to BLOB_PATHS.PORTFOLIO');
       }
 
       let savedItem: any = null;

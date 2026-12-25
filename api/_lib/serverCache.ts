@@ -33,9 +33,15 @@ interface ServerCacheRuntimeState {
   mediaBytesTotal: number;
   lastFirestoreJsonSyncSha1: Map<string, string>;
   lastFirestoreMediaSyncKey: Set<string>;
+  firestoreQuotaBackoffUntil: number;
+  firestoreQuotaNoticedAt: number;
+  firestoreUnavailableBackoffUntil: number;
+  firestoreUnavailableNoticedAt: number;
 }
 
 const GLOBAL_CACHE_KEY = '__alfreelncServerCacheState_v1';
+const FIRESTORE_QUOTA_BACKOFF_MS = 15 * 60 * 1000; // 15 menit jeda tulis saat 429
+const FIRESTORE_UNAVAILABLE_BACKOFF_MS = 30 * 60 * 1000; // 30 menit jeda saat 404/403/401
 const MAX_MEMORY_MEDIA_BYTES = 40 * 1024 * 1024; // 40 MB bounded LRU in warm serverless instance
 const MAX_MEDIA_BYTES_FOR_MEMORY_ENTRY = 5 * 1024 * 1024;
 const MAX_FIRESTORE_BINARY_BYTES = 640 * 1024; // ~875 KB base64 + metadata stays safely under 1 MiB Firestore limit
@@ -52,9 +58,66 @@ function getRuntimeState(): ServerCacheRuntimeState {
       mediaBytesTotal: 0,
       lastFirestoreJsonSyncSha1: new Map<string, string>(),
       lastFirestoreMediaSyncKey: new Set<string>(),
+      firestoreQuotaBackoffUntil: 0,
+      firestoreQuotaNoticedAt: 0,
+      firestoreUnavailableBackoffUntil: 0,
+      firestoreUnavailableNoticedAt: 0,
     } satisfies ServerCacheRuntimeState;
+  } else {
+    if (typeof g[GLOBAL_CACHE_KEY].firestoreQuotaBackoffUntil !== 'number') {
+      g[GLOBAL_CACHE_KEY].firestoreQuotaBackoffUntil = 0;
+    }
+    if (typeof g[GLOBAL_CACHE_KEY].firestoreQuotaNoticedAt !== 'number') {
+      g[GLOBAL_CACHE_KEY].firestoreQuotaNoticedAt = 0;
+    }
+    if (typeof g[GLOBAL_CACHE_KEY].firestoreUnavailableBackoffUntil !== 'number') {
+      g[GLOBAL_CACHE_KEY].firestoreUnavailableBackoffUntil = 0;
+    }
+    if (typeof g[GLOBAL_CACHE_KEY].firestoreUnavailableNoticedAt !== 'number') {
+      g[GLOBAL_CACHE_KEY].firestoreUnavailableNoticedAt = 0;
+    }
   }
   return g[GLOBAL_CACHE_KEY] as ServerCacheRuntimeState;
+}
+
+function isFirestoreWriteBackoffActive(state: ServerCacheRuntimeState): boolean {
+  const now = Date.now();
+  return now < state.firestoreQuotaBackoffUntil || now < state.firestoreUnavailableBackoffUntil;
+}
+
+function isFirestoreReadBackoffActive(state: ServerCacheRuntimeState): boolean {
+  return Date.now() < state.firestoreUnavailableBackoffUntil;
+}
+
+function activateFirestoreQuotaBackoff(state: ServerCacheRuntimeState, docId: string): void {
+  const now = Date.now();
+  state.firestoreQuotaBackoffUntil = now + FIRESTORE_QUOTA_BACKOFF_MS;
+  if (now - state.firestoreQuotaNoticedAt >= FIRESTORE_QUOTA_BACKOFF_MS) {
+    state.firestoreQuotaNoticedAt = now;
+    console.info(
+      `[ServerCache] Firestore daily write quota reached (429 at ${docId}). Pausing Firestore cache writes for 15 minutes and serving from memory/local cache.`
+    );
+  }
+}
+
+function activateFirestoreUnavailableBackoff(
+  state: ServerCacheRuntimeState,
+  docId: string,
+  status: number
+): void {
+  const now = Date.now();
+  state.firestoreUnavailableBackoffUntil = now + FIRESTORE_UNAVAILABLE_BACKOFF_MS;
+  if (now - state.firestoreUnavailableNoticedAt >= FIRESTORE_UNAVAILABLE_BACKOFF_MS) {
+    state.firestoreUnavailableNoticedAt = now;
+    const cfg = getFirebaseRestConfig();
+    const reason =
+      status === 404
+        ? `database "${cfg.firestoreDatabaseId}" not found in project "${cfg.projectId}"`
+        : `access denied (${status}) by Firestore rules`;
+    console.info(
+      `[ServerCache] Firestore cache mirror disabled for 30 minutes (${reason}, at ${docId}). Serving from memory/local cache.`
+    );
+  }
 }
 
 let cachedFirebaseCfg: { projectId: string; firestoreDatabaseId: string; apiKey: string } | null = null;
@@ -63,10 +126,8 @@ function getFirebaseRestConfig(): { projectId: string; firestoreDatabaseId: stri
   if (cachedFirebaseCfg) return cachedFirebaseCfg;
 
   const fallback = {
-    projectId: process.env.FIREBASE_PROJECT_ID || 'portofolio-c368b',
-    firestoreDatabaseId:
-      process.env.FIRESTORE_DATABASE_ID ||
-      'ai-studio-portofoliodesain-16b96d08-efff-4e76-af75-1c33dc5adab7',
+    projectId: process.env.FIREBASE_PROJECT_ID || 'portofolio-albianfreelnc',
+    firestoreDatabaseId: process.env.FIRESTORE_DATABASE_ID || '(default)',
     apiKey: process.env.FIREBASE_API_KEY || '',
   };
 
@@ -294,7 +355,7 @@ export async function syncJsonToServerCacheWithStatus<T>(
   pathname: string,
   data: T,
   etag: string,
-  options?: { awaitFirestore?: boolean }
+  options?: { awaitFirestore?: boolean; skipFirestore?: boolean }
 ): Promise<{ ok: boolean; firestoreSynced: boolean; skippedTooLarge: boolean }> {
   const state = getRuntimeState();
   const cleanClone = stripSensitiveSettingsForPublicCache(pathname, data);
@@ -322,11 +383,19 @@ export async function syncJsonToServerCacheWithStatus<T>(
     })
   );
 
-  // L3 Cloud Firestore persistent server cache (survives Vercel cold starts & deployments)
+  // L3 Cloud Firestore persistent server cache (skip on read-only cache warmups & during 429 quota backoff)
+  if (options?.skipFirestore) {
+    return { ok: true, firestoreSynced: false, skippedTooLarge: false };
+  }
+
   const docId = getFirestoreJsonDocId(pathname);
   const prevSyncedSha1 = state.lastFirestoreJsonSyncSha1.get(pathname);
   if (prevSyncedSha1 === sha1 && !options?.awaitFirestore) {
     return { ok: true, firestoreSynced: true, skippedTooLarge: false };
+  }
+
+  if (isFirestoreWriteBackoffActive(state)) {
+    return { ok: false, firestoreSynced: false, skippedTooLarge: false };
   }
 
   // Respect Firestore 1 MiB document size cap
@@ -352,14 +421,22 @@ export async function syncJsonToServerCacheWithStatus<T>(
             updatedByAdmin: { booleanValue: true },
           },
         }),
-        signal: AbortSignal.timeout(4500),
+        signal: AbortSignal.timeout(8000),
       });
       if (res.ok) {
         state.lastFirestoreJsonSyncSha1.set(pathname, sha1);
+        state.firestoreQuotaBackoffUntil = 0;
+        state.firestoreUnavailableBackoffUntil = 0;
         firestoreSynced = true;
+      } else if (res.status === 429) {
+        activateFirestoreQuotaBackoff(state, docId);
+      } else if (res.status === 404 || res.status === 403 || res.status === 401) {
+        activateFirestoreUnavailableBackoff(state, docId, res.status);
+      } else {
+        console.warn(`[ServerCache] Firestore PATCH failed (${res.status}) for ${docId}`);
       }
-    } catch {
-      // Non-fatal server cache mirror error
+    } catch (err) {
+      console.warn(`[ServerCache] Firestore PATCH error for ${docId}:`, err instanceof Error ? err.message : String(err));
     }
   })();
 
@@ -375,7 +452,7 @@ export async function syncJsonToServerCache<T>(
   pathname: string,
   data: T,
   etag: string,
-  options?: { awaitFirestore?: boolean }
+  options?: { awaitFirestore?: boolean; skipFirestore?: boolean }
 ): Promise<void> {
   await syncJsonToServerCacheWithStatus(pathname, data, etag, options);
 }
@@ -384,13 +461,27 @@ async function fetchJsonFromFirestoreL3<T>(
   pathname: string
 ): Promise<{ data: T; etag: string; source: ServerCacheSource } | null> {
   const state = getRuntimeState();
+  if (isFirestoreReadBackoffActive(state)) {
+    return null;
+  }
   try {
     const docId = getFirestoreJsonDocId(pathname);
     const firestoreUrl = getFirestoreDocUrl('settings', docId);
     const res = await fetch(firestoreUrl, {
       method: 'GET',
-      signal: AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(8000),
     });
+    if (res.status === 404 || res.status === 403 || res.status === 401) {
+      if (res.status === 404) {
+        const bodyText = await res.text().catch(() => '');
+        if (bodyText.toLowerCase().includes('does not exist')) {
+          activateFirestoreUnavailableBackoff(state, docId, 404);
+        }
+      } else {
+        activateFirestoreUnavailableBackoff(state, docId, res.status);
+      }
+      return null;
+    }
     if (res.ok) {
       const json: any = await res.json();
       const rawPayload = json?.fields?.payloadJson?.stringValue;
@@ -597,6 +688,9 @@ export async function saveMediaToServerCache(
   if (state.lastFirestoreMediaSyncKey.has(docId) && !options?.awaitFirestore) {
     return true;
   }
+  if (isFirestoreWriteBackoffActive(state)) {
+    return true;
+  }
 
   const persistFirestoreTask = (async (): Promise<boolean> => {
     try {
@@ -629,7 +723,14 @@ export async function saveMediaToServerCache(
 
       if (res.ok) {
         state.lastFirestoreMediaSyncKey.add(docId);
+        state.firestoreQuotaBackoffUntil = 0;
+        state.firestoreUnavailableBackoffUntil = 0;
         return true;
+      }
+      if (res.status === 429) {
+        activateFirestoreQuotaBackoff(state, docId);
+      } else if (res.status === 404 || res.status === 403 || res.status === 401) {
+        activateFirestoreUnavailableBackoff(state, docId, res.status);
       }
       return false;
     } catch {
@@ -726,42 +827,56 @@ export async function readMediaFromServerCache(
     )
   );
 
-  for (const docId of docCandidates) {
-    try {
-      const firestoreUrl = getFirestoreDocUrl('uploadedMedia', docId);
-      const res = await fetch(firestoreUrl, {
-        method: 'GET',
-        signal: AbortSignal.timeout(4500),
-      });
-      if (!res.ok) continue;
-      const docJson: any = await res.json();
-      const fields = docJson?.fields;
-      const rawDataUrl = fields?.dataUrl?.stringValue;
-      const storedMime = fields?.mimeType?.stringValue || guessMimeFromName(basename);
-      if (rawDataUrl) {
-        const decoded = decodeFirestoreDataUrl(rawDataUrl, storedMime);
-        if (decoded) {
-          storeMediaInMemory(canonicalUrl, decoded.buffer, decoded.mimeType, basename);
-          writeTmpFileAtomic(path.join(SERVER_CACHE_TMP_MEDIA_DIR, `${shaKey}.bin`), decoded.buffer);
-          writeTmpFileAtomic(
-            path.join(SERVER_CACHE_TMP_MEDIA_DIR, `${shaKey}.meta.json`),
-            JSON.stringify({
-              url: canonicalUrl,
-              mimeType: decoded.mimeType,
-              size: decoded.buffer.length,
-              filename: basename,
-              cachedAt: Date.now(),
-            })
-          );
-          return {
-            buffer: decoded.buffer,
-            mimeType: decoded.mimeType,
-            source: 'firestore-cache',
-          };
+  if (!isFirestoreReadBackoffActive(state)) {
+    for (const docId of docCandidates) {
+      try {
+        const firestoreUrl = getFirestoreDocUrl('uploadedMedia', docId);
+        const res = await fetch(firestoreUrl, {
+          method: 'GET',
+          signal: AbortSignal.timeout(4500),
+        });
+        if (res.status === 403 || res.status === 401) {
+          activateFirestoreUnavailableBackoff(state, docId, res.status);
+          break;
         }
+        if (res.status === 404) {
+          const bodyText = await res.text().catch(() => '');
+          if (bodyText.toLowerCase().includes('does not exist')) {
+            activateFirestoreUnavailableBackoff(state, docId, 404);
+            break;
+          }
+          continue;
+        }
+        if (!res.ok) continue;
+        const docJson: any = await res.json();
+        const fields = docJson?.fields;
+        const rawDataUrl = fields?.dataUrl?.stringValue;
+        const storedMime = fields?.mimeType?.stringValue || guessMimeFromName(basename);
+        if (rawDataUrl) {
+          const decoded = decodeFirestoreDataUrl(rawDataUrl, storedMime);
+          if (decoded) {
+            storeMediaInMemory(canonicalUrl, decoded.buffer, decoded.mimeType, basename);
+            writeTmpFileAtomic(path.join(SERVER_CACHE_TMP_MEDIA_DIR, `${shaKey}.bin`), decoded.buffer);
+            writeTmpFileAtomic(
+              path.join(SERVER_CACHE_TMP_MEDIA_DIR, `${shaKey}.meta.json`),
+              JSON.stringify({
+                url: canonicalUrl,
+                mimeType: decoded.mimeType,
+                size: decoded.buffer.length,
+                filename: basename,
+                cachedAt: Date.now(),
+              })
+            );
+            return {
+              buffer: decoded.buffer,
+              mimeType: decoded.mimeType,
+              source: 'firestore-cache',
+            };
+          }
+        }
+      } catch {
+        // Try next candidate
       }
-    } catch {
-      // Try next candidate
     }
   }
 
@@ -801,6 +916,8 @@ export async function readMediaByDocIdFromFirestore(
 ): Promise<{ buffer: Buffer; mimeType: string; source: ServerCacheSource } | null> {
   const cleanId = sanitizeDocKey(docId);
   if (!cleanId) return null;
+  const state = getRuntimeState();
+  if (isFirestoreReadBackoffActive(state)) return null;
 
   try {
     const firestoreUrl = getFirestoreDocUrl('uploadedMedia', cleanId);
@@ -808,6 +925,17 @@ export async function readMediaByDocIdFromFirestore(
       method: 'GET',
       signal: AbortSignal.timeout(4500),
     });
+    if (res.status === 403 || res.status === 401) {
+      activateFirestoreUnavailableBackoff(state, cleanId, res.status);
+      return null;
+    }
+    if (res.status === 404) {
+      const bodyText = await res.text().catch(() => '');
+      if (bodyText.toLowerCase().includes('does not exist')) {
+        activateFirestoreUnavailableBackoff(state, cleanId, 404);
+      }
+      return null;
+    }
     if (!res.ok) return null;
     const docJson: any = await res.json();
     const fields = docJson?.fields;

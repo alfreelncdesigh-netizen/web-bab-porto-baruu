@@ -22,7 +22,10 @@ if (typeof window !== 'undefined') {
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 
-const dbId = (firebaseConfig as any).firestoreDatabaseId;
+const rawDbId = (firebaseConfig as any).firestoreDatabaseId;
+const dbId = typeof rawDbId === 'string' && rawDbId.trim() && rawDbId.trim() !== '(default)'
+  ? rawDbId.trim()
+  : undefined;
 
 let dbInstance;
 try {

@@ -1,5 +1,17 @@
-// Isolated Secret Lock Vault — Zero connection to public site, Firestore, or Vercel Blob
-// Uses Web Crypto (SHA-256 gate verification, PBKDF2 + AES-256-GCM encrypted storage, RFC 6238 TOTP 2FA).
+// Secret Lock Vault — Firestore reads/writes run directly via client Firebase Web SDK
+// (src/lib/secretItemsClient.ts); AES-256-GCM encrypt/decrypt and OTP verification stay server-side.
+import {
+  batchWriteEncryptedSecretItemDocsToClient,
+  classifySecretFirestoreError,
+  clearAllSecretItemDocsFromClient,
+  deleteSecretItemDocFromClient,
+  listRawSecretItemDocsFromClient,
+  readBackupCodesDocFromClient,
+  saveBackupCodesDocToClient,
+  writeEncryptedSecretItemDocToClient,
+  type EncryptedSecretItemDoc,
+  type StoredBackupCodesDoc,
+} from './secretItemsClient';
 
 export type SocialPlatform = 'instagram' | 'threads' | 'x' | 'website';
 
@@ -179,14 +191,26 @@ export async function verifySecretLockOtp(
   retryAfterSec?: number;
 }> {
   try {
+    const backupCodesDoc =
+      mode === 'backup' ? await readBackupCodesDocFromClient().catch(() => null) : null;
     const resp = await fetch('/api/secret-lock/verify-otp', {
       method: 'POST',
       credentials: 'same-origin',
       headers: SECRET_LOCK_HEADERS,
-      body: JSON.stringify({ mode, code, clientTimeMs }),
+      body: JSON.stringify({
+        mode,
+        code,
+        clientTimeMs,
+        ...(backupCodesDoc ? { backupCodesDoc } : {}),
+      }),
       cache: 'no-store',
     });
     const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data?.ok && data?.updatedBackupCodesDoc) {
+      await saveBackupCodesDocToClient(data.updatedBackupCodesDoc as StoredBackupCodesDoc).catch(
+        () => false
+      );
+    }
     return {
       ok: Boolean(resp.ok && data?.ok),
       status: resp.status,
@@ -235,11 +259,17 @@ export async function regenerateSecretLockBackupCodes(): Promise<
         error: data?.error || 'Gagal membuat kode cadangan baru.',
       };
     }
+    let persistedToFirestore = false;
+    if (data.backupCodesDoc) {
+      persistedToFirestore = await saveBackupCodesDocToClient(
+        data.backupCodesDoc as StoredBackupCodesDoc
+      ).catch(() => false);
+    }
     return {
       ok: true,
       codes: data.codes,
       remainingCount: typeof data.remainingCount === 'number' ? data.remainingCount : data.codes.length,
-      persistedToFirestore: Boolean(data.persistedToFirestore),
+      persistedToFirestore,
     };
   } catch {
     return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server.' };
@@ -256,11 +286,25 @@ export async function fetchSecretItems(): Promise<
     }
   | { ok: false; status: number; code?: string; error: string }
 > {
+  let rawDocs;
   try {
-    const resp = await fetch('/api/secret-lock/items', {
-      method: 'GET',
+    rawDocs = await listRawSecretItemDocsFromClient(500);
+  } catch (err) {
+    const info = classifySecretFirestoreError(err);
+    return {
+      ok: false,
+      status: info.code === 'FIRESTORE_AUTH_REQUIRED' ? 401 : info.code === 'FIRESTORE_QUOTA_EXCEEDED' ? 429 : 403,
+      code: info.code,
+      error: info.message,
+    };
+  }
+
+  try {
+    const resp = await fetch('/api/secret-lock/items/decrypt', {
+      method: 'POST',
       credentials: 'same-origin',
-      headers: { Accept: 'application/json' },
+      headers: SECRET_LOCK_HEADERS,
+      body: JSON.stringify({ docs: rawDocs }),
       cache: 'no-store',
     });
     const data = await resp.json().catch(() => ({}));
@@ -269,9 +313,18 @@ export async function fetchSecretItems(): Promise<
         ok: false,
         status: resp.status,
         code: data?.code,
-        error: data?.error || 'Gagal memuat data Secret Lock.',
+        error: data?.error || 'Gagal mendekripsi data Secret Lock.',
       };
     }
+
+    // Transparently upgrade any legacy plaintext / v1 docs to current v2 encrypted envelope via Web SDK
+    const reencryptDocs = Array.isArray(data.reencryptDocs)
+      ? (data.reencryptDocs as Array<{ id: string; doc: EncryptedSecretItemDoc }>)
+      : [];
+    if (reencryptDocs.length > 0 && data.encryptedAtRest) {
+      void batchWriteEncryptedSecretItemDocsToClient(reencryptDocs).catch(() => {});
+    }
+
     return {
       ok: true,
       items: Array.isArray(data.items) ? (data.items as SecretVaultItem[]) : [],
@@ -395,14 +448,46 @@ export async function restoreLegacyVault(options: {
         error: data?.error || 'Gagal memulihkan arsip Secret Lock lama.',
       };
     }
+    const recoveredItems = Array.isArray(data.items) ? (data.items as SecretVaultItem[]) : [];
+    const encryptedEntries = Array.isArray(data.encryptedEntries)
+      ? (data.encryptedEntries as Array<{
+          id: string;
+          item: SecretVaultItem;
+          doc: EncryptedSecretItemDoc;
+        }>)
+      : [];
+
+    // Merge & write recovered encrypted items directly to Firestore via client Firebase Web SDK
+    let savedToFirestoreCount = 0;
+    let persistedToFirestore = false;
+    let warning: string | undefined;
+
+    if (encryptedEntries.length > 0) {
+      try {
+        const existingDocs = await listRawSecretItemDocsFromClient(500);
+        const existingIds = new Set(existingDocs.map((d) => d.id));
+        const toWrite = encryptedEntries
+          .filter((e) => !existingIds.has(e.id))
+          .map((e) => ({ id: e.id, doc: e.doc }));
+        if (toWrite.length > 0) {
+          savedToFirestoreCount = await batchWriteEncryptedSecretItemDocsToClient(toWrite);
+        }
+        persistedToFirestore = true;
+      } catch (err) {
+        const info = classifySecretFirestoreError(err);
+        warning = `Link berhasil dipulihkan, tetapi gagal menyimpan ke Firestore: ${info.message}`;
+      }
+    }
+
     return {
       ok: true,
-      items: Array.isArray(data.items) ? (data.items as SecretVaultItem[]) : [],
-      recoveredCount: Number(data.recoveredCount || 0),
-      savedToFirestoreCount: Number(data.savedToFirestoreCount || 0),
-      persistedToFirestore: Boolean(data.persistedToFirestore),
-      encryptedWithNewHash: typeof data.encryptedWithNewHash === 'boolean' ? data.encryptedWithNewHash : undefined,
-      warning: typeof data.warning === 'string' ? data.warning : undefined,
+      items: recoveredItems,
+      recoveredCount: Number(data.recoveredCount || recoveredItems.length),
+      savedToFirestoreCount,
+      persistedToFirestore,
+      encryptedWithNewHash:
+        typeof data.encryptedWithNewHash === 'boolean' ? data.encryptedWithNewHash : undefined,
+      warning,
     };
   } catch {
     return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server.' };
@@ -414,7 +499,7 @@ export async function createSecretItem(item: SecretVaultItem): Promise<
   | { ok: false; status: number; code?: string; error: string }
 > {
   try {
-    const resp = await fetch('/api/secret-lock/items', {
+    const resp = await fetch('/api/secret-lock/items/encrypt', {
       method: 'POST',
       credentials: 'same-origin',
       headers: SECRET_LOCK_HEADERS,
@@ -422,15 +507,30 @@ export async function createSecretItem(item: SecretVaultItem): Promise<
       cache: 'no-store',
     });
     const data = await resp.json().catch(() => ({}));
-    if (!resp.ok || !data?.ok || !data.item) {
+    if (!resp.ok || !data?.ok || !data.item || !data.doc) {
       return {
         ok: false,
         status: resp.status,
         code: data?.code,
-        error: data?.error || 'Gagal menyimpan item Secret Lock.',
+        error: data?.error || 'Gagal mengenkripsi item Secret Lock.',
       };
     }
-    return { ok: true, item: data.item as SecretVaultItem };
+    const savedItem = data.item as SecretVaultItem;
+    try {
+      await writeEncryptedSecretItemDocToClient(
+        savedItem.id,
+        data.doc as EncryptedSecretItemDoc
+      );
+      return { ok: true, item: savedItem };
+    } catch (err) {
+      const info = classifySecretFirestoreError(err);
+      return {
+        ok: false,
+        status: info.code === 'FIRESTORE_QUOTA_EXCEEDED' ? 429 : 403,
+        code: info.code,
+        error: info.message,
+      };
+    }
   } catch {
     return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server.' };
   }
@@ -441,23 +541,38 @@ export async function updateSecretItem(item: SecretVaultItem): Promise<
   | { ok: false; status: number; code?: string; error: string }
 > {
   try {
-    const resp = await fetch(`/api/secret-lock/items/${encodeURIComponent(item.id)}`, {
-      method: 'PUT',
+    const resp = await fetch('/api/secret-lock/items/encrypt', {
+      method: 'POST',
       credentials: 'same-origin',
       headers: SECRET_LOCK_HEADERS,
-      body: JSON.stringify({ item }),
+      body: JSON.stringify({ id: item.id, item }),
       cache: 'no-store',
     });
     const data = await resp.json().catch(() => ({}));
-    if (!resp.ok || !data?.ok || !data.item) {
+    if (!resp.ok || !data?.ok || !data.item || !data.doc) {
       return {
         ok: false,
         status: resp.status,
         code: data?.code,
-        error: data?.error || 'Gagal memperbarui item Secret Lock.',
+        error: data?.error || 'Gagal mengenkripsi pembaruan item Secret Lock.',
       };
     }
-    return { ok: true, item: data.item as SecretVaultItem };
+    const savedItem = data.item as SecretVaultItem;
+    try {
+      await writeEncryptedSecretItemDocToClient(
+        savedItem.id,
+        data.doc as EncryptedSecretItemDoc
+      );
+      return { ok: true, item: savedItem };
+    } catch (err) {
+      const info = classifySecretFirestoreError(err);
+      return {
+        ok: false,
+        status: info.code === 'FIRESTORE_QUOTA_EXCEEDED' ? 429 : 403,
+        code: info.code,
+        error: info.message,
+      };
+    }
   } catch {
     return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server.' };
   }
@@ -468,24 +583,16 @@ export async function deleteSecretItem(id: string): Promise<
   | { ok: false; status: number; code?: string; error: string }
 > {
   try {
-    const resp = await fetch(`/api/secret-lock/items/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      credentials: 'same-origin',
-      headers: SECRET_LOCK_HEADERS,
-      cache: 'no-store',
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok || !data?.ok) {
-      return {
-        ok: false,
-        status: resp.status,
-        code: data?.code,
-        error: data?.error || 'Gagal menghapus item Secret Lock.',
-      };
-    }
+    await deleteSecretItemDocFromClient(id);
     return { ok: true };
-  } catch {
-    return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server.' };
+  } catch (err) {
+    const info = classifySecretFirestoreError(err);
+    return {
+      ok: false,
+      status: info.code === 'FIRESTORE_QUOTA_EXCEEDED' ? 429 : 403,
+      code: info.code,
+      error: info.message,
+    };
   }
 }
 
@@ -494,24 +601,16 @@ export async function clearAllSecretItems(): Promise<
   | { ok: false; status: number; code?: string; error: string }
 > {
   try {
-    const resp = await fetch('/api/secret-lock/items', {
-      method: 'DELETE',
-      credentials: 'same-origin',
-      headers: SECRET_LOCK_HEADERS,
-      cache: 'no-store',
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok || !data?.ok) {
-      return {
-        ok: false,
-        status: resp.status,
-        code: data?.code,
-        error: data?.error || 'Gagal menghapus seluruh data Secret Lock.',
-      };
-    }
-    return { ok: true, deletedCount: Number(data.deletedCount || 0) };
-  } catch {
-    return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server.' };
+    const deletedCount = await clearAllSecretItemDocsFromClient();
+    return { ok: true, deletedCount };
+  } catch (err) {
+    const info = classifySecretFirestoreError(err);
+    return {
+      ok: false,
+      status: info.code === 'FIRESTORE_QUOTA_EXCEEDED' ? 429 : 403,
+      code: info.code,
+      error: info.message,
+    };
   }
 }
 

@@ -86,11 +86,41 @@ export default function SettingsAdmin() {
          next.heroBackgroundBanner !== undefined
            ? next.heroBackgroundBanner
            : prev.heroBackgroundBanner,
+       heroBanners: Array.isArray(next.heroBanners) ? next.heroBanners : prev.heroBanners,
        collaboration: next.collaboration ?? prev.collaboration,
      }));
    };
    window.addEventListener('app_settings_updated', handleSettingsUpdate);
    return () => window.removeEventListener('app_settings_updated', handleSettingsUpdate);
+ }, []);
+
+ const bannerSaveTimerRef = useRef<number | null>(null);
+ const pendingBannerUpdatesRef = useRef<Map<string, Partial<HeroBanner>>>(new Map());
+
+ const flushPendingBannerUpdates = async () => {
+   if (bannerSaveTimerRef.current) {
+     window.clearTimeout(bannerSaveTimerRef.current);
+     bannerSaveTimerRef.current = null;
+   }
+   const entries = Array.from(pendingBannerUpdatesRef.current.entries());
+   if (entries.length === 0) return;
+   pendingBannerUpdatesRef.current.clear();
+
+   const patchMap = new Map(entries);
+   const latest = getStoredSettings();
+   const updatedBanners = (latest.heroBanners || []).map((b) => {
+     const patch = patchMap.get(b.id);
+     return patch ? { ...b, ...patch } : b;
+   });
+   const updated: SiteSettings = { ...latest, heroBanners: updatedBanners, savedAt: Date.now() };
+   await saveStoredSettings(updated);
+   markSaved(updated);
+ };
+
+ useEffect(() => {
+   return () => {
+     void flushPendingBannerUpdates().catch(() => {});
+   };
  }, []);
 
  const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
@@ -274,16 +304,15 @@ export default function SettingsAdmin() {
        30000,
        true
      );
-     if (!uploadedUrl || uploadedUrl.startsWith('blob:') || uploadedUrl.startsWith('data:')) {
-       throw new Error('Gagal memperoleh URL banner yang valid dari server.');
+     if (!uploadedUrl || !/^https:\/\/res\.cloudinary\.com\//i.test(uploadedUrl)) {
+       throw new Error('Gagal memperoleh URL Cloudinary yang valid untuk Banner Beranda.');
      }
 
      const latest = getStoredSettings();
      const updated: SiteSettings = {
        ...latest,
-       ...settings,
-       collaboration: latest.collaboration ?? settings.collaboration,
        heroBackgroundBanner: uploadedUrl,
+       collaboration: latest.collaboration ?? settings.collaboration,
        savedAt: Date.now(),
      };
      await saveStoredSettings(updated);
@@ -382,7 +411,6 @@ export default function SettingsAdmin() {
      const latest = getStoredSettings();
      const updated: SiteSettings = {
        ...latest,
-       ...settings,
        collaboration: latest.collaboration ?? settings.collaboration,
        heroBackgroundBanner: '',
        savedAt: Date.now(),
@@ -468,12 +496,14 @@ export default function SettingsAdmin() {
       const rawUrl = await compressAndUpload(fileToUpload, targetFolder, 1400, 0.85);
       const finalUrl = await ensurePersistedAssetUrl(rawUrl, targetFolder);
 
+      const targetLabel = targetFolder === 'hero' ? 'Cloudinary' : 'Vercel Blob';
       if (!finalUrl || finalUrl.startsWith('blob:')) {
-        throw new Error("Gagal memperoleh tautan publik dari Vercel Blob.");
+        throw new Error(`Gagal memperoleh tautan publik dari ${targetLabel}.`);
       }
 
+      const latest = getStoredSettings();
       const updated: SiteSettings = {
-        ...settings,
+        ...latest,
         [field]: finalUrl,
         savedAt: Date.now()
       };
@@ -482,11 +512,15 @@ export default function SettingsAdmin() {
       setSettings(updated);
       markSaved(updated);
 
-      showToast(field === 'aboutImage' ? "Gambar profil berhasil diunggah & disimpan ke Vercel Blob!" : "Foto berhasil diunggah & disimpan ke Vercel Blob!");
+      showToast(
+        field === 'aboutImage'
+          ? "Gambar profil berhasil diunggah & disimpan!"
+          : `Foto berhasil diunggah & disimpan ke ${targetLabel}!`
+      );
     } catch (err: any) {
       console.error("Upload settings image failed:", err);
       setSettings(prev => ({ ...prev, [field]: previousValue }));
-      showToast(err?.message || "Gagal mengunggah gambar ke Vercel Blob.", "error");
+      showToast(err?.message || "Gagal mengunggah gambar.", "error");
     } finally {
       setUploading(false);
       if (e.target) e.target.value = '';
@@ -545,7 +579,7 @@ export default function SettingsAdmin() {
 
   const handleAddBanner = async () => {
     const newBanner: HeroBanner = {
-      id: `banner-${Date.now()}`,
+      id: `banner-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       image: '',
       title: '',
       subtitle: '',
@@ -555,56 +589,76 @@ export default function SettingsAdmin() {
       active: true,
       overlayText: false,
     };
-    const list = settings.heroBanners ? [...settings.heroBanners] : [];
-    const updatedBanners = [newBanner, ...list];
-    const updated = { ...settings, heroBanners: updatedBanners, savedAt: Date.now() };
     try {
+      await flushPendingBannerUpdates();
+      const latest = getStoredSettings();
+      const list = Array.isArray(latest.heroBanners) ? [...latest.heroBanners] : [];
+      const updatedBanners = [newBanner, ...list];
+      const updated: SiteSettings = { ...latest, heroBanners: updatedBanners, savedAt: Date.now() };
       await saveStoredSettings(updated);
       setSettings(updated);
-      showToast('Banner baru ditambahkan & tersimpan di Vercel Blob.');
+      markSaved(updated);
+      showToast('Banner baru ditambahkan & tersimpan di backend.');
     } catch (err: any) {
-      showToast(err?.message || 'Gagal menyimpan banner baru ke Vercel Blob.', 'error');
+      showToast(err?.message || 'Gagal menyimpan banner baru ke backend.', 'error');
     }
   };
 
   const handleUpdateBanner = async (id: string, updates: Partial<HeroBanner>) => {
-    const updatedBanners = (settings.heroBanners || []).map((b) =>
-      b.id === id ? { ...b, ...updates } : b
-    );
-    const updated = { ...settings, heroBanners: updatedBanners, savedAt: Date.now() };
-    setSettings(updated);
-    try {
-      await saveStoredSettings(updated);
-    } catch (err: any) {
-      showToast(err?.message || 'Gagal menyimpan pembaruan banner ke Vercel Blob.', 'error');
+    const prevPending = pendingBannerUpdatesRef.current.get(id) || {};
+    pendingBannerUpdatesRef.current.set(id, { ...prevPending, ...updates });
+
+    setSettings((prev) => {
+      const nextBanners = (prev.heroBanners || []).map((b) =>
+        b.id === id ? { ...b, ...updates } : b
+      );
+      return { ...prev, heroBanners: nextBanners, savedAt: Date.now() };
+    });
+
+    if (bannerSaveTimerRef.current) {
+      window.clearTimeout(bannerSaveTimerRef.current);
     }
+    bannerSaveTimerRef.current = window.setTimeout(async () => {
+      try {
+        await flushPendingBannerUpdates();
+      } catch (err: any) {
+        showToast(err?.message || 'Gagal menyimpan pembaruan banner ke backend.', 'error');
+      }
+    }, 350);
   };
 
   const handleDeleteBanner = async (id: string) => {
-    const updatedBanners = (settings.heroBanners || []).filter((b) => b.id !== id);
-    const updated = { ...settings, heroBanners: updatedBanners, savedAt: Date.now() };
+    pendingBannerUpdatesRef.current.delete(id);
     try {
+      await flushPendingBannerUpdates();
+      const latest = getStoredSettings();
+      const updatedBanners = (latest.heroBanners || []).filter((b) => b.id !== id);
+      const updated: SiteSettings = { ...latest, heroBanners: updatedBanners, savedAt: Date.now() };
       await saveStoredSettings(updated);
       setSettings(updated);
-      showToast('Banner dihapus secara permanen dari Vercel Blob.');
+      markSaved(updated);
+      showToast('Banner dihapus secara permanen dari backend.');
     } catch (err: any) {
-      showToast(err?.message || 'Gagal menghapus banner dari Vercel Blob.', 'error');
+      showToast(err?.message || 'Gagal menghapus banner dari backend.', 'error');
     }
   };
 
   const handleMoveBanner = async (index: number, direction: 'up' | 'down') => {
-    const banners = [...(settings.heroBanners || [])];
-    const targetIndex = direction === 'up' ? index - 1 : index + 1;
-    if (targetIndex < 0 || targetIndex >= banners.length) return;
-    const temp = banners[index];
-    banners[index] = banners[targetIndex];
-    banners[targetIndex] = temp;
-    const updated = { ...settings, heroBanners: banners, savedAt: Date.now() };
     try {
+      await flushPendingBannerUpdates();
+      const latest = getStoredSettings();
+      const banners = [...(latest.heroBanners || [])];
+      const targetIndex = direction === 'up' ? index - 1 : index + 1;
+      if (targetIndex < 0 || targetIndex >= banners.length) return;
+      const temp = banners[index];
+      banners[index] = banners[targetIndex];
+      banners[targetIndex] = temp;
+      const updated: SiteSettings = { ...latest, heroBanners: banners, savedAt: Date.now() };
       await saveStoredSettings(updated);
       setSettings(updated);
+      markSaved(updated);
     } catch (err: any) {
-      showToast(err?.message || 'Gagal memperbarui urutan banner di Vercel Blob.', 'error');
+      showToast(err?.message || 'Gagal memperbarui urutan banner di backend.', 'error');
     }
   };
 
@@ -617,17 +671,20 @@ export default function SettingsAdmin() {
       const rawUrl = await compressAndUpload(fileToUpload, 'banners', 1600, 0.85);
       const finalUrl = await ensurePersistedAssetUrl(rawUrl, 'banners');
 
-      if (!finalUrl || finalUrl.startsWith('blob:')) {
-        throw new Error("Gagal memperoleh tautan publik aset banner dari Vercel Blob.");
+      if (!finalUrl || !/^https:\/\/res\.cloudinary\.com\//i.test(finalUrl)) {
+        throw new Error("Gagal memperoleh tautan Cloudinary yang valid untuk aset banner.");
       }
 
-      const updatedBanners = (settings.heroBanners || []).map((b) =>
+      await flushPendingBannerUpdates();
+      const latest = getStoredSettings();
+      const updatedBanners = (latest.heroBanners || []).map((b) =>
         b.id === bannerId ? { ...b, image: finalUrl } : b
       );
-      const updated = { ...settings, heroBanners: updatedBanners, savedAt: Date.now() };
+      const updated: SiteSettings = { ...latest, heroBanners: updatedBanners, savedAt: Date.now() };
       await saveStoredSettings(updated);
       setSettings(updated);
-      showToast("Gambar banner berhasil diunggah & tersimpan di Vercel Blob!");
+      markSaved(updated);
+      showToast("Gambar banner berhasil diunggah ke Cloudinary & tersimpan!");
     } catch (err: any) {
       console.error("Upload banner failed:", err);
       showToast(err?.message || "Gagal mengunggah atau menyimpan gambar banner.", "error");
@@ -1145,7 +1202,7 @@ export default function SettingsAdmin() {
              {banner.image ? (
               <>
                <img
-                src={banner.image}
+                src={resolveImageUrl(banner.image)}
                 alt="Banner Preview"
                 className="w-full h-full object-cover absolute inset-0"
                />

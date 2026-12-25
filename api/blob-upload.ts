@@ -14,6 +14,11 @@ import {
   isQuotaOrOriginFailure,
   saveMediaToServerCache,
 } from './_lib/serverCache.js';
+import {
+  CloudinaryUploadError,
+  isCloudinaryProviderRequested,
+  uploadBufferToCloudinary,
+} from './_lib/cloudinaryUpload.js';
 
 export const config = {
   api: {
@@ -228,6 +233,45 @@ export default async function handler(
         .slice(0, 60) || 'asset';
 
     const blobPathname = `${requestedFolder}/${Date.now()}-${rawBase}${typeInfo.ext}`;
+    const providerHint =
+      (req.headers['x-storage-provider'] as string | undefined) || req.query?.provider;
+    const requireCloudinary = isCloudinaryProviderRequested(requestedFolder, providerHint);
+
+    if (requireCloudinary) {
+      if (typeInfo.ext === '.pdf') {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(
+          JSON.stringify({
+            error: 'Banner beranda dan logo kolaborator harus berupa gambar (PNG, JPG, WebP, atau SVG).',
+          })
+        );
+        return;
+      }
+
+      const uploaded = await uploadBufferToCloudinary({
+        buffer: fileBuffer,
+        filename,
+        mimeType: typeInfo.mime,
+        folder: requestedFolder,
+      });
+
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(
+        JSON.stringify({
+          url: uploaded.url,
+          publicId: uploaded.publicId,
+          pathname: uploaded.pathname,
+          size: uploaded.size,
+          width: uploaded.width,
+          height: uploaded.height,
+          format: uploaded.format,
+          storage: 'cloudinary',
+        })
+      );
+      return;
+    }
 
     if (authOpts) {
       try {
@@ -304,11 +348,14 @@ export default async function handler(
       })
     );
   } catch (err: any) {
-    const status = err instanceof BlobStoreError ? err.statusCode : 500;
-    const msg = err?.message || String(err) || 'Upload ke Vercel Blob gagal.';
+    const status =
+      err instanceof CloudinaryUploadError || err instanceof BlobStoreError
+        ? err.statusCode
+        : 500;
+    const msg = err?.message || String(err) || 'Upload media gagal.';
     logSafeApiError('API BLOB UPLOAD ERROR', err);
     res.statusCode = status;
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ error: msg }));
+    res.end(JSON.stringify({ error: msg, code: err?.code }));
   }
 }

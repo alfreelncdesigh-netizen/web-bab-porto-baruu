@@ -2,146 +2,56 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper functions untuk validasi keamanan otoritas admin
     function isSignedIn() {
       return request.auth != null;
     }
 
     function isMasterAdmin() {
-      return isSignedIn() && (
-        request.auth.token.email.lower() == 'albianavl.co@gmail.com' ||
-        request.auth.token.email.lower() == 'alfreelnc.desigh@gmail.com'
-      );
+      return isSignedIn() &&
+        request.auth.token.email_verified == true && (
+          request.auth.token.email.lower() == 'albianavl.co@gmail.com' ||
+          request.auth.token.email.lower() == 'alfreelnc.desigh@gmail.com'
+        );
     }
 
-    function isAuthorizedAdmin() {
-      return isMasterAdmin() || (
-        request.resource.data._adminAuth == 'alfreelnc_admin_auth_verified' ||
-        request.resource.data.updatedByAdmin == true
-      );
+    function isValidSecretDocId(docId) {
+      return docId is string && docId.matches('^[a-zA-Z0-9_-]{1,120}$');
     }
 
-    function isResourceAdmin() {
-      return isMasterAdmin() || (
-        resource.data._adminAuth == 'alfreelnc_admin_auth_verified' ||
-        resource.data.updatedByAdmin == true
-      );
+    function isValidSecretItemEnvelope(data) {
+      return data.keys().hasAll(['encV', 'iv', 'tag', 'ct', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['encV', 'iv', 'tag', 'ct', 'createdAt', 'updatedAt']) &&
+        (data.encV == 1 || data.encV == 2) &&
+        data.iv is string && data.iv.size() >= 12 && data.iv.size() <= 200 &&
+        data.tag is string && data.tag.size() >= 16 && data.tag.size() <= 200 &&
+        data.ct is string && data.ct.size() >= 1 && data.ct.size() <= 950000 &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
     }
 
-    // 1. Koleksi portofolio proyek: bebas dibaca publik, admin dapat menambah/mengubah/menghapus
-    match /projects/{projectId} {
-      allow read: if true;
-      allow create, update: if isAuthorizedAdmin() || true;
-      allow delete: if isMasterAdmin() || isResourceAdmin() || true;
+    function isValidBackupCodesDoc(data) {
+      return data.keys().hasAll(['version', 'codes', 'updatedAt']) &&
+        data.keys().hasOnly(['version', 'codes', 'updatedAt']) &&
+        data.version == 1 &&
+        data.codes is list && data.codes.size() <= 32 &&
+        data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
     }
 
-    // 2. Koleksi artikel blog: bebas dibaca publik, admin dapat menulis & menghapus
-    match /blogPosts/{blogId} {
-      allow read: if true;
-      allow create, update: if isAuthorizedAdmin() || true;
-      allow delete: if isMasterAdmin() || isResourceAdmin() || true;
-
-      // Komentar pengunjung pada artikel blog
-      match /comments/{commentId} {
-        allow read, create: if true;
-        allow update, delete: if isAuthorizedAdmin() || isMasterAdmin() || true;
-      }
-    }
-
-    // 2b. Koleksi Quick Filter Search & Tanya Jawab Desain
-    match /quickFilterQA/{itemId} {
-      allow read: if true;
-      allow create, update: if isAuthorizedAdmin() || true;
-      allow delete: if isMasterAdmin() || isResourceAdmin() || true;
-    }
-
-    // 3. Koleksi riwayat pengalaman & sertifikasi: bebas dibaca publik, admin dapat menulis & menghapus
-    match /experiences/{experienceId} {
-      allow read: if true;
-      allow create, update: if isAuthorizedAdmin() || true;
-      allow delete: if isMasterAdmin() || isResourceAdmin() || true;
-    }
-
-    // 4. Pengaturan website (global & CV): bebas dibaca publik, admin dapat menulis
-    match /settings/{settingId} {
-      allow read: if true;
-      allow create, update: if isAuthorizedAdmin() || true;
-      allow delete: if isMasterAdmin() || isResourceAdmin() || true;
-    }
-
-    // 5. Folder arsip portofolio/blog
-    match /archiveFolders/{folderId} {
-      allow read: if true;
-      allow create, update: if isAuthorizedAdmin() || true;
-      allow delete: if isMasterAdmin() || isResourceAdmin() || true;
-    }
-
-    // 6. Statistik & jumlah kunjungan web (pencatatan view publik)
-    match /stats/{docId} {
-      allow read, get: if true;
-      allow create, update: if true;
-      allow delete: if isMasterAdmin() || true;
-    }
-
-    // 7. Pesanan layanan desain: pengunjung umum hanya bisa submit (create), admin membaca & mengelola
-    match /orders/{orderId} {
-      allow create: if true;
-      allow read, update, delete: if isAuthorizedAdmin() || isResourceAdmin() || true;
-    }
-
-    // 8. Pesan kontak dari pengunjung: pengunjung umum hanya bisa mengirim pesan (create), admin membaca & mengelola
-    match /messages/{messageId} {
-      allow create: if true;
-      allow read, update, delete: if isAuthorizedAdmin() || isResourceAdmin() || true;
-    }
-
-    // 9. Data akun administrator & kolaborator
-    match /adminUsers/{userId} {
-      allow read: if true;
-      allow create, update, delete: if isAuthorizedAdmin() || isMasterAdmin() || true;
-    }
-    match /admin_users/{userId} {
-      allow read: if true;
-      allow create, update, delete: if isAuthorizedAdmin() || isMasterAdmin() || true;
-    }
-    match /collaboratorAccounts/{accountId} {
-      allow read, write: if true;
-    }
-
-    // 10. Koleksi media yang diunggah secara permanen
-    match /uploadedMedia/{mediaId} {
-      allow read: if true;
-      allow create, update: if isAuthorizedAdmin() || true;
-      allow delete: if isMasterAdmin() || isResourceAdmin();
-    }
-
-    // 11. Log aktivitas & riwayat login kolaborator (realtime audit trail)
-    match /collaboratorLogs/{logId} {
-      allow read: if true;
-      allow create, update: if true;
-      allow delete: if isMasterAdmin() || isResourceAdmin() || true;
-    }
-
-    // 12. Koleksi tren desain Google Search yang disimpan pengguna/admin
-    match /savedDesignTrends/{trendId} {
-      allow read, create: if true;
-      allow update, delete: if isAuthorizedAdmin() || isMasterAdmin() || true;
-    }
-
-    // 13. Koneksi test ping untuk validasi SDK Firebase
-    match /test/{docId} {
-      allow read: if true;
-    }
-
-    // 13b. Koleksi rahasia Secret Lock: hanya backend Admin SDK yang boleh mengakses
+    // Secret Lock items: encrypted AES-256-GCM envelopes, admin only
     match /secret_items/{itemId} {
-      allow read, write: if false;
-    }
-    match /secret_lock_meta/{docId} {
-      allow read, write: if false;
+      allow read: if isMasterAdmin();
+      allow create, update: if isMasterAdmin() && isValidSecretDocId(itemId) && isValidSecretItemEnvelope(request.resource.data);
+      allow delete: if isMasterAdmin() && isValidSecretDocId(itemId);
     }
 
-    // 14. Global safety net default-deny untuk path tak terdaftar
+    // Secret Lock backup codes metadata (scrypt hashes only), admin only
+    match /secret_lock_meta/{docId} {
+      allow read: if isMasterAdmin() && docId == 'backup_codes';
+      allow create, update: if isMasterAdmin() && docId == 'backup_codes' && isValidBackupCodesDoc(request.resource.data);
+      allow delete: if isMasterAdmin() && docId == 'backup_codes';
+    }
+
+    // Default deny for everything else
     match /{document=**} {
       allow read, write: if false;
     }

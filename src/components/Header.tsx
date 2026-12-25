@@ -410,27 +410,49 @@ export default function Header({ setView, currentView }: HeaderProps) {
       </button>
 
       {(() => {
-       const collabLogoSrc = settings.collaboration?.enabled && settings.collaboration?.partnerLogo
-        ? resolveImageUrl(settings.collaboration.partnerLogo)
-        : '';
-       if (!collabLogoSrc) return null;
+       if (!settings.collaboration?.enabled) return null;
+       const logoItems: Array<{ src: string; alt: string }> = [];
+       const seenSrc = new Set<string>();
+       const pushLogo = (raw?: string, name?: string) => {
+        if (!raw || !raw.trim()) return;
+        const resolved = resolveImageUrl(raw.trim());
+        if (!resolved || seenSrc.has(resolved)) return;
+        seenSrc.add(resolved);
+        logoItems.push({ src: resolved, alt: name?.trim() || 'Logo Mitra Kolaborasi' });
+       };
+
+       pushLogo(settings.collaboration.partnerLogo, settings.collaboration.partnerName);
+       if (Array.isArray(settings.collaboration.collaboratorAccounts)) {
+        for (const acc of settings.collaboration.collaboratorAccounts) {
+         if (acc && acc.active !== false && acc.partnerLogo) {
+          pushLogo(acc.partnerLogo, acc.partnerName || acc.username);
+         }
+        }
+       }
+
+       if (logoItems.length === 0) return null;
        return (
-        <>
-         <div 
-          className="flex items-center animate-fadeIn shrink-0 ml-1" 
-          title={settings.collaboration?.partnerName ? `Kolaborasi dengan ${settings.collaboration.partnerName}` : 'Mitra Kolaborasi'}
-         >
-          <img 
-           key={collabLogoSrc}
-           src={collabLogoSrc} 
-           alt={settings.collaboration?.partnerName || "Logo Mitra Kolaborasi"} 
-           className="h-7 sm:h-8 md:h-9 lg:h-9.5 w-auto max-w-[85px] sm:max-w-[115px] md:max-w-[145px] object-contain select-none"
-           loading="eager"
-           decoding="async"
-           onError={handleImageError}
-          />
-         </div>
-        </>
+        <div className="flex items-center gap-2 sm:gap-2.5 animate-fadeIn shrink-0 ml-1 overflow-x-auto max-w-[42vw] sm:max-w-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+         {logoItems.map((logo, idx) => (
+          <div
+           key={`${logo.src}-${idx}`}
+           className="flex items-center gap-2 shrink-0"
+           title={`Kolaborasi dengan ${logo.alt}`}
+          >
+           {idx > 0 && (
+            <span className="h-5 w-px bg-zinc-300/80 dark:bg-zinc-700/80 shrink-0" aria-hidden="true" />
+           )}
+           <img
+            src={logo.src}
+            alt={logo.alt}
+            className="h-6 sm:h-7 md:h-8 lg:h-9 w-auto max-w-[78px] sm:max-w-[105px] md:max-w-[130px] object-contain select-none"
+            loading="eager"
+            decoding="async"
+            onError={handleImageError}
+           />
+          </div>
+         ))}
+        </div>
        );
       })()}
      </div>

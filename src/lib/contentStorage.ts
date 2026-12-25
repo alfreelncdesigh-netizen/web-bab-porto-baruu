@@ -583,8 +583,6 @@ export function cleanSettings(settings: Partial<SiteSettings>): Partial<SiteSett
   if (cleaned.heroBackgroundBanner !== undefined) {
     const rawBgBanner = typeof cleaned.heroBackgroundBanner === 'string' ? cleaned.heroBackgroundBanner.trim() : '';
     cleaned.heroBackgroundBanner = rawBgBanner ? sanitizeMediaUrl(rawBgBanner) : '';
-  } else {
-    cleaned.heroBackgroundBanner = '';
   }
 
   if (cleaned.promoWidgetImage) {
@@ -628,11 +626,8 @@ export function cleanSettings(settings: Partial<SiteSettings>): Partial<SiteSett
           }
         }
         seenBannerIds.add(bannerId);
-        return { ...b, id: bannerId, image: img || '/images/banner_promo_bca_1788696791480.jpg' };
+        return { ...b, id: bannerId, image: img };
       });
-    if (cleaned.heroBanners.length === 0) {
-      cleaned.heroBanners = defaultSettings.heroBanners || [];
-    }
   } else if (cleaned.heroBanners === undefined) {
     cleaned.heroBanners = defaultSettings.heroBanners || [];
   }
@@ -1143,7 +1138,7 @@ export async function fetchProjectsFromBlob(options?: { includeArchived?: boolea
 export async function saveProjectToBlob(
   project: Project,
   options?: { baseUpdatedAt?: number }
-): Promise<{ item: Project; items: Project[] }> {
+): Promise<{ item: Project; items: Project[]; persistedToCloud?: boolean; firestoreSynced?: boolean }> {
   assertNoBase64Payload(project, 'portfolio');
   const res = await fetch('/api/portfolio', {
     method: 'POST',
@@ -1159,9 +1154,14 @@ export async function saveProjectToBlob(
         : {}),
     }),
   });
-  const data = await parseApiJson<{ item: Project; items?: Project[] }>(
+  const data = await parseApiJson<{
+    item: Project;
+    items?: Project[];
+    persistedToCloud?: boolean;
+    firestoreSynced?: boolean;
+  }>(
     res,
-    'Gagal menyimpan karya ke Vercel Blob'
+    'Gagal menyimpan karya ke backend'
   );
   setContentBlobError('projects', null);
   const sorted = sortProjectsByRecency(cleanProjects(Array.isArray(data?.items) ? data.items : [data.item]));
@@ -1172,7 +1172,12 @@ export async function saveProjectToBlob(
       fn(sorted);
     } catch {}
   });
-  return { item: data.item, items: sorted };
+  return {
+    item: data.item,
+    items: sorted,
+    persistedToCloud: data.persistedToCloud,
+    firestoreSynced: data.firestoreSynced,
+  };
 }
 
 export async function patchProjectInBlob(payload: {
