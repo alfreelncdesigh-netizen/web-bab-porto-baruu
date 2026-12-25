@@ -19,15 +19,20 @@ import {
   Download,
   ExternalLink,
   History,
+  Home,
   LayoutGrid,
   Loader2,
+  LogOut,
   Maximize2,
   Minimize2,
   Pause,
   Pencil,
   Play,
+  Plus,
   RotateCcw,
   RotateCw,
+  Search,
+  Settings,
   Trash2,
   Volume2,
   VolumeX,
@@ -51,11 +56,18 @@ import {
 } from '../../lib/secretVault';
 import { VaultFeedCard } from './VaultFeedCard';
 
+export type ViewerNavTab = 'home' | 'search' | 'trash' | 'settings';
+
 interface VaultMediaViewerProps {
   item: SecretVaultItem;
   initialSlideIndex?: number;
   allItems?: SecretVaultItem[];
   onSelectItem?: (item: SecretVaultItem, slideIndex: number) => void;
+  activeTab?: ViewerNavTab;
+  trashCount?: number;
+  onNavigateTab?: (tab: ViewerNavTab) => void;
+  onAddLink?: () => void;
+  onLogout?: () => void;
   canModify: boolean;
   isMuted: boolean;
   copiedId: string | null;
@@ -172,10 +184,11 @@ function ViewerVideoSlide({
   const scheduleHideControls = useCallback(() => {
     clearHideControlsTimer();
     hideControlsTimerRef.current = window.setTimeout(() => {
-      if (!isSeekingRef.current) {
+      const vid = videoRef.current;
+      if (!isSeekingRef.current && vid && !vid.paused && !vid.ended) {
         setControlsVisible(false);
       }
-    }, 1000);
+    }, 2200);
   }, [clearHideControlsTimer]);
 
   const revealControls = useCallback(() => {
@@ -421,6 +434,9 @@ function ViewerVideoSlide({
   return (
     <div
       ref={stageRef}
+      onMouseEnter={revealControls}
+      onMouseMove={revealControls}
+      onPointerMove={revealControls}
       onClick={(e) => {
         e.stopPropagation();
         handleStageTap();
@@ -489,17 +505,26 @@ function ViewerVideoSlide({
             syncBuffered(e.currentTarget);
           }}
           onProgress={(e) => syncBuffered(e.currentTarget)}
-          onPlay={() => setIsPlaying(true)}
-          onPause={() => setIsPlaying(false)}
+          onPlay={() => {
+            setIsPlaying(true);
+            scheduleHideControls();
+          }}
+          onPause={() => {
+            setIsPlaying(false);
+            clearHideControlsTimer();
+            setControlsVisible(true);
+          }}
           onWaiting={() => setIsBuffering(true)}
           onPlaying={() => {
             setReady(true);
             setIsBuffering(false);
             setIsPlaying(true);
+            scheduleHideControls();
           }}
           onSeeked={(e) => {
             setIsBuffering(false);
             setCurrentTime(e.currentTarget.currentTime);
+            revealControls();
           }}
           onError={handleVideoError}
           className={`max-h-full max-w-full w-auto h-auto object-contain rounded-lg cursor-pointer transition-opacity duration-150 ${
@@ -508,12 +533,12 @@ function ViewerVideoSlide({
         />
       </div>
 
-      {/* Slightly Elevated Transparent Video Navigation Controls (auto-hide after 1s inactivity) */}
+      {/* Slightly Elevated Transparent Video Navigation Controls (always shown on cursor move / click / pause) */}
       <div
         className={`absolute inset-x-0 bottom-5 sm:bottom-7 z-30 w-full max-w-2xl mx-auto px-4 sm:px-5 select-none transition-opacity duration-200 ${
-          controlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+          controlsVisible || !isPlaying ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
-        aria-hidden={!controlsVisible}
+        aria-hidden={!(controlsVisible || !isPlaying)}
         onTouchStart={stopGesturePropagation}
         onTouchMove={stopGesturePropagation}
         onTouchEnd={stopGesturePropagation}
@@ -745,6 +770,11 @@ export function VaultMediaViewer({
   initialSlideIndex = 0,
   allItems,
   onSelectItem,
+  activeTab,
+  trashCount = 0,
+  onNavigateTab,
+  onAddLink,
+  onLogout,
   canModify,
   isMuted,
   copiedId,
@@ -1142,12 +1172,12 @@ export function VaultMediaViewer({
       aria-modal="true"
       aria-label={displayCaption || displayAccount || 'Penampil media'}
     >
-      {/* Left Column: Opened Media (portrait stays cleanly on the left; landscape takes wider space) */}
+      {/* Left Column: Opened Media (portrait stays compact on the left; landscape takes wider space) */}
       <div
         className={`relative flex flex-col justify-between min-h-0 min-w-0 flex-1 ${
           hasSidebar && !isExpanded
             ? isPortrait
-              ? 'lg:flex-none lg:w-[44%] xl:w-[40%] lg:border-r lg:border-white/[0.1]'
+              ? 'lg:flex-none lg:w-[39%] xl:w-[35%] lg:border-r lg:border-white/[0.1]'
               : 'lg:flex-1 lg:border-r lg:border-white/[0.1]'
             : 'w-full'
         }`}
@@ -1454,25 +1484,90 @@ export function VaultMediaViewer({
         )}
       </div>
 
-      {/* Right Sidebar (Desktop): All other contents in smaller original-ratio masonry grid with categories */}
+      {/* Right Sidebar (Desktop): Top nav beside 'Konten Lainnya' + smaller original-ratio masonry grid */}
       {hasSidebar && !isExpanded && (
         <aside
           aria-label="Konten lainnya"
           className={`hidden lg:flex flex-col min-h-0 min-w-0 bg-zinc-950 ${
-            isPortrait ? 'flex-1' : 'w-[380px] xl:w-[440px] shrink-0'
+            isPortrait ? 'flex-1' : 'w-[410px] xl:w-[480px] shrink-0'
           }`}
         >
-          <div className="shrink-0 px-4 pt-3.5 pb-2.5 border-b border-white/[0.08] space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <h2 className="text-[13px] font-bold text-white truncate">Konten Lainnya</h2>
-                <p className="text-[11px] text-zinc-500 tabular-nums">
-                  {filteredOtherItems.length} dari {otherItems.length} item · rasio asli
+          <div className="shrink-0 px-3.5 pt-2.5 pb-2.5 border-b border-white/[0.08] space-y-2">
+            {/* Row 1: "Konten Lainnya" on left, navigation bar slightly toward center */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <div className="shrink-0 min-w-0">
+                <h2 className="text-[13px] font-bold text-white leading-tight">Konten Lainnya</h2>
+                <p className="text-[10.5px] text-zinc-500 tabular-nums leading-tight">
+                  {filteredOtherItems.length}/{otherItems.length} item · rasio asli
                 </p>
               </div>
-              <span className="shrink-0 rounded-full border border-white/[0.12] bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-medium text-zinc-300">
-                {isPortrait ? 'Potrait di kiri' : 'Rasio asli'}
-              </span>
+
+              {(onNavigateTab || onAddLink || onLogout) && (
+                <nav
+                  aria-label="Navigasi Secret Lock"
+                  className="flex-1 flex items-center justify-center flex-wrap gap-1 min-w-0"
+                >
+                  {onNavigateTab &&
+                    (
+                      [
+                        { id: 'home' as const, label: 'Beranda', Icon: Home },
+                        { id: 'search' as const, label: 'Cari', Icon: Search },
+                        { id: 'trash' as const, label: 'Sampah', Icon: Trash2 },
+                        { id: 'settings' as const, label: 'Pengaturan', Icon: Settings },
+                      ] as const
+                    ).map(({ id, label, Icon }) => {
+                      const active = activeTab === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => onNavigateTab(id)}
+                          title={label}
+                          aria-label={label}
+                          className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1 text-[11px] font-medium border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-white text-zinc-950 border-transparent'
+                              : 'bg-white/[0.04] hover:bg-white/[0.12] text-zinc-200 border-white/[0.1]'
+                          }`}
+                        >
+                          <Icon size={13} />
+                          <span className="hidden xl:inline">{label}</span>
+                          {id === 'trash' && trashCount > 0 && (
+                            <span className="text-[9px] font-bold px-1 rounded-full bg-rose-500/20 text-rose-300 tabular-nums">
+                              {trashCount}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+
+                  {onAddLink && canModify && (
+                    <button
+                      type="button"
+                      onClick={onAddLink}
+                      title="Tambahkan Link"
+                      aria-label="Tambahkan Link"
+                      className="h-8 px-2.5 rounded-lg bg-[#1d9bf0] hover:bg-[#1a8cd8] text-white inline-flex items-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer"
+                    >
+                      <Plus size={13} strokeWidth={2.4} />
+                      <span className="hidden xl:inline">Tambah Link</span>
+                    </button>
+                  )}
+
+                  {onLogout && (
+                    <button
+                      type="button"
+                      onClick={onLogout}
+                      title="Keluar"
+                      aria-label="Keluar"
+                      className="h-8 px-2.5 rounded-lg border border-white/[0.12] hover:bg-rose-500/15 hover:border-rose-500/35 text-zinc-300 hover:text-rose-200 inline-flex items-center gap-1 text-[11px] font-medium transition-colors cursor-pointer"
+                    >
+                      <LogOut size={13} />
+                      <span className="hidden xl:inline">Keluar</span>
+                    </button>
+                  )}
+                </nav>
+              )}
             </div>
 
             {sidebarCategories.length > 0 && (
@@ -1480,7 +1575,7 @@ export function VaultMediaViewer({
                 <button
                   type="button"
                   onClick={() => setSidebarCategory('all')}
-                  className={`shrink-0 rounded-full px-2.5 py-1 text-[10.5px] font-semibold border transition-colors cursor-pointer ${
+                  className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold border transition-colors cursor-pointer ${
                     sidebarCategory === 'all'
                       ? 'bg-white text-zinc-950 border-transparent'
                       : 'bg-white/[0.04] text-zinc-300 border-white/[0.12] hover:border-white/[0.28]'
@@ -1495,7 +1590,7 @@ export function VaultMediaViewer({
                       key={cat.name}
                       type="button"
                       onClick={() => setSidebarCategory(active ? 'all' : cat.name)}
-                      className={`shrink-0 rounded-full px-2.5 py-1 text-[10.5px] font-semibold border transition-colors cursor-pointer ${
+                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold border transition-colors cursor-pointer ${
                         active
                           ? 'bg-[#1d9bf0] text-white border-transparent'
                           : 'bg-white/[0.04] text-zinc-300 border-white/[0.12] hover:border-white/[0.28]'
@@ -1509,7 +1604,7 @@ export function VaultMediaViewer({
             )}
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3.5">
+          <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
             {filteredOtherItems.length === 0 ? (
               <p className="py-12 text-center text-xs text-zinc-500">
                 Tidak ada konten lain di kategori ini.
@@ -1518,8 +1613,8 @@ export function VaultMediaViewer({
               <div
                 className={
                   isPortrait
-                    ? 'columns-2 xl:columns-3 gap-3'
-                    : 'columns-2 gap-3'
+                    ? 'columns-2 sm:columns-3 lg:columns-3 xl:columns-4 gap-2.5'
+                    : 'columns-2 xl:columns-3 gap-2.5'
                 }
               >
                 {filteredOtherItems.map((other) => (
@@ -1528,6 +1623,7 @@ export function VaultMediaViewer({
                     item={other}
                     preserveOriginalRatio
                     compact
+                    size="xs"
                     onOpen={(target, sIdx) => onSelectItem?.(target, sIdx)}
                     onCategoryClick={(cat) =>
                       setSidebarCategory((prev) => (prev === cat ? 'all' : cat))
@@ -1540,7 +1636,7 @@ export function VaultMediaViewer({
         </aside>
       )}
 
-      {/* Mobile Drawer: All other contents in original aspect ratio */}
+      {/* Mobile Drawer: All other contents in original aspect ratio + quick nav */}
       {hasSidebar && !isExpanded && showMobileOthers && (
         <div
           className="lg:hidden fixed inset-0 z-40 bg-black/85 flex flex-col justify-end"
@@ -1548,13 +1644,13 @@ export function VaultMediaViewer({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-h-[82dvh] bg-zinc-950 border-t border-white/[0.14] rounded-t-2xl flex flex-col overflow-hidden"
+            className="w-full max-h-[85dvh] bg-zinc-950 border-t border-white/[0.14] rounded-t-2xl flex flex-col overflow-hidden"
           >
-            <div className="shrink-0 px-4 py-3 border-b border-white/[0.08] space-y-2.5">
-              <div className="flex items-center justify-between">
+            <div className="shrink-0 px-3.5 py-2.5 border-b border-white/[0.08] space-y-2">
+              <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-[14px] font-bold text-white">Konten Lainnya</h2>
-                  <p className="text-[11px] text-zinc-500 tabular-nums">
+                  <h2 className="text-[13.5px] font-bold text-white leading-tight">Konten Lainnya</h2>
+                  <p className="text-[10.5px] text-zinc-500 tabular-nums">
                     {filteredOtherItems.length} item · rasio asli
                   </p>
                 </div>
@@ -1567,12 +1663,70 @@ export function VaultMediaViewer({
                   <X size={18} />
                 </button>
               </div>
+
+              {(onNavigateTab || onAddLink || onLogout) && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  {onNavigateTab &&
+                    (
+                      [
+                        { id: 'home' as const, label: 'Beranda', Icon: Home },
+                        { id: 'search' as const, label: 'Cari', Icon: Search },
+                        { id: 'trash' as const, label: 'Sampah', Icon: Trash2 },
+                        { id: 'settings' as const, label: 'Pengaturan', Icon: Settings },
+                      ] as const
+                    ).map(({ id, label, Icon }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => {
+                          setShowMobileOthers(false);
+                          onNavigateTab(id);
+                        }}
+                        className={`shrink-0 h-8 px-2.5 rounded-lg inline-flex items-center gap-1 text-[11px] font-medium border cursor-pointer ${
+                          activeTab === id
+                            ? 'bg-white text-zinc-950 border-transparent'
+                            : 'bg-white/[0.05] text-zinc-200 border-white/[0.12]'
+                        }`}
+                      >
+                        <Icon size={12.5} />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  {onAddLink && canModify && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileOthers(false);
+                        onAddLink();
+                      }}
+                      className="shrink-0 h-8 px-2.5 rounded-lg bg-[#1d9bf0] text-white inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer"
+                    >
+                      <Plus size={12.5} />
+                      <span>Tambah</span>
+                    </button>
+                  )}
+                  {onLogout && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileOthers(false);
+                        onLogout();
+                      }}
+                      className="shrink-0 h-8 px-2.5 rounded-lg border border-white/[0.14] text-rose-300 inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer"
+                    >
+                      <LogOut size={12.5} />
+                      <span>Keluar</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
               {sidebarCategories.length > 0 && (
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   <button
                     type="button"
                     onClick={() => setSidebarCategory('all')}
-                    className={`shrink-0 rounded-full px-2.5 py-1 text-[10.5px] font-semibold border transition-colors cursor-pointer ${
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold border transition-colors cursor-pointer ${
                       sidebarCategory === 'all'
                         ? 'bg-white text-zinc-950 border-transparent'
                         : 'bg-white/[0.04] text-zinc-300 border-white/[0.12]'
@@ -1587,7 +1741,7 @@ export function VaultMediaViewer({
                         key={cat.name}
                         type="button"
                         onClick={() => setSidebarCategory(active ? 'all' : cat.name)}
-                        className={`shrink-0 rounded-full px-2.5 py-1 text-[10.5px] font-semibold border transition-colors cursor-pointer ${
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold border transition-colors cursor-pointer ${
                           active
                             ? 'bg-[#1d9bf0] text-white border-transparent'
                             : 'bg-white/[0.04] text-zinc-300 border-white/[0.12]'
@@ -1601,14 +1755,15 @@ export function VaultMediaViewer({
               )}
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
-              <div className="columns-2 gap-3">
+            <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+              <div className="columns-2 sm:columns-3 gap-2.5">
                 {filteredOtherItems.map((other) => (
                   <VaultFeedCard
                     key={other.id}
                     item={other}
                     preserveOriginalRatio
                     compact
+                    size="xs"
                     onOpen={(target, sIdx) => {
                       setShowMobileOthers(false);
                       onSelectItem?.(target, sIdx);

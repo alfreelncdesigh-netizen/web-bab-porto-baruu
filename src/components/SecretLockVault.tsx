@@ -2417,86 +2417,33 @@ export default function SecretLockVault({
       onScroll={handleScroll}
       className="fixed inset-0 z-[200000] bg-white dark:bg-[#0A0A0C] text-zinc-950 dark:text-white overflow-y-auto overflow-x-clip overscroll-contain touch-pan-y font-sans"
     >
-      <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-8 md:px-10 lg:px-14 xl:px-18 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(4rem,env(safe-area-inset-bottom))] min-h-full">
-        {/* Inline Header matching Video menu */}
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-zinc-200/70 dark:border-zinc-800/70">
-          <div className="flex items-baseline gap-2.5 min-w-0">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-zinc-950 dark:text-white truncate">
-              Secret Lock
-            </h1>
-            {items.length > 0 && (
-              <span className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
-                · {items.length}
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Inline tab toggle: Beranda / Cari / Sampah / Pengaturan */}
-            <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-100/90 dark:bg-[#141414] border border-zinc-200/70 dark:border-zinc-800">
-              {(
-                [
-                  { id: 'home' as const, label: 'Beranda', Icon: Home },
-                  { id: 'search' as const, label: 'Cari', Icon: Search },
-                  { id: 'trash' as const, label: 'Sampah', Icon: Trash2 },
-                  { id: 'settings' as const, label: 'Pengaturan', Icon: Settings },
-                ] as const
-              ).map(({ id, label, Icon }) => {
-                const active = activeTab === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => {
-                      setActiveTab(id);
-                      if (id === 'home' && activeTab === 'home') {
-                        scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-                      }
-                    }}
-                    aria-label={label}
-                    aria-pressed={active}
-                    className={`min-h-[38px] px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white'
-                        : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
-                    }`}
-                  >
-                    <Icon size={15} />
-                    <span className="hidden sm:inline">{label}</span>
-                    {id === 'trash' && trashItems.length > 0 && (
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-500/15 text-rose-500 tabular-nums">
-                        {trashItems.length}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+      <div className="flex min-h-full w-full">
+        {/* Left Main Content Area (maximized width, aligned to the left) */}
+        <div className="flex-1 min-w-0 px-3 sm:px-5 pt-[max(0.9rem,env(safe-area-inset-top))] pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-10">
+          {/* Compact Left-Aligned Header */}
+          <div className="flex items-center justify-between gap-3 pb-3 border-b border-zinc-200/70 dark:border-zinc-800/70">
+            <div className="flex items-baseline gap-2 min-w-0">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-950 dark:text-white truncate">
+                Secret Lock
+              </h1>
+              {items.length > 0 && (
+                <span className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+                  · {items.length}
+                </span>
+              )}
             </div>
-
             {canModify && activeTab !== 'settings' && activeTab !== 'trash' && (
               <button
                 type="button"
                 onClick={openAddSheet}
-                aria-label="Tambah media"
-                className="min-h-[42px] px-4 rounded-xl bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors active:scale-95 cursor-pointer"
+                aria-label="Tambahkan Link"
+                className="lg:hidden min-h-[36px] px-3 rounded-xl bg-zinc-950 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 transition-colors active:scale-95 cursor-pointer"
               >
-                <Plus size={16} strokeWidth={2.2} />
-                <span className="hidden sm:inline">Tambah Media</span>
+                <Plus size={14} strokeWidth={2.3} />
+                <span>Tambah</span>
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={() => void handleLogout()}
-              aria-label="Keluar"
-              title="Keluar"
-              className="min-h-[42px] px-3 rounded-xl border border-zinc-200/80 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 text-zinc-700 dark:text-zinc-200 text-xs font-medium inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
-            >
-              <LogOut size={16} />
-              <span className="hidden sm:inline">Keluar</span>
-            </button>
           </div>
-        </div>
 
         {/* Weak-Network Auto-Retry Banner */}
         <AnimatePresence>
@@ -2594,7 +2541,7 @@ export default function SecretLockVault({
 
         {/* Category Filter Chips (matching Video menu) */}
         {activeTab === 'home' && availableCategories.length > 0 && (
-          <div className="flex items-center gap-2 overflow-x-auto py-4 -mx-6 px-6 sm:mx-0 sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex items-center gap-1.5 overflow-x-auto py-3 -mx-3 px-3 sm:mx-0 sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <button
               type="button"
               onClick={() => setCategoryFilter('all')}
@@ -2799,7 +2746,7 @@ export default function SecretLockVault({
                     className={
                       publicMode
                         ? 'grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6'
-                        : 'columns-2 lg:columns-3 gap-3 sm:gap-5'
+                        : 'columns-2 sm:columns-3 lg:columns-4 gap-2.5 sm:gap-3'
                     }
                   >
                     {pagedItems.map((it) => (
@@ -2808,6 +2755,7 @@ export default function SecretLockVault({
                         item={it}
                         embeddedMode
                         preserveOriginalRatio={!publicMode}
+                        size={!publicMode ? 'small' : 'default'}
                         onOpen={handleOpenCard}
                         onCategoryClick={(cat) =>
                           setCategoryFilter((prev) => (prev === cat ? 'all' : cat))
@@ -3099,7 +3047,158 @@ export default function SecretLockVault({
             </div>
           )}
         </main>
+        </div>
+
+        {/* Sticky Right Navigation Rail (Desktop: stays completely fixed while content scrolls) */}
+        <aside
+          aria-label="Navigasi Secret Lock"
+          className="hidden lg:flex lg:flex-col justify-between sticky top-0 h-[100dvh] w-[190px] xl:w-[214px] shrink-0 border-l border-zinc-200/70 dark:border-zinc-800/70 bg-white/95 dark:bg-[#0C0C0F]/95 backdrop-blur-sm px-3 py-5"
+        >
+          <div className="space-y-4">
+            <div className="px-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+                Navigasi
+              </p>
+            </div>
+
+            <nav className="flex flex-col gap-1">
+              {(
+                [
+                  { id: 'home' as const, label: 'Beranda', Icon: Home },
+                  { id: 'search' as const, label: 'Cari', Icon: Search },
+                  { id: 'trash' as const, label: 'Sampah', Icon: Trash2 },
+                  { id: 'settings' as const, label: 'Pengaturan', Icon: Settings },
+                ] as const
+              ).map(({ id, label, Icon }) => {
+                const active = activeTab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(id);
+                      if (id === 'home' && activeTab === 'home') {
+                        scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
+                    }}
+                    aria-label={label}
+                    aria-pressed={active}
+                    className={`w-full min-h-[42px] px-3 rounded-xl flex items-center justify-between gap-2 text-[13px] font-medium transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
+                        : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/[0.06] hover:text-zinc-950 dark:hover:text-white'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2.5 min-w-0">
+                      <Icon size={17} />
+                      <span className="truncate">{label}</span>
+                    </span>
+                    {id === 'trash' && trashItems.length > 0 && (
+                      <span
+                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular-nums ${
+                          active
+                            ? 'bg-white/20 dark:bg-zinc-900/15 text-current'
+                            : 'bg-rose-500/15 text-rose-500'
+                        }`}
+                      >
+                        {trashItems.length}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {canModify && (
+              <button
+                type="button"
+                onClick={openAddSheet}
+                aria-label="Tambahkan Link"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#1d9bf0] hover:bg-[#1a8cd8] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-colors active:scale-[0.98] cursor-pointer"
+              >
+                <Plus size={17} strokeWidth={2.3} />
+                <span>Tambahkan Link</span>
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            aria-label="Keluar"
+            className="w-full min-h-[42px] px-3 rounded-xl border border-zinc-200/80 dark:border-zinc-800 hover:bg-rose-500/10 hover:border-rose-500/35 text-zinc-700 dark:text-zinc-300 hover:text-rose-600 dark:hover:text-rose-300 text-[13px] font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          >
+            <LogOut size={16} />
+            <span>Keluar</span>
+          </button>
+        </aside>
       </div>
+
+      {/* Fixed Bottom Navigation Bar (Mobile & Tablet) */}
+      <nav
+        aria-label="Navigasi mobile Secret Lock"
+        className="lg:hidden fixed inset-x-0 bottom-0 z-[200005] border-t border-zinc-200/80 dark:border-zinc-800/80 bg-white/95 dark:bg-[#0C0C0F]/95 backdrop-blur-md px-1.5 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+      >
+        <div className="flex items-center justify-around gap-0.5">
+          {(
+            [
+              { id: 'home' as const, label: 'Beranda', Icon: Home },
+              { id: 'search' as const, label: 'Cari', Icon: Search },
+              { id: 'trash' as const, label: 'Sampah', Icon: Trash2 },
+              { id: 'settings' as const, label: 'Atur', Icon: Settings },
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(id);
+                  if (id === 'home' && activeTab === 'home') {
+                    scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                  }
+                }}
+                aria-label={label}
+                aria-pressed={active}
+                className={`relative flex-1 min-w-0 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+                  active
+                    ? 'text-zinc-950 dark:text-white bg-zinc-100 dark:bg-white/[0.08]'
+                    : 'text-zinc-500'
+                }`}
+              >
+                <Icon size={17} />
+                <span className="truncate">{label}</span>
+                {id === 'trash' && trashItems.length > 0 && (
+                  <span className="absolute top-0.5 right-2 text-[9px] font-bold px-1 rounded-full bg-rose-500 text-white tabular-nums">
+                    {trashItems.length}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          {canModify && (
+            <button
+              type="button"
+              onClick={openAddSheet}
+              aria-label="Tambahkan Link"
+              className="flex-1 min-w-0 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-[#1d9bf0] cursor-pointer"
+            >
+              <Plus size={18} strokeWidth={2.4} />
+              <span className="truncate">Tambah</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            aria-label="Keluar"
+            className="flex-1 min-w-0 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-rose-500 dark:text-rose-400 cursor-pointer"
+          >
+            <LogOut size={17} />
+            <span className="truncate">Keluar</span>
+          </button>
+        </div>
+      </nav>
 
       {/* Fullscreen X-Style Media Viewer */}
       <AnimatePresence>
@@ -3109,6 +3208,32 @@ export default function SecretLockVault({
             initialSlideIndex={activeSlideIndex}
             allItems={!publicMode ? items : undefined}
             onSelectItem={!publicMode ? handleOpenCard : undefined}
+            activeTab={activeTab}
+            trashCount={trashItems.length}
+            onNavigateTab={
+              !publicMode
+                ? (tab) => {
+                    setActiveItem(null);
+                    setActiveTab(tab);
+                  }
+                : undefined
+            }
+            onAddLink={
+              !publicMode && canModify
+                ? () => {
+                    setActiveItem(null);
+                    openAddSheet();
+                  }
+                : undefined
+            }
+            onLogout={
+              !publicMode
+                ? () => {
+                    setActiveItem(null);
+                    void handleLogout();
+                  }
+                : undefined
+            }
             canModify={canModify}
             isMuted={globalMuted}
             copiedId={copiedId}
