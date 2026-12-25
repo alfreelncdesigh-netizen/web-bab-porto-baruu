@@ -2484,6 +2484,7 @@ app.post('/api/blob-upload', (req: Request, res: Response): void => {
 app.get(['/api/health', '/health', '/healthz', '/_health'], (_req: Request, res: Response): void => {
   res.status(200).json({
     status: 'ok',
+    version: '4.5.23',
     timestamp: new Date().toISOString(),
     blobStoreId: getBlobStoreId(),
     blobConnected: Boolean(getOptionalBlobToken()),

@@ -7,8 +7,9 @@
 // - Never caches dynamic /api/* JSON payloads or Firestore requests so data stays live.
 // ============================================================================
 
-const STATIC_CACHE_NAME = 'portfolio-static-v12';
-const SHELL_CACHE_NAME = 'portfolio-shell-v12';
+const APP_VERSION = '4.5.23';
+const STATIC_CACHE_NAME = `portfolio-static-v${APP_VERSION}`;
+const SHELL_CACHE_NAME = `portfolio-shell-v${APP_VERSION}`;
 const IMAGE_CACHE_NAME = 'portfolio-images-v1';
 const FONT_CACHE_NAME = 'portfolio-fonts-v8';
 

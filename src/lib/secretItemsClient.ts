@@ -12,7 +12,9 @@ import {
 } from 'firebase/firestore';
 import {
   GoogleAuthProvider,
+  browserLocalPersistence,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
   signOut,
   type User,
@@ -40,6 +42,9 @@ const FIRESTORE_PROJECT_ID = firebaseConfig.projectId || 'portofolio-albianfreel
 
 const GOOGLE_SIGNIN_TIMEOUT_MS = 25000;
 const AUTH_STATE_READY_TIMEOUT_MS = 3500;
+const FIRESTORE_LOAD_TIMEOUT_MS = 10000;
+const FIRESTORE_WRITE_TIMEOUT_MS = 12000;
+const ALLOWED_ENVELOPE_KEYS = new Set(['encV', 'iv', 'tag', 'ct', 'createdAt', 'updatedAt']);
 
 let inFlightGoogleSignIn: Promise<
   { ok: true; email: string } | { ok: false; error: string }
@@ -160,6 +165,9 @@ export async function signInSecretLockGoogleAdmin(): Promise<
     const hostname = getCurrentHostname();
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
+      await setPersistence(auth, browserLocalPersistence).catch((err) => {
+        console.warn('[SecretLock Auth] setPersistence notice:', err?.code || err?.message || err);
+      });
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
 
@@ -280,7 +288,9 @@ export function classifySecretFirestoreError(err: unknown): SecretFirestoreError
     return {
       code: 'FIRESTORE_PERMISSION_DENIED',
       message:
-        'Akses Firestore ditolak untuk akun ini. Pastikan aturan firestore.rules terbaru sudah aktif dan Anda masuk dengan email admin terdaftar.',
+        `Akses Firestore ditolak (${code || 'permission-denied'}). ` +
+        `Pastikan aturan firestore.rules terbaru sudah aktif di proyek "${FIRESTORE_PROJECT_ID}" dan Anda masuk dengan email admin terdaftar.` +
+        (msg ? ` Detail: ${msg}` : ''),
     };
   }
 
@@ -292,6 +302,22 @@ export function classifySecretFirestoreError(err: unknown): SecretFirestoreError
     };
   }
 
+  if (code === 'failed-precondition') {
+    return {
+      code: 'FIRESTORE_ERROR',
+      message:
+        `Gagal memuat (failed-precondition — indeks Firestore mungkin belum dibuat atau query membutuhkan indeks): ${msg}`,
+    };
+  }
+
+  if (code === 'deadline-exceeded' || lower.includes('timeout')) {
+    return {
+      code: 'FIRESTORE_ERROR',
+      message:
+        `Gagal memuat: batas waktu 10 detik terlampaui saat menghubungi Firestore (${FIRESTORE_PROJECT_ID} / ${FIRESTORE_DATABASE_ID}). Periksa koneksi dan pastikan database "${FIRESTORE_DATABASE_ID}" aktif.`,
+    };
+  }
+
   if (
     code === 'not-found' ||
     (lower.includes('database') && lower.includes('does not exist'))
@@ -299,15 +325,81 @@ export function classifySecretFirestoreError(err: unknown): SecretFirestoreError
     return {
       code: 'FIRESTORE_ERROR',
       message:
-        `Database Firestore "${FIRESTORE_DATABASE_ID}" belum dibuat di proyek "${FIRESTORE_PROJECT_ID}". ` +
-        `Buka Firebase Console → Build → Firestore Database → Create database, lalu terbitkan firestore.rules.`,
+        `Database Firestore "${FIRESTORE_DATABASE_ID}" belum dibuat di proyek "${FIRESTORE_PROJECT_ID}" (${code || 'not-found'}). ` +
+        `Buka Firebase Console → Build → Firestore Database → Create database, lalu terbitkan firestore.rules.` +
+        (msg ? ` Detail: ${msg}` : ''),
+    };
+  }
+
+  if (code === 'unavailable') {
+    return {
+      code: 'FIRESTORE_ERROR',
+      message:
+        `Layanan Firestore sedang tidak terjangkau (${code}). Periksa koneksi internet lalu coba lagi.`,
+    };
+  }
+
+  if (code === 'invalid-argument') {
+    return {
+      code: 'FIRESTORE_ERROR',
+      message:
+        msg || `Data item tidak valid untuk disimpan ke Firestore (${code}).`,
     };
   }
 
   return {
     code: 'FIRESTORE_ERROR',
-    message: msg || 'Gagal mengakses Cloud Firestore.',
+    message: `${code ? `[${code}] ` : ''}${msg || 'Gagal mengakses Cloud Firestore.'}`,
   };
+}
+
+function assertValidEncryptedEnvelope(docData: EncryptedSecretItemDoc): void {
+  if (!docData || typeof docData !== 'object') {
+    const err = new Error('Format amplop terenkripsi Secret Lock tidak valid.');
+    (err as any).code = 'invalid-argument';
+    throw err;
+  }
+  const keys = Object.keys(docData);
+  const invalidKey = keys.find((k) => !ALLOWED_ENVELOPE_KEYS.has(k));
+  if (invalidKey || keys.length !== ALLOWED_ENVELOPE_KEYS.size) {
+    const err = new Error('Skema dokumen terenkripsi Secret Lock tidak sesuai dengan firestore.rules.');
+    (err as any).code = 'invalid-argument';
+    throw err;
+  }
+  if (docData.encV !== 1 && docData.encV !== 2) {
+    const err = new Error('Versi enkripsi item Secret Lock tidak dikenali.');
+    (err as any).code = 'invalid-argument';
+    throw err;
+  }
+  if (typeof docData.iv !== 'string' || docData.iv.length < 12 || docData.iv.length > 200) {
+    const err = new Error('IV enkripsi item Secret Lock tidak valid.');
+    (err as any).code = 'invalid-argument';
+    throw err;
+  }
+  if (typeof docData.tag !== 'string' || docData.tag.length < 16 || docData.tag.length > 200) {
+    const err = new Error('Tag autentikasi enkripsi item Secret Lock tidak valid.');
+    (err as any).code = 'invalid-argument';
+    throw err;
+  }
+  if (typeof docData.ct !== 'string' || docData.ct.length < 1 || docData.ct.length > 950000) {
+    const err = new Error(
+      'Ukuran data terenkripsi item terlalu besar (melebihi batas 950 KB Firestore). Kurangi ukuran gambar inline atau teks.'
+    );
+    (err as any).code = 'invalid-argument';
+    throw err;
+  }
+  if (
+    typeof docData.createdAt !== 'string' ||
+    docData.createdAt.length < 1 ||
+    docData.createdAt.length > 64 ||
+    typeof docData.updatedAt !== 'string' ||
+    docData.updatedAt.length < 1 ||
+    docData.updatedAt.length > 64
+  ) {
+    const err = new Error('Timestamp item Secret Lock tidak valid.');
+    (err as any).code = 'invalid-argument';
+    throw err;
+  }
 }
 
 function buildAuthRequiredError(): Error {
@@ -318,10 +410,33 @@ function buildAuthRequiredError(): Error {
   return err;
 }
 
+function withFirestoreTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`Batas waktu ${Math.round(timeoutMs / 1000)} detik terlampaui saat ${label}.`);
+      (err as any).code = 'deadline-exceeded';
+      reject(err);
+    }, timeoutMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 export async function listRawSecretItemDocsFromClient(
   maxItems = 500
 ): Promise<RawSecretItemDoc[]> {
   const currentUser = await waitForSecretLockAuthReady();
+  console.log('[SecretLock Firestore] Auth status before query:', {
+    projectId: FIRESTORE_PROJECT_ID,
+    databaseId: FIRESTORE_DATABASE_ID,
+    signedIn: Boolean(currentUser),
+    email: currentUser?.email || null,
+    emailVerified: Boolean(currentUser?.emailVerified),
+    isMasterAdmin: isVerifiedMasterAdminUser(currentUser),
+  });
+
   if (!isVerifiedMasterAdminUser(currentUser)) {
     throw buildAuthRequiredError();
   }
@@ -331,17 +446,35 @@ export async function listRawSecretItemDocsFromClient(
   let snap;
   try {
     try {
-      snap = await getDocs(query(colRef, orderBy('createdAt', 'desc'), limit(limitNum)));
+      snap = await withFirestoreTimeout(
+        getDocs(query(colRef, orderBy('createdAt', 'desc'), limit(limitNum))),
+        FIRESTORE_LOAD_TIMEOUT_MS,
+        'membaca secret_items'
+      );
     } catch (indexErr: any) {
       const code = String(indexErr?.code || '').toLowerCase();
       const msg = String(indexErr?.message || indexErr || '').toLowerCase();
       if (code === 'failed-precondition' || msg.includes('index')) {
-        snap = await getDocs(query(colRef, limit(limitNum)));
+        console.log('[SecretLock Firestore] orderBy index unavailable, falling back to plain query:', {
+          code,
+          message: indexErr?.message || String(indexErr),
+        });
+        snap = await withFirestoreTimeout(
+          getDocs(query(colRef, limit(limitNum))),
+          FIRESTORE_LOAD_TIMEOUT_MS,
+          'membaca secret_items (fallback tanpa orderBy)'
+        );
       } else {
         throw indexErr;
       }
     }
-  } catch (err) {
+  } catch (err: any) {
+    console.log('[SecretLock Firestore] Query error:', {
+      code: err?.code || 'unknown',
+      message: err?.message || String(err),
+      projectId: FIRESTORE_PROJECT_ID,
+      databaseId: FIRESTORE_DATABASE_ID,
+    });
     logFirestoreError(err, OperationType.LIST, SECRET_ITEMS_COLLECTION);
     throw err;
   }
@@ -353,6 +486,7 @@ export async function listRawSecretItemDocsFromClient(
       data: docSnap.data() as Record<string, any>,
     });
   });
+  console.log('[SecretLock Firestore] Docs read count:', out.length);
   return out;
 }
 
@@ -365,14 +499,25 @@ export async function writeEncryptedSecretItemDocToClient(
     (err as any).code = 'invalid-argument';
     throw err;
   }
-  if (!isVerifiedMasterAdminUser(auth.currentUser)) {
+  assertValidEncryptedEnvelope(docData);
+  const currentUser = await waitForSecretLockAuthReady();
+  if (!isVerifiedMasterAdminUser(currentUser)) {
     throw buildAuthRequiredError();
   }
 
   const path = `${SECRET_ITEMS_COLLECTION}/${id}`;
   try {
-    await setDoc(doc(db, SECRET_ITEMS_COLLECTION, id), docData, { merge: false });
+    await withFirestoreTimeout(
+      setDoc(doc(db, SECRET_ITEMS_COLLECTION, id), docData, { merge: false }),
+      FIRESTORE_WRITE_TIMEOUT_MS,
+      'menyimpan item ke secret_items'
+    );
   } catch (err) {
+    console.log('[SecretLock Firestore] Write error:', {
+      path,
+      code: (err as any)?.code || 'unknown',
+      message: (err as any)?.message || String(err),
+    });
     logFirestoreError(err, OperationType.WRITE, path);
     throw err;
   }
@@ -382,11 +527,20 @@ export async function batchWriteEncryptedSecretItemDocsToClient(
   entries: Array<{ id: string; doc: EncryptedSecretItemDoc }>
 ): Promise<number> {
   if (entries.length === 0) return 0;
-  if (!isVerifiedMasterAdminUser(auth.currentUser)) {
+  const currentUser = await waitForSecretLockAuthReady();
+  if (!isVerifiedMasterAdminUser(currentUser)) {
     throw buildAuthRequiredError();
   }
 
-  const validEntries = entries.filter((e) => isValidSecretDocId(e.id));
+  const validEntries = entries.filter((e) => {
+    if (!isValidSecretDocId(e.id)) return false;
+    try {
+      assertValidEncryptedEnvelope(e.doc);
+      return true;
+    } catch {
+      return false;
+    }
+  });
   let written = 0;
   const BATCH_SIZE = 200;
 
@@ -398,7 +552,11 @@ export async function batchWriteEncryptedSecretItemDocsToClient(
         batch.set(doc(db, SECRET_ITEMS_COLLECTION, entry.id), entry.doc, { merge: false });
         written += 1;
       }
-      await batch.commit();
+      await withFirestoreTimeout(
+        batch.commit(),
+        FIRESTORE_WRITE_TIMEOUT_MS,
+        'menyimpan batch secret_items'
+      );
     }
   } catch (err) {
     logFirestoreError(err, OperationType.WRITE, SECRET_ITEMS_COLLECTION);
@@ -413,13 +571,18 @@ export async function deleteSecretItemDocFromClient(id: string): Promise<void> {
     (err as any).code = 'invalid-argument';
     throw err;
   }
-  if (!isVerifiedMasterAdminUser(auth.currentUser)) {
+  const currentUser = await waitForSecretLockAuthReady();
+  if (!isVerifiedMasterAdminUser(currentUser)) {
     throw buildAuthRequiredError();
   }
 
   const path = `${SECRET_ITEMS_COLLECTION}/${id}`;
   try {
-    await deleteDoc(doc(db, SECRET_ITEMS_COLLECTION, id));
+    await withFirestoreTimeout(
+      deleteDoc(doc(db, SECRET_ITEMS_COLLECTION, id)),
+      FIRESTORE_WRITE_TIMEOUT_MS,
+      'menghapus item dari secret_items'
+    );
   } catch (err) {
     logFirestoreError(err, OperationType.DELETE, path);
     throw err;
@@ -427,18 +590,27 @@ export async function deleteSecretItemDocFromClient(id: string): Promise<void> {
 }
 
 export async function clearAllSecretItemDocsFromClient(): Promise<number> {
-  if (!isVerifiedMasterAdminUser(auth.currentUser)) {
+  const currentUser = await waitForSecretLockAuthReady();
+  if (!isVerifiedMasterAdminUser(currentUser)) {
     throw buildAuthRequiredError();
   }
 
   let deleted = 0;
   try {
     while (true) {
-      const snap = await getDocs(query(collection(db, SECRET_ITEMS_COLLECTION), limit(200)));
+      const snap = await withFirestoreTimeout(
+        getDocs(query(collection(db, SECRET_ITEMS_COLLECTION), limit(200))),
+        FIRESTORE_LOAD_TIMEOUT_MS,
+        'membaca secret_items untuk reset'
+      );
       if (snap.empty) break;
       const batch = writeBatch(db);
       snap.docs.forEach((d) => batch.delete(d.ref));
-      await batch.commit();
+      await withFirestoreTimeout(
+        batch.commit(),
+        FIRESTORE_WRITE_TIMEOUT_MS,
+        'menghapus semua secret_items'
+      );
       deleted += snap.size;
       if (snap.size < 200) break;
     }
@@ -450,13 +622,18 @@ export async function clearAllSecretItemDocsFromClient(): Promise<number> {
 }
 
 export async function readBackupCodesDocFromClient(): Promise<StoredBackupCodesDoc | null> {
-  if (!isVerifiedMasterAdminUser(auth.currentUser)) {
+  const currentUser = await waitForSecretLockAuthReady();
+  if (!isVerifiedMasterAdminUser(currentUser)) {
     return null;
   }
 
   const path = `${SECRET_LOCK_META_COLLECTION}/${BACKUP_CODES_DOC_ID}`;
   try {
-    const snap = await getDoc(doc(db, SECRET_LOCK_META_COLLECTION, BACKUP_CODES_DOC_ID));
+    const snap = await withFirestoreTimeout(
+      getDoc(doc(db, SECRET_LOCK_META_COLLECTION, BACKUP_CODES_DOC_ID)),
+      FIRESTORE_LOAD_TIMEOUT_MS,
+      'membaca backup_codes'
+    );
     if (!snap.exists()) return null;
     const data = snap.data() as Record<string, any>;
     if (!data || !Array.isArray(data.codes)) return null;
@@ -481,15 +658,20 @@ export async function readBackupCodesDocFromClient(): Promise<StoredBackupCodesD
 export async function saveBackupCodesDocToClient(
   docData: StoredBackupCodesDoc
 ): Promise<boolean> {
-  if (!isVerifiedMasterAdminUser(auth.currentUser)) {
+  const currentUser = await waitForSecretLockAuthReady();
+  if (!isVerifiedMasterAdminUser(currentUser)) {
     return false;
   }
 
   const path = `${SECRET_LOCK_META_COLLECTION}/${BACKUP_CODES_DOC_ID}`;
   try {
-    await setDoc(doc(db, SECRET_LOCK_META_COLLECTION, BACKUP_CODES_DOC_ID), docData, {
-      merge: false,
-    });
+    await withFirestoreTimeout(
+      setDoc(doc(db, SECRET_LOCK_META_COLLECTION, BACKUP_CODES_DOC_ID), docData, {
+        merge: false,
+      }),
+      FIRESTORE_WRITE_TIMEOUT_MS,
+      'menyimpan backup_codes'
+    );
     return true;
   } catch (err) {
     logFirestoreError(err, OperationType.WRITE, path);

@@ -72,6 +72,7 @@ const VAULT_LINKS_STORAGE_KEY = '__sl_v1_links';
 const VAULT_PENDING_TOTP_KEY = '__sl_v1_pending_totp';
 const VAULT_BACKEND_MIGRATED_KEY = '__sl_v1_backend_migrated';
 const VAULT_LOCAL_DIRTY_KEY = '__sl_v1_local_dirty';
+const VAULT_ENCRYPTED_ITEMS_MIRROR_KEY = '__sl_enc_items_v2';
 const VAULT_BACKEND_MAX_ENVELOPE_BYTES = 650_000;
 const VAULT_MEDIA_CACHE_NAME = 'secret-lock-media-v1';
 const MAX_CACHED_MEDIA_ENTRIES = 120;
@@ -276,6 +277,69 @@ export async function regenerateSecretLockBackupCodes(): Promise<
   }
 }
 
+function readEncryptedItemsMirror(): Record<string, EncryptedSecretItemDoc> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(VAULT_ENCRYPTED_ITEMS_MIRROR_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, EncryptedSecretItemDoc> = {};
+    for (const [id, doc] of Object.entries(parsed)) {
+      if (
+        doc &&
+        typeof doc === 'object' &&
+        ((doc as any).encV === 1 || (doc as any).encV === 2) &&
+        typeof (doc as any).iv === 'string' &&
+        typeof (doc as any).tag === 'string' &&
+        typeof (doc as any).ct === 'string' &&
+        typeof (doc as any).createdAt === 'string' &&
+        typeof (doc as any).updatedAt === 'string'
+      ) {
+        out[id] = doc as EncryptedSecretItemDoc;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeEncryptedItemsMirror(map: Record<string, EncryptedSecretItemDoc>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const keys = Object.keys(map);
+    if (keys.length === 0) {
+      window.localStorage.removeItem(VAULT_ENCRYPTED_ITEMS_MIRROR_KEY);
+      return;
+    }
+    window.localStorage.setItem(VAULT_ENCRYPTED_ITEMS_MIRROR_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore localStorage quota overflow gracefully
+  }
+}
+
+function upsertEncryptedItemMirror(id: string, doc: EncryptedSecretItemDoc): void {
+  const map = readEncryptedItemsMirror();
+  map[id] = doc;
+  writeEncryptedItemsMirror(map);
+}
+
+function removeEncryptedItemMirror(id: string): void {
+  const map = readEncryptedItemsMirror();
+  if (Object.prototype.hasOwnProperty.call(map, id)) {
+    delete map[id];
+    writeEncryptedItemsMirror(map);
+  }
+}
+
+function clearEncryptedItemsMirror(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(VAULT_ENCRYPTED_ITEMS_MIRROR_KEY);
+  } catch {}
+}
+
 export async function fetchSecretItems(): Promise<
   | {
       ok: true;
@@ -283,22 +347,80 @@ export async function fetchSecretItems(): Promise<
       encryptedAtRest?: boolean;
       undecryptableCount?: number;
       expiresAt?: number;
+      syncWarning?: string;
     }
   | { ok: false; status: number; code?: string; error: string }
 > {
-  let rawDocs;
+  const mirrorMap = readEncryptedItemsMirror();
+  let remoteDocs: Array<{ id: string; data: Record<string, any> }> = [];
+  let firestoreError: { status: number; code?: string; message: string } | null = null;
+
   try {
-    rawDocs = await listRawSecretItemDocsFromClient(500);
+    remoteDocs = await listRawSecretItemDocsFromClient(500);
   } catch (err) {
     const info = classifySecretFirestoreError(err);
-    return {
-      ok: false,
-      status: info.code === 'FIRESTORE_AUTH_REQUIRED' ? 401 : info.code === 'FIRESTORE_QUOTA_EXCEEDED' ? 429 : 403,
+    firestoreError = {
+      status:
+        info.code === 'FIRESTORE_AUTH_REQUIRED'
+          ? 401
+          : info.code === 'FIRESTORE_QUOTA_EXCEEDED'
+            ? 429
+            : 403,
       code: info.code,
-      error: info.message,
+      message: info.message,
     };
   }
 
+  // Merge Firestore docs with zero-plaintext AES-256-GCM encrypted local mirror
+  const mergedById = new Map<string, { id: string; data: Record<string, any> }>();
+  const pendingCloudSync: Array<{ id: string; doc: EncryptedSecretItemDoc }> = [];
+
+  for (const r of remoteDocs) {
+    mergedById.set(r.id, r);
+  }
+
+  for (const [localId, localDoc] of Object.entries(mirrorMap)) {
+    const existingRemote = mergedById.get(localId);
+    if (!existingRemote) {
+      mergedById.set(localId, { id: localId, data: localDoc });
+      if (!firestoreError) {
+        pendingCloudSync.push({ id: localId, doc: localDoc });
+      }
+    } else {
+      const localUpdated = String(localDoc.updatedAt || '');
+      const remoteUpdated = String(existingRemote.data?.updatedAt || '');
+      if (localUpdated && (!remoteUpdated || localUpdated > remoteUpdated)) {
+        mergedById.set(localId, { id: localId, data: localDoc });
+        if (!firestoreError) {
+          pendingCloudSync.push({ id: localId, doc: localDoc });
+        }
+      }
+    }
+  }
+
+  const rawDocs = Array.from(mergedById.values());
+
+  // If Firestore failed and there are no encrypted local docs to show, return the real error
+  if (firestoreError && rawDocs.length === 0) {
+    return {
+      ok: false,
+      status: firestoreError.status,
+      code: firestoreError.code,
+      error: firestoreError.message,
+    };
+  }
+
+  if (rawDocs.length === 0) {
+    return {
+      ok: true,
+      items: [],
+      encryptedAtRest: true,
+      undecryptableCount: 0,
+    };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
   try {
     const resp = await fetch('/api/secret-lock/items/decrypt', {
       method: 'POST',
@@ -306,9 +428,15 @@ export async function fetchSecretItems(): Promise<
       headers: SECRET_LOCK_HEADERS,
       body: JSON.stringify({ docs: rawDocs }),
       cache: 'no-store',
+      signal: controller.signal,
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok || !data?.ok) {
+      console.log('[SecretLock Decrypt] Server error:', {
+        status: resp.status,
+        code: data?.code,
+        error: data?.error,
+      });
       return {
         ok: false,
         status: resp.status,
@@ -317,23 +445,90 @@ export async function fetchSecretItems(): Promise<
       };
     }
 
+    // Keep local AES-256-GCM mirror updated with any valid encrypted Firestore docs
+    const nextMirror: Record<string, EncryptedSecretItemDoc> = { ...mirrorMap };
+    for (const r of remoteDocs) {
+      const d = r.data;
+      if (
+        d &&
+        (d.encV === 1 || d.encV === 2) &&
+        typeof d.iv === 'string' &&
+        typeof d.tag === 'string' &&
+        typeof d.ct === 'string' &&
+        typeof d.createdAt === 'string' &&
+        typeof d.updatedAt === 'string'
+      ) {
+        const localEntry = nextMirror[r.id];
+        if (!localEntry || String(d.updatedAt) >= String(localEntry.updatedAt || '')) {
+          nextMirror[r.id] = {
+            encV: d.encV,
+            iv: d.iv,
+            tag: d.tag,
+            ct: d.ct,
+            createdAt: d.createdAt,
+            updatedAt: d.updatedAt,
+          };
+        }
+      }
+    }
+    writeEncryptedItemsMirror(nextMirror);
+
+    // Automatically push any locally-saved encrypted items up to Firestore when healthy
+    if (!firestoreError && pendingCloudSync.length > 0) {
+      void batchWriteEncryptedSecretItemDocsToClient(pendingCloudSync)
+        .then((count) => {
+          if (count > 0) {
+            console.log('[SecretLock Sync] Synced local encrypted items to Firestore:', count);
+          }
+        })
+        .catch(() => {});
+    }
+
     // Transparently upgrade any legacy plaintext / v1 docs to current v2 encrypted envelope via Web SDK
     const reencryptDocs = Array.isArray(data.reencryptDocs)
       ? (data.reencryptDocs as Array<{ id: string; doc: EncryptedSecretItemDoc }>)
       : [];
     if (reencryptDocs.length > 0 && data.encryptedAtRest) {
-      void batchWriteEncryptedSecretItemDocsToClient(reencryptDocs).catch(() => {});
+      for (const entry of reencryptDocs) {
+        upsertEncryptedItemMirror(entry.id, entry.doc);
+      }
+      if (!firestoreError) {
+        void batchWriteEncryptedSecretItemDocsToClient(reencryptDocs).catch(() => {});
+      }
     }
+
+    const decryptedItems = Array.isArray(data.items) ? (data.items as SecretVaultItem[]) : [];
+    console.log('[SecretLock Decrypt] Decrypted items:', {
+      remoteDocs: remoteDocs.length,
+      localMirrorDocs: Object.keys(mirrorMap).length,
+      items: decryptedItems.length,
+      undecryptableCount: data.undecryptableCount || 0,
+      hasFirestoreWarning: Boolean(firestoreError),
+    });
 
     return {
       ok: true,
-      items: Array.isArray(data.items) ? (data.items as SecretVaultItem[]) : [],
+      items: decryptedItems,
       encryptedAtRest: typeof data.encryptedAtRest === 'boolean' ? data.encryptedAtRest : undefined,
       undecryptableCount: typeof data.undecryptableCount === 'number' ? data.undecryptableCount : undefined,
       expiresAt: typeof data.expiresAt === 'number' ? data.expiresAt : undefined,
+      ...(firestoreError
+        ? {
+            syncWarning: `Menampilkan ${decryptedItems.length} link terenkripsi lokal (sinkronisasi Firestore tertunda: ${firestoreError.message})`,
+          }
+        : {}),
     };
-  } catch {
+  } catch (err: any) {
+    console.log('[SecretLock Decrypt] Request error:', {
+      name: err?.name,
+      message: err?.message || String(err),
+    });
+    if (err?.name === 'AbortError') {
+      return { ok: false, status: 504, error: 'Batas waktu 10 detik terlampaui saat mendekripsi data Secret Lock.' };
+    }
     return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server.' };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -495,9 +690,11 @@ export async function restoreLegacyVault(options: {
 }
 
 export async function createSecretItem(item: SecretVaultItem): Promise<
-  | { ok: true; item: SecretVaultItem }
+  | { ok: true; item: SecretVaultItem; localOnly?: boolean; syncWarning?: string }
   | { ok: false; status: number; code?: string; error: string }
 > {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
   try {
     const resp = await fetch('/api/secret-lock/items/encrypt', {
       method: 'POST',
@@ -505,6 +702,7 @@ export async function createSecretItem(item: SecretVaultItem): Promise<
       headers: SECRET_LOCK_HEADERS,
       body: JSON.stringify({ item }),
       cache: 'no-store',
+      signal: controller.signal,
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok || !data?.ok || !data.item || !data.doc) {
@@ -516,30 +714,40 @@ export async function createSecretItem(item: SecretVaultItem): Promise<
       };
     }
     const savedItem = data.item as SecretVaultItem;
+    const encryptedDoc = data.doc as EncryptedSecretItemDoc;
+    // Always keep AES-256-GCM encrypted backup locally (zero plaintext)
+    upsertEncryptedItemMirror(savedItem.id, encryptedDoc);
     try {
-      await writeEncryptedSecretItemDocToClient(
-        savedItem.id,
-        data.doc as EncryptedSecretItemDoc
-      );
+      await writeEncryptedSecretItemDocToClient(savedItem.id, encryptedDoc);
       return { ok: true, item: savedItem };
     } catch (err) {
       const info = classifySecretFirestoreError(err);
+      if (info.code === 'FIRESTORE_AUTH_REQUIRED') {
+        return { ok: false, status: 403, code: info.code, error: info.message };
+      }
       return {
-        ok: false,
-        status: info.code === 'FIRESTORE_QUOTA_EXCEEDED' ? 429 : 403,
-        code: info.code,
-        error: info.message,
+        ok: true,
+        item: savedItem,
+        localOnly: true,
+        syncWarning: `Tersimpan terenkripsi di perangkat ini dan akan disinkronkan ke Firestore saat aktif. (${info.message})`,
       };
     }
-  } catch {
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      return { ok: false, status: 504, error: 'Batas waktu 15 detik terlampaui saat mengenkripsi item.' };
+    }
     return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server.' };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 export async function updateSecretItem(item: SecretVaultItem): Promise<
-  | { ok: true; item: SecretVaultItem }
+  | { ok: true; item: SecretVaultItem; localOnly?: boolean; syncWarning?: string }
   | { ok: false; status: number; code?: string; error: string }
 > {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
   try {
     const resp = await fetch('/api/secret-lock/items/encrypt', {
       method: 'POST',
@@ -547,6 +755,7 @@ export async function updateSecretItem(item: SecretVaultItem): Promise<
       headers: SECRET_LOCK_HEADERS,
       body: JSON.stringify({ id: item.id, item }),
       cache: 'no-store',
+      signal: controller.signal,
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok || !data?.ok || !data.item || !data.doc) {
@@ -558,40 +767,50 @@ export async function updateSecretItem(item: SecretVaultItem): Promise<
       };
     }
     const savedItem = data.item as SecretVaultItem;
+    const encryptedDoc = data.doc as EncryptedSecretItemDoc;
+    upsertEncryptedItemMirror(savedItem.id, encryptedDoc);
     try {
-      await writeEncryptedSecretItemDocToClient(
-        savedItem.id,
-        data.doc as EncryptedSecretItemDoc
-      );
+      await writeEncryptedSecretItemDocToClient(savedItem.id, encryptedDoc);
       return { ok: true, item: savedItem };
     } catch (err) {
       const info = classifySecretFirestoreError(err);
+      if (info.code === 'FIRESTORE_AUTH_REQUIRED') {
+        return { ok: false, status: 403, code: info.code, error: info.message };
+      }
       return {
-        ok: false,
-        status: info.code === 'FIRESTORE_QUOTA_EXCEEDED' ? 429 : 403,
-        code: info.code,
-        error: info.message,
+        ok: true,
+        item: savedItem,
+        localOnly: true,
+        syncWarning: `Perubahan tersimpan terenkripsi di perangkat ini dan akan disinkronkan ke Firestore saat aktif. (${info.message})`,
       };
     }
-  } catch {
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      return { ok: false, status: 504, error: 'Batas waktu 15 detik terlampaui saat mengenkripsi pembaruan item.' };
+    }
     return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server.' };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 export async function deleteSecretItem(id: string): Promise<
-  | { ok: true }
+  | { ok: true; localOnly?: boolean; syncWarning?: string }
   | { ok: false; status: number; code?: string; error: string }
 > {
+  removeEncryptedItemMirror(id);
   try {
     await deleteSecretItemDocFromClient(id);
     return { ok: true };
   } catch (err) {
     const info = classifySecretFirestoreError(err);
+    if (info.code === 'FIRESTORE_AUTH_REQUIRED') {
+      return { ok: false, status: 403, code: info.code, error: info.message };
+    }
     return {
-      ok: false,
-      status: info.code === 'FIRESTORE_QUOTA_EXCEEDED' ? 429 : 403,
-      code: info.code,
-      error: info.message,
+      ok: true,
+      localOnly: true,
+      syncWarning: `Item dihapus secara lokal; penghapusan di Firestore tertunda. (${info.message})`,
     };
   }
 }
@@ -600,6 +819,7 @@ export async function clearAllSecretItems(): Promise<
   | { ok: true; deletedCount: number }
   | { ok: false; status: number; code?: string; error: string }
 > {
+  clearEncryptedItemsMirror();
   try {
     const deletedCount = await clearAllSecretItemDocsFromClient();
     return { ok: true, deletedCount };

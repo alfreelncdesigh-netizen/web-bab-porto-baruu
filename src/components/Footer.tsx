@@ -2,6 +2,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { ArrowUp } from 'lucide-react';
 import BrandLogo from './BrandLogo';
 import { SHOW_CREATIVE_HUB_MENU } from './Header';
+import { APP_VERSION_TAG } from '../lib/appVersion';
 
 export default function Footer() {
   const { t, translateDynamic } = useLanguage();
@@ -226,15 +227,20 @@ export default function Footer() {
 
         {/* Bottom Section: Clean Spacing & Neat Alignment */}
         <div className="pt-6 flex flex-col sm:flex-row justify-between items-center gap-3">
-          <button
-            type="button"
-            onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'admin' } }))}
-            className="text-xs text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white transition-colors font-mono font-medium tracking-wider uppercase text-center sm:text-left cursor-pointer focus:outline-none"
-            title="Masuk ke Mode Admin"
-            aria-label="Masuk ke Mode Admin"
-          >
-            © {currentYear} ALFREELNC. {t('common.rights')}
-          </button>
+          <div className="flex items-center justify-center sm:justify-start gap-2.5">
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'admin' } }))}
+              className="text-xs text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white transition-colors font-mono font-medium tracking-wider uppercase text-center sm:text-left cursor-pointer focus:outline-none"
+              title="Masuk ke Mode Admin"
+              aria-label="Masuk ke Mode Admin"
+            >
+              © {currentYear} ALFREELNC. {t('common.rights')}
+            </button>
+            <span className="text-[11px] font-mono text-zinc-400 dark:text-zinc-500 select-none">
+              {APP_VERSION_TAG}
+            </span>
+          </div>
 
           <div className="flex flex-wrap items-center justify-center sm:justify-end gap-5">
             <a

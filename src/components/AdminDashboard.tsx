@@ -1,4 +1,4 @@
-import { signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from 'firebase/auth';
+import { signInWithPopup, GoogleAuthProvider, onAuthStateChanged } from 'firebase/auth';
 import { auth, db } from '../lib/firebase';
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -507,7 +507,6 @@ export default function AdminDashboard() {
     try {
       sessionStorage.removeItem('admin_auth_user');
       sessionStorage.removeItem('admin_auth_token');
-      await signOut(auth);
     } catch {}
     setIsAuth(false);
     setUsernameInput('');

@@ -31,6 +31,7 @@ import CookieBanner from './components/CookieBanner';
 declare global { interface Window { hasRecordedView?: boolean; } }
 import { ThemeProvider } from './contexts/ThemeContext';
 import { LanguageProvider, useLanguage } from './contexts/LanguageContext';
+import { FirebaseAuthProvider } from './contexts/FirebaseAuthContext';
 import { ArrowLeft, AlertTriangle, RefreshCw, X } from 'lucide-react';
 import { 
   getStoredSettings, subscribeSettingsRealtime, subscribeProjectsRealtime,
@@ -1094,7 +1095,8 @@ export default function App() {
   return (
     <ThemeProvider>
       <LanguageProvider>
-        <TopProgressBar trigger={view} />
+        <FirebaseAuthProvider>
+          <TopProgressBar trigger={view} />
 
       {/* Intro Logo Video Splash on Initial Website Open (unmounts completely after fade-out) */}
       {showIntro && (
@@ -1476,6 +1478,7 @@ export default function App() {
         {!isLockedInAdmin && view !== 'secret-lock' && view !== 'setup-password-hash' && view !== 'undangan-viewer' && <Footer />}
         <OfflineIndicator />
       </div>
+        </FirebaseAuthProvider>
       </LanguageProvider>
     </ThemeProvider>
   );

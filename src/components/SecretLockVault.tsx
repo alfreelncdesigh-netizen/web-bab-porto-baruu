@@ -70,12 +70,7 @@ import {
   verifySecretLockOtp,
   warmSecretVaultMediaCache,
 } from '../lib/secretVault';
-import {
-  getSecretLockGoogleAuthStatus,
-  isVerifiedMasterAdminUser,
-  signInSecretLockGoogleAdmin,
-  subscribeSecretLockAuthState,
-} from '../lib/secretItemsClient';
+import { useFirebaseAuth } from '../contexts/FirebaseAuthContext';
 import {
   fetchBackendPublicVideos,
   loadLocalPublicVideos,
@@ -148,6 +143,15 @@ export default function SecretLockVault({
 
   const canModify = publicMode ? isAdminAuth : true;
 
+  const {
+    user: firebaseUser,
+    authReady: firebaseAuthReady,
+    isMasterAdmin: isFirebaseMasterAdmin,
+    isSigningIn: isGoogleAuthBusy,
+    authError: globalGoogleAuthError,
+    signInWithGoogle,
+  } = useFirebaseAuth();
+
   // Auth / stage states (unchanged security model)
   const [stage, setStage] = useState<'loading' | 'verify_2fa' | 'unlocked'>(
     publicMode ? 'unlocked' : 'loading'
@@ -157,10 +161,11 @@ export default function SecretLockVault({
   );
   const [isLoadingItems, setIsLoadingItems] = useState<boolean>(() => !publicMode);
   const [loadError, setLoadError] = useState<{ message: string; code?: string } | null>(null);
-  const [isGoogleAuthBusy, setIsGoogleAuthBusy] = useState(false);
+  const [syncWarning, setSyncWarning] = useState<string | null>(null);
   const [isWeakNetwork, setIsWeakNetwork] = useState<boolean>(false);
   const [isRetryingLoad, setIsRetryingLoad] = useState<boolean>(false);
   const [retryAttempt, setRetryAttempt] = useState<number>(0);
+  const loadedForUidRef = useRef<string | null>(null);
 
   // OTP / backup code states
   const [codeInput, setCodeInput] = useState<string>('');
@@ -436,14 +441,54 @@ export default function SecretLockVault({
         return false;
       }
 
-      if (isRetry) setIsRetryingLoad(true);
-      const remoteItems = await fetchSecretItems();
+      if (!firebaseAuthReady) {
+        console.log('[SecretLock] Waiting for onAuthStateChanged before querying Firestore');
+        return false;
+      }
+      if (!isFirebaseMasterAdmin) {
+        setIsLoadingItems(false);
+        setLoadError({
+          code: 'FIRESTORE_AUTH_REQUIRED',
+          message:
+            globalGoogleAuthError ||
+            'Silakan masuk dengan akun Google Admin terdaftar untuk membuka koleksi Secret Lock.',
+        });
+        return true;
+      }
+
+      if (isRetry) {
+        setIsRetryingLoad(true);
+        setLoadError(null);
+        if (itemsRef.current.length === 0) setIsLoadingItems(true);
+      }
+
+      let timeoutId: number | null = null;
+      const remoteItems = await Promise.race([
+        fetchSecretItems(),
+        new Promise<{ ok: false; status: number; code: string; error: string }>((resolve) => {
+          timeoutId = window.setTimeout(() => {
+            console.log('[SecretLock] Hard 10s load timeout reached');
+            resolve({
+              ok: false,
+              status: 504,
+              code: 'FIRESTORE_ERROR',
+              error:
+                'Gagal memuat: batas waktu 10 detik terlampaui saat menghubungi Secret Lock Firestore. Periksa koneksi atau database di Firebase Console.',
+            });
+          }, 10000);
+        }),
+      ]).finally(() => {
+        if (timeoutId !== null) window.clearTimeout(timeoutId);
+      });
+
       if (isRetry) setIsRetryingLoad(false);
 
       if (remoteItems.ok === true) {
+        console.log('[SecretLock] Loaded items successfully:', remoteItems.items.length);
         setItems(remoteItems.items);
         saveSessionItemsCache(false, remoteItems.items);
         setLoadError(null);
+        setSyncWarning(remoteItems.syncWarning || null);
         setIsWeakNetwork(false);
         setRetryAttempt(0);
         setIsLoadingItems(false);
@@ -452,11 +497,17 @@ export default function SecretLockVault({
       }
 
       const fail = remoteItems as Extract<typeof remoteItems, { ok: false }>;
+      console.log('[SecretLock] Load failed:', {
+        status: fail.status,
+        code: fail.code,
+        error: fail.error,
+      });
       setIsLoadingItems(false);
       if (
         fail.code === 'FIRESTORE_AUTH_REQUIRED' ||
         fail.code === 'FIRESTORE_PERMISSION_DENIED' ||
-        fail.code === 'FIRESTORE_QUOTA_EXCEEDED'
+        fail.code === 'FIRESTORE_QUOTA_EXCEEDED' ||
+        fail.code === 'FIRESTORE_ERROR'
       ) {
         setLoadError({ message: fail.error, code: fail.code });
         setIsWeakNetwork(false);
@@ -478,7 +529,16 @@ export default function SecretLockVault({
       }
       return false;
     },
-    [publicMode, basePath, activeTab, activeItem, onExit]
+    [
+      publicMode,
+      firebaseAuthReady,
+      isFirebaseMasterAdmin,
+      globalGoogleAuthError,
+      basePath,
+      activeTab,
+      activeItem,
+      onExit,
+    ]
   );
 
   // Exponential backoff auto-retry when weak network detected
@@ -528,7 +588,6 @@ export default function SecretLockVault({
       }
       if (statusResp.stage === 'full') {
         setStage('unlocked');
-        await fetchItemsFromBackend(false);
         return;
       }
       setItems([]);
@@ -542,21 +601,44 @@ export default function SecretLockVault({
     };
   }, [publicMode, onExit, fetchItemsFromBackend]);
 
-  // Auto-reload Secret Lock vault once Firebase Auth restores or completes master admin sign-in
+  // Single source of truth: fetch Secret Lock docs ONLY after global onAuthStateChanged finishes and user is verified admin
   useEffect(() => {
     if (publicMode || stage !== 'unlocked') return;
-    if (loadError?.code !== 'FIRESTORE_AUTH_REQUIRED' && loadError?.code !== 'FIRESTORE_PERMISSION_DENIED') {
+
+    if (!firebaseAuthReady) {
+      setIsLoadingItems(true);
+      setLoadError(null);
       return;
     }
-    const unsubscribe = subscribeSecretLockAuthState((user) => {
-      if (isVerifiedMasterAdminUser(user)) {
-        setLoadError(null);
-        setIsLoadingItems(true);
-        void fetchItemsFromBackend(false);
-      }
-    });
-    return () => unsubscribe();
-  }, [publicMode, stage, loadError?.code, fetchItemsFromBackend]);
+
+    if (!isFirebaseMasterAdmin || !firebaseUser?.uid) {
+      loadedForUidRef.current = null;
+      setIsLoadingItems(false);
+      setLoadError({
+        code: 'FIRESTORE_AUTH_REQUIRED',
+        message:
+          globalGoogleAuthError ||
+          'Silakan masuk dengan akun Google Admin terdaftar untuk membaca dan menyimpan link terenkripsi di Secret Lock.',
+      });
+      return;
+    }
+
+    if (loadedForUidRef.current === firebaseUser.uid) {
+      return;
+    }
+    loadedForUidRef.current = firebaseUser.uid;
+    setLoadError(null);
+    setIsLoadingItems(true);
+    void fetchItemsFromBackend(false);
+  }, [
+    publicMode,
+    stage,
+    firebaseAuthReady,
+    isFirebaseMasterAdmin,
+    firebaseUser?.uid,
+    globalGoogleAuthError,
+    fetchItemsFromBackend,
+  ]);
 
   // Check legacy encrypted vault metadata (Secret Lock Settings)
   useEffect(() => {
@@ -603,9 +685,9 @@ export default function SecretLockVault({
       const updatedAt = new Date().toISOString();
       const prevItems = itemsRef.current;
       setItems(nextItems);
-      saveSessionItemsCache(publicMode, nextItems);
 
       if (publicMode) {
+        saveSessionItemsCache(true, nextItems);
         saveLocalPublicVideos(nextItems, updatedAt);
         const res = await saveBackendPublicVideos(nextItems);
         if (res.ok === true) {
@@ -622,6 +704,7 @@ export default function SecretLockVault({
       const prevById = new Map(prevItems.map((it) => [it.id, it]));
       const nextById = new Map(nextItems.map((it) => [it.id, it]));
 
+      let latestSyncWarning: string | null = null;
       for (const item of nextItems) {
         const prev = prevById.get(item.id);
         if (!prev) {
@@ -637,6 +720,7 @@ export default function SecretLockVault({
             showToast(fail.error, 'err');
             throw new Error(fail.error);
           }
+          if (res.syncWarning) latestSyncWarning = res.syncWarning;
         } else if (JSON.stringify(prev) !== JSON.stringify(item)) {
           const res = await updateSecretItem(item);
           if (res.ok === false) {
@@ -650,6 +734,7 @@ export default function SecretLockVault({
             showToast(fail.error, 'err');
             throw new Error(fail.error);
           }
+          if (res.syncWarning) latestSyncWarning = res.syncWarning;
         }
       }
 
@@ -667,7 +752,14 @@ export default function SecretLockVault({
             showToast(fail.error, 'err');
             throw new Error(fail.error);
           }
+          if (res.syncWarning) latestSyncWarning = res.syncWarning;
         }
+      }
+
+      saveSessionItemsCache(false, nextItems);
+      setSyncWarning(latestSyncWarning);
+      if (latestSyncWarning) {
+        showToast('Tersimpan terenkripsi di perangkat ini (menunggu sinkronisasi Firestore).', 'warn');
       }
     },
     [publicMode, showToast, handleLogout]
@@ -754,8 +846,6 @@ export default function SecretLockVault({
         setActiveTab(parsed.tab);
         if (parsed.itemId) setPendingOpenItemId(parsed.itemId);
       }
-
-      await fetchItemsFromBackend(false);
     } catch {
       setAuthError('Gagal menghubungi server verifikasi OTP.');
     } finally {
@@ -814,22 +904,17 @@ export default function SecretLockVault({
 
   const handleGoogleAdminVerify = useCallback(async () => {
     if (isGoogleAuthBusy) return;
-    setIsGoogleAuthBusy(true);
-    try {
-      const res = await signInSecretLockGoogleAdmin();
-      if (res.ok === false) {
-        setLoadError({ message: res.error, code: 'FIRESTORE_AUTH_REQUIRED' });
-        showToast(res.error, 'err');
-        return;
-      }
-      showToast(`Google Admin terverifikasi (${res.email}).`, 'ok');
-      setLoadError(null);
-      setIsLoadingItems(true);
-      await fetchItemsFromBackend(false);
-    } finally {
-      setIsGoogleAuthBusy(false);
+    const res = await signInWithGoogle();
+    if (res.ok === false) {
+      setLoadError({ message: res.error, code: 'FIRESTORE_AUTH_REQUIRED' });
+      showToast(res.error, 'err');
+      return;
     }
-  }, [isGoogleAuthBusy, showToast, fetchItemsFromBackend]);
+    showToast(`Google Admin terverifikasi (${res.email}).`, 'ok');
+    loadedForUidRef.current = null;
+    setLoadError(null);
+    setIsLoadingItems(true);
+  }, [isGoogleAuthBusy, signInWithGoogle, showToast]);
 
   const handleLegacyRestore = async (e?: FormEvent) => {
     if (e) e.preventDefault();
@@ -1204,8 +1289,8 @@ export default function SecretLockVault({
       await persistItems(nextItems);
       setDeleteTarget(null);
       showToast('Item dihapus.', 'ok');
-    } catch {
-      showToast('Gagal menghapus item.', 'err');
+    } catch (err: unknown) {
+      showToast((err as { message?: string })?.message || 'Gagal menghapus item.', 'err');
     } finally {
       setIsDeleting(false);
     }
@@ -1955,6 +2040,29 @@ export default function SecretLockVault({
               </button>
             </motion.div>
           )}
+          {syncWarning && !publicMode && (
+            <motion.div
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.16 }}
+              className="mt-4 flex items-center justify-between gap-2 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-500/30 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertCircle size={15} className="shrink-0" />
+                <span className="break-words">{syncWarning}</span>
+              </div>
+              <button
+                type="button"
+                disabled={isRetryingLoad}
+                onClick={() => void fetchItemsFromBackend(true)}
+                className="shrink-0 inline-flex items-center gap-1 font-semibold cursor-pointer"
+              >
+                <RefreshCw size={13} className={isRetryingLoad ? 'animate-spin' : ''} />
+                <span>Sinkron</span>
+              </button>
+            </motion.div>
+          )}
         </AnimatePresence>
 
         {/* Category Filter Chips (matching Video menu) */}
@@ -2083,9 +2191,16 @@ export default function SecretLockVault({
           {/* BERANDA & CARI share exact Video menu grid & cards */}
           {(activeTab === 'home' || activeTab === 'search') && (
             <>
-              {isLoadingItems && items.length === 0 ? (
+              {!publicMode && !firebaseAuthReady ? (
+                <div className="px-6 py-20 text-center space-y-3 max-w-md mx-auto">
+                  <Loader2 className="w-7 h-7 text-[#1d9bf0] animate-spin mx-auto" />
+                  <p className="text-sm font-medium text-zinc-600 dark:text-zinc-400">
+                    Memeriksa sesi login Google...
+                  </p>
+                </div>
+              ) : isLoadingItems && items.length === 0 ? (
                 <VaultFeedSkeleton embeddedMode />
-              ) : !publicMode && loadError && items.length === 0 && activeTab === 'home' ? (
+              ) : !publicMode && loadError && items.length === 0 ? (
                 <div className="px-6 py-20 text-center space-y-4 max-w-md mx-auto">
                   <div className="w-12 h-12 rounded-full bg-rose-500/15 text-rose-500 mx-auto flex items-center justify-center">
                     {loadError.code === 'FIRESTORE_AUTH_REQUIRED' ? (
@@ -2096,16 +2211,14 @@ export default function SecretLockVault({
                   </div>
                   <h2 className="text-[17px] font-bold text-zinc-950 dark:text-white">
                     {loadError.code === 'FIRESTORE_AUTH_REQUIRED'
-                      ? 'Verifikasi Akun Google Admin'
-                      : 'Gagal memuat data'}
+                      ? 'Login Google Admin'
+                      : 'Gagal memuat'}
                   </h2>
                   <p className="text-sm text-zinc-500 dark:text-zinc-400 leading-relaxed break-words">
                     {loadError.message}
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-                    {(loadError.code === 'FIRESTORE_AUTH_REQUIRED' ||
-                      loadError.code === 'FIRESTORE_PERMISSION_DENIED' ||
-                      !getSecretLockGoogleAuthStatus().isMasterAdmin) && (
+                    {!isFirebaseMasterAdmin && (
                       <button
                         type="button"
                         onClick={() => void handleGoogleAdminVerify()}
@@ -2122,15 +2235,17 @@ export default function SecretLockVault({
                         </span>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => void fetchItemsFromBackend(true)}
-                      disabled={isRetryingLoad}
-                      className="inline-flex items-center gap-2 min-h-[44px] px-6 rounded-xl bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-sm font-semibold cursor-pointer"
-                    >
-                      <RefreshCw size={16} className={isRetryingLoad ? 'animate-spin' : ''} />
-                      <span>Coba lagi</span>
-                    </button>
+                    {loadError.code !== 'FIRESTORE_AUTH_REQUIRED' && (
+                      <button
+                        type="button"
+                        onClick={() => void fetchItemsFromBackend(true)}
+                        disabled={isRetryingLoad}
+                        className="inline-flex items-center gap-2 min-h-[44px] px-6 rounded-xl bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-sm font-semibold cursor-pointer"
+                      >
+                        <RefreshCw size={16} className={isRetryingLoad ? 'animate-spin' : ''} />
+                        <span>Coba lagi</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               ) : pagedItems.length === 0 ? (
@@ -2139,7 +2254,11 @@ export default function SecretLockVault({
                     <Film size={20} />
                   </div>
                   <p className="text-sm font-medium text-zinc-900 dark:text-white">
-                    {items.length === 0 ? 'Belum ada media tersimpan' : 'Tidak ada media yang cocok'}
+                    {items.length === 0
+                      ? publicMode
+                        ? 'Belum ada video tersimpan'
+                        : 'Belum ada link'
+                      : 'Tidak ada link yang cocok'}
                   </p>
                   {canModify && (
                     <p className="text-xs text-zinc-500 dark:text-zinc-400">

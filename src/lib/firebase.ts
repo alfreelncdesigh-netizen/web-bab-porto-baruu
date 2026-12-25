@@ -10,7 +10,7 @@ import {
   setLogLevel
 } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
-import { getAuth, initializeAuth, browserLocalPersistence, browserPopupRedirectResolver, signInWithCredential, GoogleAuthProvider, onAuthStateChanged, User } from 'firebase/auth';
+import { getAuth, initializeAuth, browserLocalPersistence, browserPopupRedirectResolver, setPersistence, signInWithCredential, GoogleAuthProvider, onAuthStateChanged, User } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 // Matikan log warning non-fatal agar konsol bersih
@@ -106,6 +106,11 @@ try {
   });
 } catch (e) {
   authInstance = getAuth(app);
+}
+if (typeof window !== 'undefined') {
+  setPersistence(authInstance, browserLocalPersistence).catch((err) => {
+    console.warn('[Firebase Auth] setPersistence notice:', err?.code || err?.message || err);
+  });
 }
 export const auth = authInstance;
 
