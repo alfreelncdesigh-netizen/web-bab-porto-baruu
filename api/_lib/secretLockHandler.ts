@@ -148,7 +148,9 @@ function sendEncryptionUnavailable(res: ServerResponse): void {
 
 const LEGACY_PBKDF2_ITERATIONS = 120_000;
 const LEGACY_PBKDF2_FALLBACK_ITERATIONS = 100_000;
-const LEGACY_EXTRA_ITERATIONS = [
+const LEGACY_PRIORITY_ITERATIONS = [
+  120_000,
+  100_000,
   150_000,
   200_000,
   210_000,
@@ -161,7 +163,35 @@ const LEGACY_EXTRA_ITERATIONS = [
 ];
 const MAX_LEGACY_CANDIDATES_PRIMARY = 340;
 const MAX_LEGACY_CANDIDATES_FALLBACK = 90;
-const LEGACY_DECRYPT_BUDGET_MS = 15_000;
+const MAX_TOP_DIRECT_CANDIDATES = 10;
+const LEGACY_DECRYPT_BUDGET_MS = 25_000;
+
+export type LegacyEnvelopeSourceId = 'server' | 'localBlob' | 'localLinks';
+
+export interface LegacySourceCheckReport {
+  source: LegacyEnvelopeSourceId;
+  present: boolean;
+  rev?: number | null;
+  updatedAt?: string | null;
+  bytes?: number;
+  testedCount: number;
+  matched: boolean;
+  matchedMode?: string | null;
+  matchedIterations?: number | null;
+  budgetExhausted: boolean;
+  passesCompleted: string[];
+}
+
+export interface LegacyRecoveryResult {
+  matchedAny: boolean;
+  matchedIterations: number | null;
+  matchedMode: string | null;
+  recoveredRawItems: any[];
+  testedCount: number;
+  budgetExhausted: boolean;
+  passesCompleted: string[];
+  sourcesChecked: LegacySourceCheckReport[];
+}
 
 function extractItemsFromDecryptedPayload(parsed: any): { items: any[]; updatedAt?: string } | null {
   if (!parsed) return null;
@@ -187,12 +217,10 @@ function extractItemsFromDecryptedPayload(parsed: any): { items: any[]; updatedA
   };
 }
 
-function decryptLegacyEnvelopeNode(
-  envelope: StoredVaultEnvelope | null | undefined,
-  material: string,
-  iterations = LEGACY_PBKDF2_ITERATIONS
-): { items: any[]; updatedAt?: string } | null {
-  if (!envelope || envelope.v !== 1 || !envelope.s || !envelope.iv || !envelope.ct || !material) {
+function parseEnvelopeParts(
+  envelope: StoredVaultEnvelope | null | undefined
+): { saltBuf: Buffer; ivBuf: Buffer; authTag: Buffer; ciphertext: Buffer; totalBytes: number } | null {
+  if (!envelope || envelope.v !== 1 || !envelope.s || !envelope.iv || !envelope.ct) {
     return null;
   }
   try {
@@ -200,21 +228,331 @@ function decryptLegacyEnvelopeNode(
     const ivBuf = Buffer.from(envelope.iv, 'base64');
     const ctFull = Buffer.from(envelope.ct, 'base64');
     if (saltBuf.length < 8 || ivBuf.length < 12 || ctFull.length <= 16) return null;
+    return {
+      saltBuf,
+      ivBuf,
+      authTag: ctFull.subarray(ctFull.length - 16),
+      ciphertext: ctFull.subarray(0, ctFull.length - 16),
+      totalBytes: saltBuf.length + ivBuf.length + ctFull.length,
+    };
+  } catch {
+    return null;
+  }
+}
 
-    const authTag = ctFull.subarray(ctFull.length - 16);
-    const ciphertext = ctFull.subarray(0, ctFull.length - 16);
-    const key =
-      iterations === 0
-        ? crypto.createHash('sha256').update(material, 'utf-8').digest()
-        : crypto.pbkdf2Sync(material, saltBuf, iterations, 32, 'sha256');
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, ivBuf);
-    decipher.setAuthTag(authTag);
-    const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf-8');
+function tryAesGcmDecryptWithKey(
+  parts: { ivBuf: Buffer; authTag: Buffer; ciphertext: Buffer },
+  key: Buffer
+): { items: any[]; updatedAt?: string } | null {
+  if (key.length !== 32) return null;
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, parts.ivBuf);
+    decipher.setAuthTag(parts.authTag);
+    const plaintext = Buffer.concat([decipher.update(parts.ciphertext), decipher.final()]).toString('utf-8');
     const parsed = JSON.parse(plaintext);
     return extractItemsFromDecryptedPayload(parsed);
   } catch {
     return null;
   }
+}
+
+function deriveRawKeyBuffer(material: string): { key: Buffer; mode: 'raw-hex' | 'raw-b64' } | null {
+  const trimmed = material.trim();
+  if (/^[0-9a-f]{64}$/i.test(trimmed)) {
+    const buf = Buffer.from(trimmed, 'hex');
+    if (buf.length === 32) return { key: buf, mode: 'raw-hex' };
+  }
+  if (/^[A-Za-z0-9+/=_-]{43,44}$/.test(trimmed)) {
+    const normalized = trimmed.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized.length % 4 === 0 ? normalized : normalized + '='.repeat(4 - (normalized.length % 4));
+    const buf = Buffer.from(padded, 'base64');
+    if (buf.length === 32) return { key: buf, mode: 'raw-b64' };
+  }
+  return null;
+}
+
+function derivePbkdf2Async(material: string, saltBuf: Buffer, iterations: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.pbkdf2(material, saltBuf, iterations, 32, 'sha256', (err, derivedKey) => {
+      if (err) reject(err);
+      else resolve(derivedKey);
+    });
+  });
+}
+
+function formatLegacySourceLabel(source: LegacyEnvelopeSourceId): string {
+  if (source === 'server') return 'server';
+  if (source === 'localBlob') return 'browser __sl_v1_blob';
+  return 'browser __sl_v1_links';
+}
+
+export async function attemptLegacyEnvelopeRecovery(params: {
+  sources: Array<{
+    source: LegacyEnvelopeSourceId;
+    envelope: StoredVaultEnvelope | null | undefined;
+    rev?: number | null;
+    updatedAt?: string | null;
+  }>;
+  candidates: string[];
+  budgetMs?: number;
+}): Promise<LegacyRecoveryResult> {
+  const totalBudgetMs = typeof params.budgetMs === 'number' && params.budgetMs > 0 ? params.budgetMs : LEGACY_DECRYPT_BUDGET_MS;
+  const startMs = Date.now();
+  const overallDeadlineMs = startMs + totalBudgetMs;
+
+  const sourcesChecked: LegacySourceCheckReport[] = [];
+  const activeEntries = params.sources.filter((entry) => Boolean(parseEnvelopeParts(entry.envelope)));
+  let remainingActive = activeEntries.length;
+
+  let matchedAny = false;
+  let matchedIterations: number | null = null;
+  let matchedMode: string | null = null;
+  let recoveredRawItems: any[] = [];
+  let totalTestedCount = 0;
+  let anyBudgetExhausted = false;
+  const allPassesSet = new Set<string>();
+
+  const uniqueCandidates = Array.from(new Set(params.candidates.filter((c) => typeof c === 'string' && c.length > 0)));
+  const topDirectCandidates = uniqueCandidates.slice(0, MAX_TOP_DIRECT_CANDIDATES);
+  const fallbackCandidates = uniqueCandidates.slice(0, MAX_LEGACY_CANDIDATES_FALLBACK);
+
+  for (const entry of params.sources) {
+    const parts = parseEnvelopeParts(entry.envelope);
+    if (!parts) {
+      sourcesChecked.push({
+        source: entry.source,
+        present: false,
+        rev: entry.rev ?? null,
+        updatedAt: entry.updatedAt ?? null,
+        testedCount: 0,
+        matched: false,
+        budgetExhausted: false,
+        passesCompleted: [],
+      });
+      continue;
+    }
+
+    const now = Date.now();
+    const remainingTotalMs = Math.max(250, overallDeadlineMs - now);
+    const shareMs = Math.max(250, Math.floor(remainingTotalMs / Math.max(1, remainingActive)));
+    const envDeadlineMs = Math.min(overallDeadlineMs, now + shareMs);
+    remainingActive -= 1;
+
+    let envTested = 0;
+    let envMatched = false;
+    let envMatchedMode: string | null = null;
+    let envMatchedIterations: number | null = null;
+    let envBudgetExhausted = false;
+    const envPasses: string[] = [];
+    const testedPbkdf2Pairs = new Set<string>();
+
+    const recordHit = (
+      items: any[],
+      mode: string,
+      iterations: number | null
+    ) => {
+      envMatched = true;
+      envMatchedMode = mode;
+      envMatchedIterations = iterations;
+      matchedAny = true;
+      matchedMode = mode;
+      matchedIterations = iterations;
+      recoveredRawItems = [...recoveredRawItems, ...items];
+    };
+
+    // Pass A: Instant direct SHA-256 and raw 32-byte hex/base64 keys across ALL candidates (<2ms total)
+    let rawKeyChecked = false;
+    for (const candidate of uniqueCandidates) {
+      envTested += 1;
+      const shaKey = crypto.createHash('sha256').update(candidate, 'utf-8').digest();
+      const shaHit = tryAesGcmDecryptWithKey(parts, shaKey);
+      if (shaHit && Array.isArray(shaHit.items)) {
+        recordHit(shaHit.items, 'sha256', 0);
+        break;
+      }
+      const rawDerived = deriveRawKeyBuffer(candidate);
+      if (rawDerived) {
+        rawKeyChecked = true;
+        envTested += 1;
+        const rawHit = tryAesGcmDecryptWithKey(parts, rawDerived.key);
+        if (rawHit && Array.isArray(rawHit.items)) {
+          recordHit(rawHit.items, rawDerived.mode, 0);
+          break;
+        }
+      }
+    }
+    envPasses.push('instant-sha256');
+    allPassesSet.add('instant-sha256');
+    if (rawKeyChecked) {
+      envPasses.push('instant-raw-key');
+      allPassesSet.add('instant-raw-key');
+    }
+
+    // Pass B: Test ALL 11 PBKDF2 iteration counts on the top direct candidates first
+    if (!envMatched) {
+      let topCompleted = true;
+      outerTop: for (const iters of LEGACY_PRIORITY_ITERATIONS) {
+        for (const candidate of topDirectCandidates) {
+          if (Date.now() > envDeadlineMs) {
+            envBudgetExhausted = true;
+            topCompleted = false;
+            break outerTop;
+          }
+          const pairKey = `${iters}:${candidate}`;
+          if (testedPbkdf2Pairs.has(pairKey)) continue;
+          testedPbkdf2Pairs.add(pairKey);
+          envTested += 1;
+          try {
+            const key = await derivePbkdf2Async(candidate, parts.saltBuf, iters);
+            const hit = tryAesGcmDecryptWithKey(parts, key);
+            if (hit && Array.isArray(hit.items)) {
+              recordHit(hit.items, `pbkdf2-${iters}`, iters);
+              break outerTop;
+            }
+          } catch {
+            // Skip malformed derivation
+          }
+        }
+      }
+      if (topCompleted && !envMatched) {
+        envPasses.push('top-all-iterations');
+        allPassesSet.add('top-all-iterations');
+      }
+    }
+
+    // Pass C: Remaining candidates at standard 120,000 PBKDF2 iterations
+    if (!envMatched && !envBudgetExhausted) {
+      let pass120Completed = true;
+      for (const candidate of uniqueCandidates) {
+        if (Date.now() > envDeadlineMs) {
+          envBudgetExhausted = true;
+          pass120Completed = false;
+          break;
+        }
+        const pairKey = `${LEGACY_PBKDF2_ITERATIONS}:${candidate}`;
+        if (testedPbkdf2Pairs.has(pairKey)) continue;
+        testedPbkdf2Pairs.add(pairKey);
+        envTested += 1;
+        try {
+          const key = await derivePbkdf2Async(candidate, parts.saltBuf, LEGACY_PBKDF2_ITERATIONS);
+          const hit = tryAesGcmDecryptWithKey(parts, key);
+          if (hit && Array.isArray(hit.items)) {
+            recordHit(hit.items, `pbkdf2-${LEGACY_PBKDF2_ITERATIONS}`, LEGACY_PBKDF2_ITERATIONS);
+            break;
+          }
+        } catch {
+          // Skip malformed derivation
+        }
+      }
+      if (pass120Completed && !envMatched) {
+        envPasses.push('pbkdf2-120k-full');
+        allPassesSet.add('pbkdf2-120k-full');
+      }
+    }
+
+    // Pass D: Priority candidates at 100,000 PBKDF2 iterations fallback
+    if (!envMatched && !envBudgetExhausted) {
+      let pass100Completed = true;
+      for (const candidate of fallbackCandidates) {
+        if (Date.now() > envDeadlineMs) {
+          envBudgetExhausted = true;
+          pass100Completed = false;
+          break;
+        }
+        const pairKey = `${LEGACY_PBKDF2_FALLBACK_ITERATIONS}:${candidate}`;
+        if (testedPbkdf2Pairs.has(pairKey)) continue;
+        testedPbkdf2Pairs.add(pairKey);
+        envTested += 1;
+        try {
+          const key = await derivePbkdf2Async(candidate, parts.saltBuf, LEGACY_PBKDF2_FALLBACK_ITERATIONS);
+          const hit = tryAesGcmDecryptWithKey(parts, key);
+          if (hit && Array.isArray(hit.items)) {
+            recordHit(hit.items, `pbkdf2-${LEGACY_PBKDF2_FALLBACK_ITERATIONS}`, LEGACY_PBKDF2_FALLBACK_ITERATIONS);
+            break;
+          }
+        } catch {
+          // Skip malformed derivation
+        }
+      }
+      if (pass100Completed && !envMatched) {
+        envPasses.push('pbkdf2-100k-fallback');
+        allPassesSet.add('pbkdf2-100k-fallback');
+      }
+    }
+
+    totalTestedCount += envTested;
+    if (envBudgetExhausted) anyBudgetExhausted = true;
+
+    sourcesChecked.push({
+      source: entry.source,
+      present: true,
+      rev: entry.rev ?? null,
+      updatedAt: entry.updatedAt ?? null,
+      bytes: parts.totalBytes,
+      testedCount: envTested,
+      matched: envMatched,
+      matchedMode: envMatchedMode,
+      matchedIterations: envMatchedIterations,
+      budgetExhausted: envBudgetExhausted,
+      passesCompleted: envPasses,
+    });
+  }
+
+  return {
+    matchedAny,
+    matchedIterations,
+    matchedMode,
+    recoveredRawItems,
+    testedCount: totalTestedCount,
+    budgetExhausted: anyBudgetExhausted,
+    passesCompleted: Array.from(allPassesSet),
+    sourcesChecked,
+  };
+}
+
+function buildHonestLegacyErrorMessage(params: {
+  onlyServerAttempt: boolean;
+  recovery: LegacyRecoveryResult;
+  serverRev: number | null;
+}): string {
+  const { onlyServerAttempt, recovery, serverRev } = params;
+  const presentSources = recovery.sourcesChecked.filter((s) => s.present);
+  const absentSources = recovery.sourcesChecked.filter((s) => !s.present);
+
+  const presentText = presentSources
+    .map((s) => {
+      const label = formatLegacySourceLabel(s.source);
+      const meta =
+        s.source === 'server'
+          ? `revisi ${serverRev ?? '-'}`
+          : `${Math.max(1, Math.round((s.bytes || 0) / 1024))} KB`;
+      return `${label} (${meta}: ${s.testedCount} uji)`;
+    })
+    .join(', ');
+
+  const absentText =
+    absentSources.length > 0
+      ? ` Tidak ditemukan: ${absentSources.map((s) => formatLegacySourceLabel(s.source)).join(', ')}.`
+      : '';
+
+  const passLabels: Record<string, string> = {
+    'instant-sha256': 'SHA-256 langsung',
+    'instant-raw-key': 'kunci raw hex/base64',
+    'top-all-iterations': `${LEGACY_PRIORITY_ITERATIONS.length} variasi iterasi PBKDF2 pada kandidat utama`,
+    'pbkdf2-120k-full': 'PBKDF2 120.000 pada seluruh variasi',
+    'pbkdf2-100k-fallback': 'PBKDF2 100.000 pada kandidat prioritas',
+  };
+  const completedLabels = recovery.passesCompleted.map((p) => passLabels[p] || p).join(', ');
+
+  if (recovery.budgetExhausted) {
+    return `Waktu pemindaian habis setelah ${recovery.testedCount} pengujian pada ${presentText}.${absentText} Tahap yang tuntas: ${completedLabels || 'awal'}. Kombinasi tambahan belum sempat diuji seluruhnya — pastikan sandi/kunci lama tepat tanpa typo, atau cek apakah link sebenarnya ada di mirror lokal/Firestore encV 1/2.`;
+  }
+
+  if (onlyServerAttempt) {
+    return `Sudah menguji tuntas ${recovery.testedCount} kombinasi kunci server (${completedLabels || 'semua tahap'}) pada ${presentText}.${absentText} Tidak ada yang cocok. Diperlukan sandi/kunci asli saat arsip AES-256-GCM tersebut dibuat.`;
+  }
+
+  return `Tidak ada kecocokan dari ${recovery.testedCount} pengujian tuntas (${completedLabels || 'semua tahap'}) pada ${presentText}.${absentText} Arsip AES-256-GCM membutuhkan kunci/sandi lama yang persis sama saat dibuat (perhatikan huruf besar/kecil dan simbol).`;
 }
 
 export function buildExpandedLegacyCandidates(params: {
@@ -883,80 +1221,26 @@ export default async function secretLockHandler(req: ApiRequest, res: ServerResp
         useLatestCredentials,
       });
 
-      const deadlineMs = Date.now() + LEGACY_DECRYPT_BUDGET_MS;
-      let recoveredRawItems: any[] = [];
-      let matchedAny = false;
-      let matchedIterations: number | null = null;
-      let testedCount = 0;
-      let budgetExhausted = false;
-
-      const tryEnvelope = (env: StoredVaultEnvelope | null | undefined) => {
-        if (!env) return;
-        // Pass 1: 120,000 PBKDF2 iterations (standard legacy SecretVault format)
-        for (const candidate of candidates) {
-          if (Date.now() > deadlineMs) {
-            budgetExhausted = true;
-            return;
-          }
-          testedCount += 1;
-          const decrypted = decryptLegacyEnvelopeNode(env, candidate, LEGACY_PBKDF2_ITERATIONS);
-          if (decrypted && Array.isArray(decrypted.items)) {
-            matchedAny = true;
-            matchedIterations = LEGACY_PBKDF2_ITERATIONS;
-            recoveredRawItems = [...recoveredRawItems, ...decrypted.items];
-            return;
-          }
-        }
-        // Pass 2: 100,000 PBKDF2 iterations fallback on priority candidates
-        const fallbackCandidates = candidates.slice(0, MAX_LEGACY_CANDIDATES_FALLBACK);
-        for (const candidate of fallbackCandidates) {
-          if (Date.now() > deadlineMs) {
-            budgetExhausted = true;
-            return;
-          }
-          testedCount += 1;
-          const decrypted = decryptLegacyEnvelopeNode(env, candidate, LEGACY_PBKDF2_FALLBACK_ITERATIONS);
-          if (decrypted && Array.isArray(decrypted.items)) {
-            matchedAny = true;
-            matchedIterations = LEGACY_PBKDF2_FALLBACK_ITERATIONS;
-            recoveredRawItems = [...recoveredRawItems, ...decrypted.items];
-            return;
-          }
-        }
-        // Pass 3: Extra common PBKDF2 iteration counts on top 6 direct candidates
-        const topDirectCandidates = candidates.slice(0, 6);
-        for (const iters of LEGACY_EXTRA_ITERATIONS) {
-          for (const candidate of topDirectCandidates) {
-            if (Date.now() > deadlineMs) {
-              budgetExhausted = true;
-              return;
-            }
-            testedCount += 1;
-            const decrypted = decryptLegacyEnvelopeNode(env, candidate, iters);
-            if (decrypted && Array.isArray(decrypted.items)) {
-              matchedAny = true;
-              matchedIterations = iters;
-              recoveredRawItems = [...recoveredRawItems, ...decrypted.items];
-              return;
-            }
-          }
-        }
-        // Pass 4: Instant direct SHA-256 key fallback (no PBKDF2 overhead)
-        for (const candidate of candidates) {
-          testedCount += 1;
-          const decrypted = decryptLegacyEnvelopeNode(env, candidate, 0);
-          if (decrypted && Array.isArray(decrypted.items)) {
-            matchedAny = true;
-            matchedIterations = 0;
-            recoveredRawItems = [...recoveredRawItems, ...decrypted.items];
-            return;
-          }
-        }
-      };
-
-      tryEnvelope(stored?.envelope);
-      tryEnvelope(localEnvelope);
-      tryEnvelope(localLinksEnvelope);
+      const recovery = await attemptLegacyEnvelopeRecovery({
+        sources: [
+          {
+            source: 'server',
+            envelope: stored?.envelope,
+            rev: stored?.rev ?? null,
+            updatedAt: stored?.updatedAt ?? null,
+          },
+          {
+            source: 'localBlob',
+            envelope: localEnvelope,
+          },
+          {
+            source: 'localLinks',
+            envelope: localLinksEnvelope,
+          },
+        ],
+        candidates,
+        budgetMs: LEGACY_DECRYPT_BUDGET_MS,
+      });
 
       const envMeta = stored?.envelope
         ? {
@@ -970,11 +1254,13 @@ export default async function secretLockHandler(req: ApiRequest, res: ServerResp
 
       // Safe structural log only (NEVER logs passphrase, hash, plaintext, or URLs)
       console.info('[SECRET_LOCK:LEGACY_RESTORE]', {
-        matched: matchedAny,
-        matchedIterations,
-        recoveredCount: recoveredRawItems.length,
-        testedCount,
-        budgetExhausted,
+        matched: recovery.matchedAny,
+        matchedMode: recovery.matchedMode,
+        matchedIterations: recovery.matchedIterations,
+        recoveredCount: recovery.recoveredRawItems.length,
+        testedCount: recovery.testedCount,
+        budgetExhausted: recovery.budgetExhausted,
+        passesCompleted: recovery.passesCompleted,
         hasStoredEnvelope: Boolean(stored?.envelope),
         hasLocalEnvelope: Boolean(localEnvelope),
         hasLocalLinksEnvelope: Boolean(localLinksEnvelope),
@@ -982,7 +1268,7 @@ export default async function secretLockHandler(req: ApiRequest, res: ServerResp
         ctBytes: envMeta?.ctBytes ?? null,
       });
 
-      if (!matchedAny) {
+      if (!recovery.matchedAny) {
         if (!onlyServerAttempt && passphrase.trim()) {
           recordFailedAttempt(`sl:legacy:${clientIp}`);
         }
@@ -992,11 +1278,16 @@ export default async function secretLockHandler(req: ApiRequest, res: ServerResp
           hasLegacyVault: Boolean(stored?.envelope),
           updatedAt: stored?.updatedAt ?? null,
           rev: stored?.rev ?? 0,
-          testedDerivations: testedCount,
+          testedDerivations: recovery.testedCount,
+          budgetExhausted: recovery.budgetExhausted,
+          passesCompleted: recovery.passesCompleted,
+          sourcesChecked: recovery.sourcesChecked,
           envelopeMeta: envMeta,
-          error: onlyServerAttempt
-            ? `Sudah menguji ${testedCount} kombinasi (termasuk username, hash terbaru, dan TOTP_SECRET) pada arsip revisi ${stored?.rev ?? '-'}, belum ada yang cocok. Diperlukan kata sandi/kunci asli saat arsip AES-256-GCM tersebut dibuat.`
-            : `Tidak ada kecocokan dari ${testedCount} kombinasi (termasuk SHA-256, prefix, pemisah user:sandi, dan 10 variasi iterasi PBKDF2) pada arsip revisi ${stored?.rev ?? '-'}. Pastikan tidak ada typo huruf besar/kecil atau simbol pada sandi lama asli.`,
+          error: buildHonestLegacyErrorMessage({
+            onlyServerAttempt,
+            recovery,
+            serverRev: stored?.rev ?? null,
+          }),
         });
         return;
       }
@@ -1006,7 +1297,7 @@ export default async function secretLockHandler(req: ApiRequest, res: ServerResp
       }
 
       const dedupedById = new Map<string, SecretItemRecord>();
-      for (const rawItem of recoveredRawItems) {
+      for (const rawItem of recovery.recoveredRawItems) {
         const sanitized = sanitizeSecretItemInput(rawItem);
         if (!sanitized) continue;
         if (!dedupedById.has(sanitized.id)) {
@@ -1015,8 +1306,9 @@ export default async function secretLockHandler(req: ApiRequest, res: ServerResp
       }
       const recoveredItems = Array.from(dedupedById.values());
 
-      // Encrypt recovered items server-side; client merges & writes them directly via Firebase Web SDK.
-      const encryptedWithNewHash = isSecretItemEncryptionEnabled();
+      // Encrypt recovered items server-side for backward compatibility ONLY if client does not skip legacy encV 1/2 write.
+      const skipLegacyEncrypt = body?.skipLegacyEncrypt === true;
+      const encryptedWithNewHash = !skipLegacyEncrypt && isSecretItemEncryptionEnabled();
       const encryptedEntries: Array<{
         id: string;
         item: SecretItemRecord;
@@ -1048,6 +1340,12 @@ export default async function secretLockHandler(req: ApiRequest, res: ServerResp
         encryptedEntries,
         recoveredCount: sortedItems.length,
         encryptedWithNewHash,
+        matchedMode: recovery.matchedMode,
+        matchedIterations: recovery.matchedIterations,
+        testedDerivations: recovery.testedCount,
+        budgetExhausted: recovery.budgetExhausted,
+        passesCompleted: recovery.passesCompleted,
+        sourcesChecked: recovery.sourcesChecked,
       });
       return;
     }

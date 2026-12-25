@@ -34,7 +34,9 @@ import {
   X,
 } from 'lucide-react';
 import {
+  type LegacySourceDiagnostic,
   type LegacyVaultMeta,
+  type LocalLegacyArchivesSnapshot,
   type SecretVaultItem,
   type SocialPlatform,
   type VaultCommentItem,
@@ -49,6 +51,7 @@ import {
   fetchSecretLockStatus,
   getTotpClockOffsetMs,
   getVaultItemMedia,
+  inspectLocalLegacyArchives,
   isAllowedSocialExtractUrl,
   isDirectVideoUrl,
   isHlsVideoUrl,
@@ -57,6 +60,7 @@ import {
   isSafeRasterDataUrl,
   logoutSecretLock,
   parseSocialSourceUrl,
+  recoverEncryptedMirrorItems,
   regenerateSecretLockBackupCodes,
   restoreLegacyVault,
   revokeAllVaultObjectUrls,
@@ -75,6 +79,7 @@ import {
   generateStableSecretItemId,
   importEncryptedVaultBackup,
   loadVaultItemsFromFirestore,
+  migrateLegacyItemToEnvelope,
   permanentlyDeleteTrashItem,
   recoverVaultPasswordWithKey,
   restoreItemFromVersionSnapshot,
@@ -252,11 +257,19 @@ export default function SecretLockVault({
 
   // Legacy encrypted vault restore states
   const [legacyVaultMeta, setLegacyVaultMeta] = useState<LegacyVaultMeta | null>(null);
+  const [localLegacySnapshot, setLocalLegacySnapshot] = useState<LocalLegacyArchivesSnapshot>(() =>
+    inspectLocalLegacyArchives()
+  );
   const [showLegacyRestoreModal, setShowLegacyRestoreModal] = useState<boolean>(false);
   const [legacyPassphrase, setLegacyPassphrase] = useState<string>('');
   const [legacyOldUsername, setLegacyOldUsername] = useState<string>('');
+  const [legacyIncludeServerKeys, setLegacyIncludeServerKeys] = useState<boolean>(true);
   const [legacyRestoreError, setLegacyRestoreError] = useState<string>('');
+  const [legacyRecoverySummary, setLegacyRecoverySummary] = useState<string>('');
+  const [legacyDiagnostics, setLegacyDiagnostics] = useState<LegacySourceDiagnostic[] | null>(null);
+  const [legacyBudgetExhausted, setLegacyBudgetExhausted] = useState<boolean>(false);
   const [isRestoringLegacy, setIsRestoringLegacy] = useState<boolean>(false);
+  const [isMigratingLegacyDocs, setIsMigratingLegacyDocs] = useState<boolean>(false);
   const legacyCheckedRef = useRef<boolean>(false);
 
   // X-style UI navigation & filter states (restored from URL + sessionStorage)
@@ -719,7 +732,8 @@ export default function SecretLockVault({
     if (publicMode || stage !== 'unlocked' || legacyCheckedRef.current) return;
     legacyCheckedRef.current = true;
     void fetchLegacyVaultMeta().then((meta) => {
-      if (meta?.hasLegacyVault || meta?.hasLocalBlob) setLegacyVaultMeta(meta);
+      setLocalLegacySnapshot(inspectLocalLegacyArchives());
+      setLegacyVaultMeta(meta);
     });
   }, [publicMode, stage]);
 
@@ -925,27 +939,212 @@ export default function SecretLockVault({
     setIsLoadingItems(true);
   }, [isGoogleAuthBusy, signInWithGoogle, showToast]);
 
+  const saveRecoveredItemsAsEnvelope = useCallback(
+    async (
+      recoveredItems: SecretVaultItem[]
+    ): Promise<{
+      savedCount: number;
+      migratedCount: number;
+      skippedCount: number;
+      failedCount: number;
+    }> => {
+      const activeDek = rawDekRef.current;
+      if (!activeDek || !keyring) {
+        throw new Error('Brankas envelope belum dibuka. Masukkan sandi Secret Lock terlebih dahulu.');
+      }
+      const existingIds = new Set<string>([
+        ...items.map((it) => it.id),
+        ...trashItems.map((entry) => entry.item.id),
+      ]);
+      const legacyDocIds = new Set<string>(legacyDocs.map((d) => d.id));
+      let savedCount = 0;
+      let migratedCount = 0;
+      let skippedCount = 0;
+      let failedCount = 0;
+
+      for (const raw of recoveredItems) {
+        const safeId = raw.id || generateStableSecretItemId();
+        const normalized: EnvelopeSecretItemRecord = {
+          id: safeId,
+          imageUrl: raw.imageUrl || '',
+          imageUrls: raw.imageUrls,
+          media: raw.media,
+          sourceUrl: raw.sourceUrl || '',
+          platform: raw.platform || 'website',
+          accountName: raw.accountName || '',
+          hostname: raw.hostname || '',
+          title: raw.title || '',
+          caption: raw.caption,
+          category: raw.category,
+          note: raw.note || '',
+          comments: raw.comments,
+          videoFailed: raw.videoFailed,
+          createdAt: raw.createdAt || new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+
+        try {
+          if (legacyDocIds.has(safeId)) {
+            await migrateLegacyItemToEnvelope(activeDek, keyring.keyVersion, safeId, normalized);
+            migratedCount += 1;
+            legacyDocIds.delete(safeId);
+          } else if (existingIds.has(safeId)) {
+            skippedCount += 1;
+          } else {
+            await createVaultItem(activeDek, keyring.keyVersion, normalized);
+            savedCount += 1;
+            existingIds.add(safeId);
+          }
+        } catch {
+          failedCount += 1;
+        }
+      }
+      return { savedCount, migratedCount, skippedCount, failedCount };
+    },
+    [items, trashItems, legacyDocs, keyring]
+  );
+
+  const handleMigrateFirestoreLegacyDocs = useCallback(async () => {
+    if (isMigratingLegacyDocs || legacyDocs.length === 0) return;
+    if (!rawDekRef.current || !keyring) {
+      showToast('Buka kunci brankas terlebih dahulu sebelum migrasi.', 'warn');
+      return;
+    }
+    setIsMigratingLegacyDocs(true);
+    try {
+      const dec = await recoverEncryptedMirrorItems(legacyDocs);
+      if (dec.ok === false) {
+        showToast(dec.error || 'Gagal mendekripsi dokumen lama di server.', 'err');
+        return;
+      }
+      if (dec.items.length === 0) {
+        showToast(
+          dec.undecryptableCount > 0
+            ? `${dec.undecryptableCount} dokumen encV 1/2 tidak cocok dengan kunci server saat ini.`
+            : 'Tidak ada dokumen encV 1/2 yang berhasil didekripsi.',
+          'warn'
+        );
+        return;
+      }
+      const counts = await saveRecoveredItemsAsEnvelope(dec.items);
+      await fetchItemsFromBackend(false);
+      showToast(
+        `Migrasi selesai: ${counts.migratedCount} dimigrasi ke encV 3, ${counts.failedCount} gagal.`,
+        counts.failedCount > 0 ? 'warn' : 'ok'
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Gagal memigrasikan dokumen lama.', 'err');
+    } finally {
+      setIsMigratingLegacyDocs(false);
+    }
+  }, [isMigratingLegacyDocs, legacyDocs, keyring, saveRecoveredItemsAsEnvelope, fetchItemsFromBackend, showToast]);
+
+  const handleAutoLegacyRestore = useCallback(async () => {
+    if (isRestoringLegacy) return;
+    setIsRestoringLegacy(true);
+    setLegacyRestoreError('');
+    setLegacyRecoverySummary('');
+    setLegacyDiagnostics(null);
+    setLegacyBudgetExhausted(false);
+    try {
+      setLocalLegacySnapshot(inspectLocalLegacyArchives());
+      const recoveredMap = new Map<string, SecretVaultItem>();
+      const notes: string[] = [];
+
+      // Step 1: Try __sl_enc_items_v2 mirror + Firestore encV 1/2 via server decrypt endpoint (no old passphrase required)
+      const mirrorRes = await recoverEncryptedMirrorItems(legacyDocs);
+      if (mirrorRes.ok === true && mirrorRes.items.length > 0) {
+        for (const it of mirrorRes.items) {
+          recoveredMap.set(it.id, it);
+        }
+        notes.push(
+          `${mirrorRes.items.length} item berhasil dibuka dari mirror/Firestore encV 1/2`
+        );
+      } else if (mirrorRes.ok === false) {
+        notes.push(`Mirror/Firestore encV 1/2: ${mirrorRes.error}`);
+      }
+
+      // Step 2: Try server vault & __sl_v1_blob / __sl_v1_links using current server keys (never deletes blobs)
+      const envRes = await restoreLegacyVault({
+        autoTryServerKeys: true,
+        useLatestCredentials: true,
+        skipLegacyFirestoreWrite: true,
+      });
+      if (envRes.ok === true) {
+        for (const it of envRes.items) {
+          if (!recoveredMap.has(it.id)) recoveredMap.set(it.id, it);
+        }
+        if (envRes.sourcesChecked) setLegacyDiagnostics(envRes.sourcesChecked);
+        setLegacyBudgetExhausted(Boolean(envRes.budgetExhausted));
+        notes.push(
+          `${envRes.items.length} item dibuka dari arsip terenkripsi (${envRes.matchedMode || 'kunci server'})`
+        );
+      } else {
+        const fail = envRes as Extract<typeof envRes, { ok: false }>;
+        if (fail.sourcesChecked) setLegacyDiagnostics(fail.sourcesChecked);
+        setLegacyBudgetExhausted(Boolean(fail.budgetExhausted));
+        if (recoveredMap.size === 0) {
+          setLegacyRestoreError(fail.error || 'Tidak ada kunci server yang cocok dengan arsip lama.');
+        } else {
+          notes.push(`Arsip __sl_v1 belum terbuka: ${fail.error}`);
+        }
+      }
+
+      if (recoveredMap.size > 0) {
+        const counts = await saveRecoveredItemsAsEnvelope(Array.from(recoveredMap.values()));
+        await fetchItemsFromBackend(false);
+        const resultText = `Selesai: +${counts.savedCount} disimpan sebagai encV 3, ${counts.migratedCount} dimigrasi, ${counts.skippedCount} sudah ada, ${counts.failedCount} gagal.${notes.length ? ` (${notes.join('; ')})` : ''}`;
+        setLegacyRecoverySummary(resultText);
+        showToast(
+          `Pemulihan selesai: +${counts.savedCount + counts.migratedCount} item encV 3.`,
+          counts.failedCount > 0 ? 'warn' : 'ok'
+        );
+      }
+    } catch (err: any) {
+      setLegacyRestoreError(err?.message || 'Gagal menjalankan pemulihan otomatis.');
+    } finally {
+      setIsRestoringLegacy(false);
+    }
+  }, [isRestoringLegacy, legacyDocs, saveRecoveredItemsAsEnvelope, fetchItemsFromBackend, showToast]);
+
   const handleLegacyRestore = async (e?: FormEvent) => {
     if (e) e.preventDefault();
     if (isRestoringLegacy) return;
     setIsRestoringLegacy(true);
     setLegacyRestoreError('');
+    setLegacyRecoverySummary('');
+    setLegacyDiagnostics(null);
+    setLegacyBudgetExhausted(false);
     try {
+      setLocalLegacySnapshot(inspectLocalLegacyArchives());
       const res = await restoreLegacyVault({
         oldUsername: legacyOldUsername.trim() || undefined,
         passphrase: legacyPassphrase || undefined,
+        autoTryServerKeys: legacyIncludeServerKeys,
+        useLatestCredentials: legacyIncludeServerKeys,
+        skipLegacyFirestoreWrite: true,
       });
       if (res.ok === true) {
-        setShowLegacyRestoreModal(false);
+        if (res.sourcesChecked) setLegacyDiagnostics(res.sourcesChecked);
+        setLegacyBudgetExhausted(Boolean(res.budgetExhausted));
+        const counts = await saveRecoveredItemsAsEnvelope(res.items);
         setLegacyPassphrase('');
-        showToast('Arsip lama berhasil dipulihkan.', 'ok');
         await fetchItemsFromBackend(false);
+        const detailMode = res.matchedMode ? ` via ${res.matchedMode}` : '';
+        const summary = `Berhasil dibuka${detailMode}: +${counts.savedCount} disimpan sebagai encV 3, ${counts.migratedCount} dimigrasi, ${counts.skippedCount} sudah ada, ${counts.failedCount} gagal. Arsip lama lokal tidak dihapus.`;
+        setLegacyRecoverySummary(summary);
+        showToast(
+          `Arsip lama dipulihkan (+${counts.savedCount + counts.migratedCount} ke encV 3).`,
+          counts.failedCount > 0 ? 'warn' : 'ok'
+        );
       } else {
         const fail = res as Extract<typeof res, { ok: false }>;
+        if (fail.sourcesChecked) setLegacyDiagnostics(fail.sourcesChecked);
+        setLegacyBudgetExhausted(Boolean(fail.budgetExhausted));
         setLegacyRestoreError(fail.error || 'Gagal memulihkan arsip lama.');
       }
-    } catch {
-      setLegacyRestoreError('Gagal menghubungi server pemulihan.');
+    } catch (err: any) {
+      setLegacyRestoreError(err?.message || 'Gagal menghubungi server pemulihan.');
     } finally {
       setIsRestoringLegacy(false);
     }
@@ -2370,12 +2569,25 @@ export default function SecretLockVault({
               initial={{ opacity: 0, y: -6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
-              className="mt-4 flex items-center gap-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-500/35 px-4 py-2.5 text-xs text-sky-800 dark:text-sky-200"
+              className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-500/35 px-4 py-2.5 text-xs text-sky-800 dark:text-sky-200"
             >
-              <History size={15} className="shrink-0" />
-              <span>
-                {legacyDocs.length} dokumen format lama (encV 1/2) tetap utuh di Firestore dan tidak dihapus.
-              </span>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <History size={15} className="shrink-0" />
+                <span>
+                  {legacyDocs.length} dokumen format lama (encV 1/2) tetap utuh di Firestore dan tidak dihapus.
+                </span>
+              </div>
+              {dekUnlocked && (
+                <button
+                  type="button"
+                  disabled={isMigratingLegacyDocs}
+                  onClick={() => void handleMigrateFirestoreLegacyDocs()}
+                  className="shrink-0 rounded-full bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white px-3.5 py-1.5 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {isMigratingLegacyDocs && <Loader2 size={12} className="animate-spin" />}
+                  <span>Migrasi ke encV 3</span>
+                </button>
+              )}
             </motion.div>
           )}
         </AnimatePresence>
@@ -2796,10 +3008,21 @@ export default function SecretLockVault({
                   {isGeneratingBackupCodes && <Loader2 size={18} className="animate-spin" />}
                 </button>
 
-                {(legacyVaultMeta?.hasLegacyVault || legacyVaultMeta?.hasLocalBlob) && (
+                {(legacyVaultMeta?.hasLegacyVault ||
+                  legacyVaultMeta?.hasLocalBlob ||
+                  (legacyVaultMeta?.localMirrorCount || 0) > 0 ||
+                  localLegacySnapshot.hasBlobEnvelope ||
+                  localLegacySnapshot.hasLinksEnvelope ||
+                  localLegacySnapshot.encryptedMirrorCount > 0 ||
+                  legacyDocs.length > 0) && (
                   <button
                     type="button"
-                    onClick={() => setShowLegacyRestoreModal(true)}
+                    onClick={() => {
+                      setLocalLegacySnapshot(inspectLocalLegacyArchives());
+                      setLegacyRestoreError('');
+                      setLegacyRecoverySummary('');
+                      setShowLegacyRestoreModal(true);
+                    }}
                     className="w-full px-5 py-4 min-h-[60px] flex items-center justify-between text-left hover:bg-zinc-100 dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
                   >
                     <div className="flex items-center gap-3">
@@ -2808,7 +3031,9 @@ export default function SecretLockVault({
                         <p className="text-sm font-medium text-zinc-950 dark:text-white">
                           Pulihkan Arsip Lama
                         </p>
-                        <p className="text-xs text-zinc-500">Arsip terenkripsi ditemukan</p>
+                        <p className="text-xs text-zinc-500">
+                          Cek arsip server, browser lokal, dan Firestore encV 1/2
+                        </p>
                       </div>
                     </div>
                   </button>
@@ -3105,7 +3330,7 @@ export default function SecretLockVault({
               exit={{ y: 40, opacity: 0 }}
               transition={{ duration: 0.18 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md bg-zinc-950 border-t sm:border border-white/[0.12] rounded-t-2xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4"
+              className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-zinc-950 border-t sm:border border-white/[0.12] rounded-t-2xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4"
             >
               <div className="flex items-center justify-between">
                 <h3 className="text-[17px] font-bold text-white">Pulihkan Arsip Lama</h3>
@@ -3117,6 +3342,69 @@ export default function SecretLockVault({
                   <X size={20} />
                 </button>
               </div>
+
+              {/* Honest Detected Archive Sources */}
+              <div className="rounded-xl border border-white/[0.1] bg-zinc-900/70 p-3 space-y-1.5 text-[11px]">
+                <p className="font-semibold text-zinc-200">Sumber Arsip Terdeteksi</p>
+                <div className="grid grid-cols-1 gap-1 text-zinc-400">
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Arsip Server</span>
+                    <span className={legacyVaultMeta?.hasLegacyVault ? 'text-emerald-300' : 'text-zinc-500'}>
+                      {legacyVaultMeta?.hasLegacyVault
+                        ? `Ada (revisi ${legacyVaultMeta.rev})`
+                        : 'Tidak ditemukan'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Browser __sl_v1_blob</span>
+                    <span className={localLegacySnapshot.hasBlobEnvelope ? 'text-emerald-300' : 'text-zinc-500'}>
+                      {localLegacySnapshot.hasBlobEnvelope
+                        ? `Ada (${Math.max(1, Math.round(localLegacySnapshot.blobBytes / 1024))} KB)`
+                        : 'Tidak ada'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Browser __sl_v1_links</span>
+                    <span className={localLegacySnapshot.hasLinksEnvelope ? 'text-emerald-300' : 'text-zinc-500'}>
+                      {localLegacySnapshot.hasLinksEnvelope
+                        ? `Ada (${Math.max(1, Math.round(localLegacySnapshot.linksBytes / 1024))} KB)`
+                        : 'Tidak ada'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Mirror __sl_enc_items_v2</span>
+                    <span className={localLegacySnapshot.encryptedMirrorCount > 0 ? 'text-sky-300' : 'text-zinc-500'}>
+                      {localLegacySnapshot.encryptedMirrorCount > 0
+                        ? `${localLegacySnapshot.encryptedMirrorCount} dokumen`
+                        : 'Tidak ada'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Firestore encV 1/2</span>
+                    <span className={legacyDocs.length > 0 ? 'text-sky-300' : 'text-zinc-500'}>
+                      {legacyDocs.length > 0 ? `${legacyDocs.length} dokumen` : 'Tidak ada'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 1-click Automatic Recovery (mirror, Firestore encV 1/2, and current server keys) */}
+              <button
+                type="button"
+                disabled={isRestoringLegacy}
+                onClick={() => void handleAutoLegacyRestore()}
+                className="w-full min-h-[44px] rounded-full border border-sky-400/40 bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-50 text-sky-200 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {isRestoringLegacy && <Loader2 size={14} className="animate-spin" />}
+                <span>Coba Pulihkan Otomatis (Server + Mirror + Firestore)</span>
+              </button>
+
+              <div className="flex items-center gap-3 text-[11px] text-zinc-500">
+                <div className="flex-1 h-px bg-white/[0.1]" />
+                <span>atau gunakan sandi lama</span>
+                <div className="flex-1 h-px bg-white/[0.1]" />
+              </div>
+
               <form onSubmit={(e) => void handleLegacyRestore(e)} className="space-y-3">
                 <input
                   type="text"
@@ -3129,20 +3417,78 @@ export default function SecretLockVault({
                   type="password"
                   value={legacyPassphrase}
                   onChange={(e) => setLegacyPassphrase(e.target.value)}
-                  placeholder="Sandi lama / terbaru"
+                  placeholder="Sandi lama / hash / kunci asli"
                   className="w-full min-h-[48px] rounded-2xl border border-white/[0.14] bg-black px-4 text-sm text-white outline-none"
                 />
-                {legacyRestoreError && (
-                  <p className="text-xs text-rose-300">{legacyRestoreError}</p>
+                <label className="flex items-center gap-2.5 text-xs text-zinc-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={legacyIncludeServerKeys}
+                    onChange={(e) => setLegacyIncludeServerKeys(e.target.checked)}
+                    className="rounded border-white/25 bg-black accent-[#1d9bf0]"
+                  />
+                  <span>Sertakan kombinasi kunci server saat ini</span>
+                </label>
+
+                {legacyRecoverySummary && (
+                  <p className="rounded-xl border border-emerald-500/30 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200 leading-relaxed">
+                    {legacyRecoverySummary}
+                  </p>
                 )}
+
+                {legacyRestoreError && (
+                  <div className="rounded-xl border border-rose-500/30 bg-rose-950/40 px-3 py-2 space-y-1.5">
+                    <p className="text-xs text-rose-200 leading-relaxed">{legacyRestoreError}</p>
+                    {legacyBudgetExhausted && (
+                      <p className="text-[11px] text-amber-200/90">
+                        Catatan: Waktu pemindaian berakhir sebelum semua variasi sekunder selesai diuji.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {legacyDiagnostics && legacyDiagnostics.some((d) => d.present) && (
+                  <div className="rounded-xl border border-white/[0.08] bg-black/50 px-3 py-2 text-[11px] text-zinc-400 space-y-1">
+                    <p className="font-medium text-zinc-300">Diagnostik Pemindaian</p>
+                    {legacyDiagnostics
+                      .filter((d) => d.present)
+                      .map((d) => (
+                        <div key={d.source} className="space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-zinc-300">
+                              {d.source === 'server'
+                                ? 'Server'
+                                : d.source === 'localBlob'
+                                ? '__sl_v1_blob'
+                                : '__sl_v1_links'}
+                            </span>
+                            <span className={d.matched ? 'text-emerald-300' : d.budgetExhausted ? 'text-amber-300' : 'text-zinc-400'}>
+                              {d.matched
+                                ? `Cocok (${d.matchedMode || 'ok'})`
+                                : `${d.testedCount} uji${d.budgetExhausted ? ' (waktu habis)' : ' (tuntas)'}`}
+                            </span>
+                          </div>
+                          {d.passesCompleted.length > 0 && (
+                            <p className="text-[10px] text-zinc-500 truncate">
+                              Tahap: {d.passesCompleted.join(', ')}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                )}
+
                 <button
                   type="submit"
                   disabled={isRestoringLegacy}
-                  className="w-full min-h-[48px] rounded-full bg-[#1d9bf0] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full min-h-[48px] rounded-full bg-[#1d9bf0] disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {isRestoringLegacy && <Loader2 size={16} className="animate-spin" />}
-                  <span>Pulihkan</span>
+                  <span>Pulihkan dengan Kunci</span>
                 </button>
+                <p className="text-[11px] text-zinc-500 text-center">
+                  Item yang berhasil dipulihkan langsung dienkripsi ulang ke format encV 3. Arsip lama tidak dihapus.
+                </p>
               </form>
             </motion.div>
           </motion.div>

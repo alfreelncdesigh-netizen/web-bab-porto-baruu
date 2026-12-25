@@ -532,23 +532,87 @@ export async function fetchSecretItems(): Promise<
   }
 }
 
+export interface LegacySourceDiagnostic {
+  source: 'server' | 'localBlob' | 'localLinks';
+  present: boolean;
+  rev?: number | null;
+  updatedAt?: string | null;
+  bytes?: number;
+  testedCount: number;
+  matched: boolean;
+  matchedMode?: string | null;
+  matchedIterations?: number | null;
+  budgetExhausted: boolean;
+  passesCompleted: string[];
+}
+
+export interface LocalLegacyArchivesSnapshot {
+  hasBlobEnvelope: boolean;
+  blobBytes: number;
+  hasLinksEnvelope: boolean;
+  linksBytes: number;
+  encryptedMirrorCount: number;
+  encryptedMirrorIds: string[];
+}
+
 export interface LegacyVaultMeta {
   hasLegacyVault: boolean;
   hasLocalBlob: boolean;
+  localMirrorCount?: number;
   updatedAt: string | null;
   rev: number;
 }
 
-export function hasLocalLegacyBlob(): boolean {
-  try {
-    return Boolean(
-      typeof window !== 'undefined' &&
-        (window.localStorage.getItem(VAULT_STORAGE_KEY) ||
-          window.localStorage.getItem(VAULT_LINKS_STORAGE_KEY))
-    );
-  } catch {
-    return false;
+export function inspectLocalLegacyArchives(): LocalLegacyArchivesSnapshot {
+  if (typeof window === 'undefined') {
+    return {
+      hasBlobEnvelope: false,
+      blobBytes: 0,
+      hasLinksEnvelope: false,
+      linksBytes: 0,
+      encryptedMirrorCount: 0,
+      encryptedMirrorIds: [],
+    };
   }
+  let hasBlobEnvelope = false;
+  let blobBytes = 0;
+  let hasLinksEnvelope = false;
+  let linksBytes = 0;
+  try {
+    const rawBlob = window.localStorage.getItem(VAULT_STORAGE_KEY);
+    if (rawBlob) {
+      blobBytes = rawBlob.length;
+      const parsed = JSON.parse(rawBlob) as EncryptedEnvelope;
+      hasBlobEnvelope = Boolean(parsed && parsed.v === 1 && parsed.s && parsed.iv && parsed.ct);
+    }
+  } catch {
+    hasBlobEnvelope = false;
+  }
+  try {
+    const rawLinks = window.localStorage.getItem(VAULT_LINKS_STORAGE_KEY);
+    if (rawLinks) {
+      linksBytes = rawLinks.length;
+      const parsed = JSON.parse(rawLinks) as EncryptedEnvelope;
+      hasLinksEnvelope = Boolean(parsed && parsed.v === 1 && parsed.s && parsed.iv && parsed.ct);
+    }
+  } catch {
+    hasLinksEnvelope = false;
+  }
+  const mirror = readEncryptedItemsMirror();
+  const encryptedMirrorIds = Object.keys(mirror);
+  return {
+    hasBlobEnvelope,
+    blobBytes,
+    hasLinksEnvelope,
+    linksBytes,
+    encryptedMirrorCount: encryptedMirrorIds.length,
+    encryptedMirrorIds,
+  };
+}
+
+export function hasLocalLegacyBlob(): boolean {
+  const snap = inspectLocalLegacyArchives();
+  return snap.hasBlobEnvelope || snap.hasLinksEnvelope || snap.encryptedMirrorCount > 0;
 }
 
 function readLocalLegacyEnvelopeByKey(key: string): EncryptedEnvelope | null {
@@ -566,8 +630,90 @@ function readLocalLegacyEnvelopeByKey(key: string): EncryptedEnvelope | null {
   }
 }
 
+export async function recoverEncryptedMirrorItems(
+  extraRawDocs: Array<{ id: string; data: Record<string, any> }> = []
+): Promise<
+  | {
+      ok: true;
+      items: SecretVaultItem[];
+      mirrorInputCount: number;
+      firestoreLegacyInputCount: number;
+      undecryptableCount: number;
+    }
+  | {
+      ok: false;
+      status: number;
+      error: string;
+    }
+> {
+  const mirror = readEncryptedItemsMirror();
+  const mirrorDocs = Object.entries(mirror).map(([id, data]) => ({
+    id,
+    data: data as unknown as Record<string, any>,
+  }));
+
+  const seenIds = new Set<string>();
+  const combined: Array<{ id: string; data: Record<string, any> }> = [];
+  for (const doc of extraRawDocs) {
+    if (!doc?.id || !doc?.data || seenIds.has(doc.id)) continue;
+    seenIds.add(doc.id);
+    combined.push(doc);
+  }
+  for (const doc of mirrorDocs) {
+    if (!doc?.id || !doc?.data || seenIds.has(doc.id)) continue;
+    seenIds.add(doc.id);
+    combined.push(doc);
+  }
+
+  if (combined.length === 0) {
+    return {
+      ok: true,
+      items: [],
+      mirrorInputCount: 0,
+      firestoreLegacyInputCount: 0,
+      undecryptableCount: 0,
+    };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+  try {
+    const resp = await fetch('/api/secret-lock/items/decrypt', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: SECRET_LOCK_HEADERS,
+      body: JSON.stringify({ docs: combined }),
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data?.ok) {
+      return {
+        ok: false,
+        status: resp.status,
+        error: data?.error || 'Gagal mendekripsi dokumen format lama (encV 1/2) melalui server.',
+      };
+    }
+    return {
+      ok: true,
+      items: Array.isArray(data.items) ? (data.items as SecretVaultItem[]) : [],
+      mirrorInputCount: mirrorDocs.length,
+      firestoreLegacyInputCount: extraRawDocs.length,
+      undecryptableCount: Number(data.undecryptableCount || 0),
+    };
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      return { ok: false, status: 504, error: 'Batas waktu habis saat mendekripsi dokumen encV 1/2.' };
+    }
+    return { ok: false, status: 0, error: 'Tidak dapat terhubung ke server.' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function fetchLegacyVaultMeta(): Promise<LegacyVaultMeta> {
-  const localBlob = hasLocalLegacyBlob();
+  const snap = inspectLocalLegacyArchives();
+  const localBlob = snap.hasBlobEnvelope || snap.hasLinksEnvelope;
   try {
     const resp = await fetch('/api/secret-lock/legacy-vault', {
       method: 'GET',
@@ -577,16 +723,29 @@ export async function fetchLegacyVaultMeta(): Promise<LegacyVaultMeta> {
     });
     const data = await resp.json().catch(() => null);
     if (!resp.ok || !data?.ok) {
-      return { hasLegacyVault: false, hasLocalBlob: localBlob, updatedAt: null, rev: 0 };
+      return {
+        hasLegacyVault: false,
+        hasLocalBlob: localBlob,
+        localMirrorCount: snap.encryptedMirrorCount,
+        updatedAt: null,
+        rev: 0,
+      };
     }
     return {
       hasLegacyVault: Boolean(data.hasLegacyVault),
       hasLocalBlob: localBlob,
+      localMirrorCount: snap.encryptedMirrorCount,
       updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : null,
       rev: typeof data.rev === 'number' ? data.rev : 0,
     };
   } catch {
-    return { hasLegacyVault: false, hasLocalBlob: localBlob, updatedAt: null, rev: 0 };
+    return {
+      hasLegacyVault: false,
+      hasLocalBlob: localBlob,
+      localMirrorCount: snap.encryptedMirrorCount,
+      updatedAt: null,
+      rev: 0,
+    };
   }
 }
 
@@ -596,6 +755,7 @@ export async function restoreLegacyVault(options: {
   autoTryServerKeys?: boolean;
   useLatestCredentials?: boolean;
   includeLocalBlob?: boolean;
+  skipLegacyFirestoreWrite?: boolean;
 }): Promise<
   | {
       ok: true;
@@ -604,12 +764,22 @@ export async function restoreLegacyVault(options: {
       savedToFirestoreCount: number;
       persistedToFirestore: boolean;
       encryptedWithNewHash?: boolean;
+      matchedMode?: string | null;
+      matchedIterations?: number | null;
+      testedDerivations?: number;
+      budgetExhausted?: boolean;
+      passesCompleted?: string[];
+      sourcesChecked?: LegacySourceDiagnostic[];
       warning?: string;
     }
   | {
       ok: false;
       status: number;
       code?: string;
+      testedDerivations?: number;
+      budgetExhausted?: boolean;
+      passesCompleted?: string[];
+      sourcesChecked?: LegacySourceDiagnostic[];
       error: string;
     }
 > {
@@ -629,6 +799,7 @@ export async function restoreLegacyVault(options: {
         ...(options.oldUsername ? { oldUsername: options.oldUsername } : {}),
         ...(options.autoTryServerKeys ? { autoTryServerKeys: true } : {}),
         ...(options.useLatestCredentials ? { useLatestCredentials: true } : {}),
+        ...(options.skipLegacyFirestoreWrite ? { skipLegacyEncrypt: true } : {}),
         ...(localEnvelope ? { localEnvelope } : {}),
         ...(localLinksEnvelope ? { localLinksEnvelope } : {}),
       }),
@@ -640,6 +811,12 @@ export async function restoreLegacyVault(options: {
         ok: false,
         status: resp.status,
         code: data?.code,
+        testedDerivations:
+          typeof data?.testedDerivations === 'number' ? data.testedDerivations : undefined,
+        budgetExhausted:
+          typeof data?.budgetExhausted === 'boolean' ? data.budgetExhausted : undefined,
+        passesCompleted: Array.isArray(data?.passesCompleted) ? data.passesCompleted : undefined,
+        sourcesChecked: Array.isArray(data?.sourcesChecked) ? data.sourcesChecked : undefined,
         error: data?.error || 'Gagal memulihkan arsip Secret Lock lama.',
       };
     }
@@ -652,12 +829,12 @@ export async function restoreLegacyVault(options: {
         }>)
       : [];
 
-    // Merge & write recovered encrypted items directly to Firestore via client Firebase Web SDK
+    // Caller using encV 3 envelope encryption skips legacy encV 1/2 Firestore writes.
     let savedToFirestoreCount = 0;
     let persistedToFirestore = false;
     let warning: string | undefined;
 
-    if (encryptedEntries.length > 0) {
+    if (!options.skipLegacyFirestoreWrite && encryptedEntries.length > 0) {
       try {
         const existingDocs = await listRawSecretItemDocsFromClient(500);
         const existingIds = new Set(existingDocs.map((d) => d.id));
@@ -682,6 +859,14 @@ export async function restoreLegacyVault(options: {
       persistedToFirestore,
       encryptedWithNewHash:
         typeof data.encryptedWithNewHash === 'boolean' ? data.encryptedWithNewHash : undefined,
+      matchedMode: typeof data.matchedMode === 'string' ? data.matchedMode : null,
+      matchedIterations: typeof data.matchedIterations === 'number' ? data.matchedIterations : null,
+      testedDerivations:
+        typeof data?.testedDerivations === 'number' ? data.testedDerivations : undefined,
+      budgetExhausted:
+        typeof data?.budgetExhausted === 'boolean' ? data.budgetExhausted : undefined,
+      passesCompleted: Array.isArray(data?.passesCompleted) ? data.passesCompleted : undefined,
+      sourcesChecked: Array.isArray(data?.sourcesChecked) ? data.sourcesChecked : undefined,
       warning,
     };
   } catch {
