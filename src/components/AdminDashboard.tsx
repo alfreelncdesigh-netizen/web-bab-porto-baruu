@@ -1,4 +1,4 @@
-import { signInWithPopup, GoogleAuthProvider, onAuthStateChanged } from 'firebase/auth';
+import { signInWithPopup, GoogleAuthProvider } from 'firebase/auth';
 import { auth, db } from '../lib/firebase';
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -109,7 +109,9 @@ export default function AdminDashboard() {
     }
   };
 
-  // Cek sesi yang sudah tersimpan di browser (sessionStorage) dan Firebase Auth saat pertama kali dimuat
+  // Cek sesi admin eksplisit yang tersimpan di browser (sessionStorage) saat pertama kali dimuat.
+  // Jangan auto-login dari Firebase Auth (onAuthStateChanged) karena sesi Google dipakai oleh Secret Lock
+  // dan akan langsung melewati form login saat pengguna klik teks hak cipta di footer.
   useEffect(() => {
     const checkExistingSession = async () => {
       try {
@@ -144,35 +146,7 @@ export default function AdminDashboard() {
         }
       } catch {}
 
-      // Cek akun Google aktif via Firebase Auth
-      const unsub = onAuthStateChanged(auth, async (user) => {
-        if (user && user.email) {
-          const email = user.email.toLowerCase().trim();
-          const isMaster = MASTER_ADMINS.includes(email);
-          let isAllowed = isMaster;
-
-          if (!isAllowed) {
-            try {
-              const userDoc = await getDoc(doc(db, 'adminUsers', email));
-              if (userDoc.exists() && userDoc.data().status === 'allowed') {
-                isAllowed = true;
-              }
-            } catch (err) {
-              console.warn("Error checking admin access", err);
-            }
-          }
-
-          if (isAllowed) {
-            setActiveAdminName(email);
-            setAdminRole(isMaster ? 'master' : 'admin');
-            sessionStorage.setItem('admin_auth_user', JSON.stringify({ username: email, role: isMaster ? 'master' : 'admin' }));
-            setIsAuth(true);
-          }
-        }
-        setIsChecking(false);
-      });
-
-      return () => unsub();
+      setIsChecking(false);
     };
 
     checkExistingSession();
@@ -457,8 +431,39 @@ export default function AdminDashboard() {
     try {
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
-      await signInWithPopup(auth, provider);
+      const cred = await signInWithPopup(auth, provider);
+      const user = cred.user;
+      const email = user?.email?.toLowerCase().trim() || '';
+      if (!email) {
+        setError('Akun Google tidak memiliki alamat email yang valid.');
+        return;
+      }
+
+      const isMaster = MASTER_ADMINS.includes(email);
+      let isAllowed = isMaster;
+
+      if (!isAllowed) {
+        try {
+          const userDoc = await getDoc(doc(db, 'adminUsers', email));
+          if (userDoc.exists() && userDoc.data().status === 'allowed') {
+            isAllowed = true;
+          }
+        } catch (err) {
+          console.warn("Error checking admin access", err);
+        }
+      }
+
+      if (!isAllowed) {
+        setError(`Akun ${email} tidak memiliki akses administrator.`);
+        return;
+      }
+
+      const role = isMaster ? 'master' : 'admin';
+      setActiveAdminName(email);
+      setAdminRole(role);
+      sessionStorage.setItem('admin_auth_user', JSON.stringify({ username: email, role }));
       sessionStorage.setItem('admin_auth_token', 'alfreelnc_admin_auth_verified');
+      setIsAuth(true);
     } catch (err: any) {
       const msg = err?.message || String(err || '');
       console.warn("Google login error:", msg);

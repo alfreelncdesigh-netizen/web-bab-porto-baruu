@@ -230,7 +230,14 @@ export default function Footer() {
           <div className="flex items-center justify-center sm:justify-start gap-2.5">
             <button
               type="button"
-              onClick={() => window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'admin' } }))}
+              onClick={() => {
+                try {
+                  sessionStorage.removeItem('admin_auth_user');
+                  sessionStorage.removeItem('admin_auth_token');
+                } catch {}
+                window.dispatchEvent(new CustomEvent('admin_auth_changed', { detail: { isAuth: false } }));
+                window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'admin' } }));
+              }}
               className="text-xs text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white transition-colors font-mono font-medium tracking-wider uppercase text-center sm:text-left cursor-pointer focus:outline-none"
               title="Masuk ke Mode Admin"
               aria-label="Masuk ke Mode Admin"
