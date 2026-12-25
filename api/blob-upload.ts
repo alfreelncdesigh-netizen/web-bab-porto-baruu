@@ -240,26 +240,30 @@ export default async function handler(
         });
 
         const cleanUrl = stripDownloadQueryParam(blob.url);
-        const serverCached = await saveMediaToServerCache(
-          cleanUrl,
-          fileBuffer,
-          typeInfo.mime,
-          path.basename(blob.pathname),
-          { awaitFirestore: true }
-        );
+        const isStubMemoryUrl = /^https?:\/\/memory\.local\.blob(?:\/|$)/i.test(cleanUrl);
+        if (!isStubMemoryUrl && cleanUrl) {
+          const serverCached = await saveMediaToServerCache(
+            cleanUrl,
+            fileBuffer,
+            typeInfo.mime,
+            path.basename(blob.pathname),
+            { awaitFirestore: true }
+          );
 
-        res.statusCode = 200;
-        res.setHeader('Content-Type', 'application/json');
-        res.end(
-          JSON.stringify({
-            url: cleanUrl,
-            pathname: blob.pathname,
-            size: fileBuffer.length,
-            storage: 'vercel-blob',
-            serverCached,
-          })
-        );
-        return;
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(
+            JSON.stringify({
+              url: cleanUrl,
+              pathname: blob.pathname,
+              size: fileBuffer.length,
+              storage: 'vercel-blob',
+              serverCached,
+            })
+          );
+          return;
+        }
+        // Stub runtime (memory.local.blob) tidak dapat diakses browser; lanjutkan ke server cache persisten di bawah.
       } catch (blobErr: any) {
         if (!isQuotaOrOriginFailure(blobErr)) {
           throw blobErr;

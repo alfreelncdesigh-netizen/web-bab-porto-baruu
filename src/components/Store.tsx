@@ -37,6 +37,13 @@ import { deleteCookie } from '../lib/cookies';
 import { compressAndUpload } from '../lib/storageUploader';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useHideHeaderWhileOpen } from '../lib/overlayVisibility';
+import OrderWhatsAppModal from './OrderWhatsAppModal';
+import {
+  ADMIN_WHATSAPP_NUMBER,
+  generateOrderCode,
+  isValidOrderCode,
+  normalizeWhatsAppNumber,
+} from '../lib/orderWhatsApp';
 
 interface StoreProps {
   isOrderView?: boolean;
@@ -44,6 +51,45 @@ interface StoreProps {
 
 const ORDER_DRAFT_SESSION_KEY = 'order_draft_session_v1';
 const ORDER_STEP_SESSION_KEY = 'order_step_session_v1';
+const ORDER_IDENTITY_SESSION_KEY = 'order_identity_session_v1';
+
+interface StoredOrderIdentity {
+  id: string;
+  orderCode: string;
+}
+
+function readOrderIdentityFromSession(): StoredOrderIdentity | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(ORDER_IDENTITY_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed.id === 'string' &&
+      parsed.id.trim().length > 0 &&
+      isValidOrderCode(parsed.orderCode)
+    ) {
+      return { id: parsed.id.trim(), orderCode: String(parsed.orderCode).trim() };
+    }
+  } catch {
+    // Ignore storage read error
+  }
+  return null;
+}
+
+function saveOrderIdentityToSession(identity: StoredOrderIdentity | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (identity && identity.id && isValidOrderCode(identity.orderCode)) {
+      window.sessionStorage.setItem(ORDER_IDENTITY_SESSION_KEY, JSON.stringify(identity));
+    } else {
+      window.sessionStorage.removeItem(ORDER_IDENTITY_SESSION_KEY);
+    }
+  } catch {
+    // Ignore storage quota error
+  }
+}
 
 interface OrderStepDef {
   id: 1 | 2 | 3 | 4;
@@ -231,13 +277,7 @@ function validateOrderForm(data: OrderFormData): ValidationErrors {
 
 export default function Store({ isOrderView = false }: StoreProps) {
   const { t } = useLanguage();
-  const getCleanPhone = (phoneStr?: string) => {
-    let phone = (phoneStr || '6282394549268').replace(/\D/g, '');
-    if (phone.startsWith('0')) {
-      phone = '62' + phone.substring(1);
-    }
-    return phone || '6282394549268';
-  };
+  const getCleanPhone = (phoneStr?: string) => normalizeWhatsAppNumber(phoneStr || ADMIN_WHATSAPP_NUMBER);
 
   const deduplicatePosters = (list: PromoPosterItem[]): PromoPosterItem[] => {
     const seen = new Set<string>();
@@ -299,6 +339,15 @@ export default function Store({ isOrderView = false }: StoreProps) {
 
   const [isUploading, setIsUploading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const initialOrderIdentity = useMemo(() => readOrderIdentityFromSession(), []);
+  const activeOrderIdRef = useRef<string>(initialOrderIdentity?.id || '');
+  const shouldResetIdentityOnCloseRef = useRef(false);
+  const [activeOrderCode, setActiveOrderCode] = useState<string>(
+    initialOrderIdentity?.orderCode || ''
+  );
+  const [orderSyncNotice, setOrderSyncNotice] = useState<string | null>(null);
+  const [showWaConfirmModal, setShowWaConfirmModal] = useState(false);
+  const orderSyncedInModalRef = useRef(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [showServiceModal, setShowServiceModal] = useState(false);
   const [showCancelPopup, setShowCancelPopup] = useState(false);
@@ -307,7 +356,7 @@ export default function Store({ isOrderView = false }: StoreProps) {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   useHideHeaderWhileOpen(
-    showPaymentModal || showServiceModal || showCancelPopup || showNavPopup,
+    showWaConfirmModal || showPaymentModal || showServiceModal || showCancelPopup || showNavPopup,
     'store-modal'
   );
 
@@ -383,9 +432,14 @@ export default function Store({ isOrderView = false }: StoreProps) {
     setTouched({});
     setHasSubmittedOnce(false);
     setIsDraftLoaded(false);
+    activeOrderIdRef.current = '';
+    shouldResetIdentityOnCloseRef.current = false;
+    setActiveOrderCode('');
+    setOrderSyncNotice(null);
     try {
       window.sessionStorage.removeItem(ORDER_DRAFT_SESSION_KEY);
       window.sessionStorage.removeItem(ORDER_STEP_SESSION_KEY);
+      window.sessionStorage.removeItem(ORDER_IDENTITY_SESSION_KEY);
     } catch {}
     deleteCookie('order_draft');
   };
@@ -701,6 +755,107 @@ export default function Store({ isOrderView = false }: StoreProps) {
     }
   };
 
+  const ensureOrderIdentity = (): StoredOrderIdentity => {
+    const existingId = activeOrderIdRef.current;
+    if (existingId && isValidOrderCode(activeOrderCode)) {
+      return { id: existingId, orderCode: activeOrderCode };
+    }
+    const stored = readOrderIdentityFromSession();
+    if (stored) {
+      activeOrderIdRef.current = stored.id;
+      setActiveOrderCode(stored.orderCode);
+      return stored;
+    }
+    const nextIdentity: StoredOrderIdentity = {
+      id: `order_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      orderCode: generateOrderCode(),
+    };
+    activeOrderIdRef.current = nextIdentity.id;
+    setActiveOrderCode(nextIdentity.orderCode);
+    saveOrderIdentityToSession(nextIdentity);
+    return nextIdentity;
+  };
+
+  const buildOrderPayload = (identity: StoredOrderIdentity) => {
+    const layanan =
+      formData.jenisLayanan === 'Lainnya'
+        ? formData.layananLainnya || 'Lainnya'
+        : formData.jenisLayanan;
+    const selectedService = servicesList.find((s) => s.name === formData.jenisLayanan);
+    const kategoriDesain =
+      selectedService?.category ||
+      (formData.jenisLayanan === 'Lainnya' ? 'Kustom Khusus' : '-');
+    const referensiLink = formData.referensiUrl
+      ? toAbsoluteReferenceUrl(formData.referensiUrl)
+      : '';
+
+    const { total, breakdown } = getPriceBreakdown();
+    const estimasiWaktuPengerjaan = getEstimatedWorkDuration(formData.deadline);
+
+    return {
+      id: identity.id,
+      orderCode: identity.orderCode,
+      nama: formData.nama.trim(),
+      whatsapp: formData.whatsapp.trim(),
+      email: formData.email.trim() || '',
+      sosmed: formData.sosmed.trim() || '',
+      layanan,
+      kategori: kategoriDesain,
+      tujuan: formData.tujuan.trim() || '',
+      gaya: formData.gaya.trim() || '',
+      format: formData.format.trim() || '',
+      jumlah: formData.jumlah.trim() || '1',
+      deadline: formData.deadline || '',
+      estimasiWaktu: estimasiWaktuPengerjaan,
+      budget: formData.budget.trim() || '',
+      referensiUrl: referensiLink,
+      materi: formData.materi.trim() || '',
+      materiPendukung: formData.materiPendukung.trim() || '',
+      catatan: formData.catatan.trim() || '',
+      breakdown,
+      totalEstimasi: total,
+      status: 'pending' as const,
+      createdAt: new Date().toISOString(),
+    };
+  };
+
+  const syncOrderToBackend = async (identity: StoredOrderIdentity, clearNoticeOnSuccess = true) => {
+    const orderRecord = buildOrderPayload(identity);
+    try {
+      const res = await fetch('/api/orders', {
+        method: 'POST',
+        cache: 'no-store',
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(orderRecord),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+      const canonicalCode = String(data?.orderCode || data?.order?.orderCode || '').trim();
+      if (isValidOrderCode(canonicalCode) && canonicalCode !== identity.orderCode) {
+        const updatedIdentity: StoredOrderIdentity = {
+          id: identity.id,
+          orderCode: canonicalCode,
+        };
+        activeOrderIdRef.current = updatedIdentity.id;
+        setActiveOrderCode(canonicalCode);
+        saveOrderIdentityToSession(updatedIdentity);
+      }
+      if (clearNoticeOnSuccess) {
+        setOrderSyncNotice(null);
+      }
+      return true;
+    } catch (err) {
+      console.warn('Notice: Order record background sync:', err);
+      setOrderSyncNotice(
+        'Data pesanan sedang disinkronkan ulang ke sistem admin. Anda tetap dapat menyimpan gambar dan melanjutkan ke WhatsApp.'
+      );
+      return false;
+    }
+  };
+
   const handleSendToWhatsApp = () => {
     // Guard against accidental click bleed-through immediately after transitioning from Step 3 to Step 4
     if (currentStep !== 4) return;
@@ -728,156 +883,47 @@ export default function Store({ isOrderView = false }: StoreProps) {
     }
     if (isSubmitting) return;
 
+    const identity = ensureOrderIdentity();
+    orderSyncedInModalRef.current = false;
+    shouldResetIdentityOnCloseRef.current = false;
+    setOrderSyncNotice(null);
+    setShowWaConfirmModal(true);
+
+    // Segera simpan/upsert seluruh informasi pesanan + kode 6 digit ke backend saat pop-up dibuka
+    void syncOrderToBackend(identity);
+  };
+
+  const handleProceedWhatsAppFromModal = () => {
+    if (orderSyncedInModalRef.current) return;
+    orderSyncedInModalRef.current = true;
+    shouldResetIdentityOnCloseRef.current = true;
     setIsSubmitting(true);
+
     try {
-      const layanan =
-        formData.jenisLayanan === 'Lainnya'
-          ? formData.layananLainnya || 'Lainnya'
-          : formData.jenisLayanan;
-      const selectedService = servicesList.find((s) => s.name === formData.jenisLayanan);
-      const kategoriDesain =
-        selectedService?.category ||
-        (formData.jenisLayanan === 'Lainnya' ? 'Kustom Khusus' : '-');
-      const referensiLink = formData.referensiUrl
-        ? toAbsoluteReferenceUrl(formData.referensiUrl)
-        : '';
-
-      const { total, breakdown } = getPriceBreakdown();
-      const hargaRincian =
-        breakdown.length > 0
-          ? breakdown.map((b) => `${b.label} (${formatIDR(b.price)})`).join(', ')
-          : '-';
-      const estimasiWaktuPengerjaan = getEstimatedWorkDuration(formData.deadline);
-      const deadlineFormatted = formatDeadlineIndonesia(formData.deadline);
-
-      // Background sync ke /api/orders tanpa memblokir buka WhatsApp
-      const orderId = `order_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-      const orderRecord = {
-        id: orderId,
-        nama: formData.nama.trim(),
-        whatsapp: formData.whatsapp.trim(),
-        email: formData.email.trim() || '',
-        sosmed: formData.sosmed.trim() || '',
-        layanan,
-        kategori: kategoriDesain,
-        tujuan: formData.tujuan.trim() || '',
-        gaya: formData.gaya.trim() || '',
-        format: formData.format.trim() || '',
-        jumlah: formData.jumlah.trim() || '1',
-        deadline: formData.deadline || '',
-        estimasiWaktu: estimasiWaktuPengerjaan,
-        budget: formData.budget.trim() || '',
-        referensiUrl: referensiLink,
-        materi: formData.materi.trim() || '',
-        materiPendukung: formData.materiPendukung.trim() || '',
-        catatan: formData.catatan.trim() || '',
-        totalEstimasi: total,
-        status: 'pending' as const,
-        createdAt: new Date().toISOString(),
-      };
-
-      void fetch('/api/orders', {
-        method: 'POST',
-        cache: 'no-store',
-        keepalive: true,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(orderRecord),
-      }).catch((err) => {
-        console.warn('Notice: Order record background sync:', err);
-      });
-
-      const now = new Date();
-      const hariList = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-      const bulanList = [
-        'Januari',
-        'Februari',
-        'Maret',
-        'April',
-        'Mei',
-        'Juni',
-        'Juli',
-        'Agustus',
-        'September',
-        'Oktober',
-        'November',
-        'Desember',
-      ];
-      const hariNama = hariList[now.getDay()];
-      const tanggalStr = String(now.getDate()).padStart(2, '0');
-      const bulanNama = bulanList[now.getMonth()];
-      const tahunStr = String(now.getFullYear());
-      const waktuPemesanan = `${String(now.getHours()).padStart(2, '0')}:${String(
-        now.getMinutes()
-      ).padStart(2, '0')}`;
-
-      const emailLine = formData.email.trim() ? `\nEmail: ${formData.email.trim()}` : '';
-
-      const message = `━━━━━━━━━━━━━━━━━━━━
-FORMULIR PEMESANAN
-JASA DESAIN ALFREELNC
-━━━━━━━━━━━━━━━━━━━━
-Mohon lengkapi format pemesanan berikut untuk memudahkan proses konsultasi dan pengerjaan desain.
-1. INFORMASI PEMESAN
-Nama: ${formData.nama.trim() || '-'}
-Nomor WhatsApp: ${formData.whatsapp.trim() || '-'}${emailLine}
-Nama Brand/Instansi: ${formData.sosmed.trim() || '-'}
-2. DETAIL PEMESANAN
-Jenis Layanan: ${layanan || '-'}
-Jenis/Kategori Desain: ${kategoriDesain}
-Konsep atau Gaya Desain: ${formData.gaya.trim() || '-'}
-Tujuan Penggunaan: ${formData.tujuan.trim() || '-'}
-Ukuran/Format Desain: ${formData.format.trim() || '-'}
-Jumlah Pesanan: ${String(formData.jumlah || '').trim() || '1'}
-3. KEBUTUHAN DESAIN
-Briefing/Deskripsi: ${formData.materi.trim() || '-'}
-Gambar Referensi: ${referensiLink || 'Belum dilampirkan'}
-Materi Pendukung: ${String(formData.materiPendukung || '').trim() || '-'}
-Catatan Khusus: ${formData.catatan.trim() || '-'}
-4. WAKTU PENGERJAAN
-Deadline: ${deadlineFormatted}
-Estimasi Waktu Pengerjaan: ${estimasiWaktuPengerjaan}
-5. INFORMASI BIAYA
-Budget: ${formData.budget.trim() || '-'}
-Estimasi Harga: ${hargaRincian}
-Total Estimasi Biaya: ${formatIDR(total)}
-6. DETAIL TANGGAL PEMESANAN
-Hari: ${hariNama}
-Tanggal: ${tanggalStr}
-Bulan: ${bulanNama}
-Tahun: ${tahunStr}
-Waktu Pemesanan: ${waktuPemesanan}
-━━━━━━━━━━━━━━━━━━━━
-CATATAN PEMESANAN
-•\tMohon isi seluruh informasi dengan jelas dan lengkap.
-•\tLampirkan gambar referensi dan materi pendukung jika tersedia.
-•\tHarga akhir dan estimasi pengerjaan akan dikonfirmasi setelah briefing ditinjau.
-Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
-━━━━━━━━━━━━━━━━━━━━`;
-
-      const targetPhone = getCleanPhone(whatsappNumber);
-      const waUrl = `https://api.whatsapp.com/send?phone=${targetPhone}&text=${encodeURIComponent(
-        message
-      )}`;
-
-      try {
-        const opened = window.open(waUrl, '_blank', 'noopener,noreferrer');
-        if (!opened) {
-          window.location.href = waUrl;
-        }
-      } catch {
-        window.location.href = waUrl;
-      }
+      const identity = ensureOrderIdentity();
+      // Idempotent upsert dengan id & kode pemesanan yang sama (tanpa duplikasi)
+      void syncOrderToBackend(identity);
 
       try {
         window.sessionStorage.removeItem(ORDER_DRAFT_SESSION_KEY);
         window.sessionStorage.removeItem(ORDER_STEP_SESSION_KEY);
+        window.sessionStorage.removeItem(ORDER_IDENTITY_SESSION_KEY);
       } catch {}
       deleteCookie('order_draft');
       setIsDraftLoaded(false);
-    } catch (error: any) {
-      showToast(error?.message || 'Gagal membuka WhatsApp. Coba lagi.');
     } finally {
-      setTimeout(() => setIsSubmitting(false), 600);
+      setTimeout(() => setIsSubmitting(false), 400);
+    }
+  };
+
+  const handleCloseWaModal = () => {
+    setShowWaConfirmModal(false);
+    if (shouldResetIdentityOnCloseRef.current) {
+      shouldResetIdentityOnCloseRef.current = false;
+      activeOrderIdRef.current = '';
+      setActiveOrderCode('');
+      setOrderSyncNotice(null);
+      saveOrderIdentityToSession(null);
     }
   };
 
@@ -1682,8 +1728,8 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
                     {isUploading
                       ? 'Mengunggah gambar...'
                       : isSubmitting
-                      ? 'Membuka WhatsApp...'
-                      : 'Kirim ke WhatsApp'}
+                      ? 'Menyiapkan...'
+                      : 'Kirim via WhatsApp'}
                   </span>
                 </button>
               )}
@@ -1933,6 +1979,38 @@ Terima kasih telah mempercayakan kebutuhan desain Anda kepada kami.
           }));
           setTouched((prev) => ({ ...prev, jenisLayanan: true }));
         }}
+      />
+
+      {/* WhatsApp Summary Confirmation & PNG Export Modal */}
+      <OrderWhatsAppModal
+        isOpen={showWaConfirmModal}
+        onClose={handleCloseWaModal}
+        onProceedWhatsApp={handleProceedWhatsAppFromModal}
+        adminPhone={whatsappNumber}
+        orderCode={activeOrderCode}
+        syncNotice={orderSyncNotice}
+        nama={formData.nama}
+        whatsapp={formData.whatsapp}
+        email={formData.email}
+        sosmed={formData.sosmed}
+        layanan={
+          formData.jenisLayanan === 'Lainnya'
+            ? formData.layananLainnya || 'Lainnya'
+            : formData.jenisLayanan || '-'
+        }
+        jumlah={formData.jumlah}
+        deadlineFormatted={formatDeadlineIndonesia(formData.deadline)}
+        estimasiWaktu={getEstimatedWorkDuration(formData.deadline)}
+        format={formData.format}
+        gaya={formData.gaya}
+        budget={formData.budget}
+        materi={formData.materi}
+        materiPendukung={formData.materiPendukung}
+        referensiUrl={formData.referensiUrl ? toAbsoluteReferenceUrl(formData.referensiUrl) : ''}
+        catatan={formData.catatan}
+        breakdown={priceSummary.breakdown}
+        totalEstimasi={priceSummary.total}
+        formatIDR={formatIDR}
       />
 
       {/* Cancel / Reset Order Popup */}

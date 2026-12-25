@@ -2291,6 +2291,31 @@ app.post('/api/blob-upload', (req: Request, res: Response): void => {
       });
 
       const cleanUrl = stripDownloadQueryParam(blob.url);
+      const isStubMemoryUrl = /^https?:\/\/memory\.local\.blob(?:\/|$)/i.test(cleanUrl);
+      if (isStubMemoryUrl || !cleanUrl) {
+        const cacheDocKey = `upload_${Date.now()}_${computeUrlSha1(blobPathname).slice(0, 12)}`;
+        const syntheticCacheKeyUrl = `/uploads/${cacheDocKey}${typeInfo.ext}`;
+        const fallbackProxyUrl = `/api/media-cache?url=${encodeURIComponent(syntheticCacheKeyUrl)}`;
+        const saved = await saveMediaToServerCache(
+          syntheticCacheKeyUrl,
+          fileBuffer,
+          typeInfo.mime,
+          `${cacheDocKey}${typeInfo.ext}`,
+          { awaitFirestore: true }
+        );
+        if (!saved) {
+          throw new Error('Gagal menyimpan file ke server cache persisten.');
+        }
+        res.status(200).json({
+          url: fallbackProxyUrl,
+          pathname: blobPathname,
+          size: fileBuffer.length,
+          storage: 'server-cache',
+          serverCached: true,
+        });
+        return;
+      }
+
       const serverCached = await saveMediaToServerCache(
         cleanUrl,
         fileBuffer,

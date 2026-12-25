@@ -114,6 +114,7 @@ export default function CollaborationAdmin() {
               ? globalData.collaboration.collaboratorAccounts
               : [],
           };
+          latestCollabRef.current = nextState;
           setCollab(nextState);
           markSaved(nextState);
         }
@@ -312,6 +313,7 @@ export default function CollaborationAdmin() {
     await saveStoredSettings(updatedSettings);
     const syncedSettings = getStoredSettings();
     const savedCollab = (syncedSettings.collaboration || nextCollaboration) as CollaborationConfig;
+    latestCollabRef.current = savedCollab;
     setSettings(syncedSettings);
     setCollab(savedCollab);
     hasLocalEditsRef.current = false;

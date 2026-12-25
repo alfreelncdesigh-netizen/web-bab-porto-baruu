@@ -76,6 +76,23 @@ export default function SettingsAdmin() {
   return () => { isMounted = false; };
  }, []);
 
+ useEffect(() => {
+   const handleSettingsUpdate = (e: any) => {
+     const next = e?.detail as SiteSettings | undefined;
+     if (!next) return;
+     setSettings((prev) => ({
+       ...prev,
+       heroBackgroundBanner:
+         next.heroBackgroundBanner !== undefined
+           ? next.heroBackgroundBanner
+           : prev.heroBackgroundBanner,
+       collaboration: next.collaboration ?? prev.collaboration,
+     }));
+   };
+   window.addEventListener('app_settings_updated', handleSettingsUpdate);
+   return () => window.removeEventListener('app_settings_updated', handleSettingsUpdate);
+ }, []);
+
  const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
   setToast({ msg: msg, type: type });
   setTimeout(() => setToast(null), 3200);
@@ -86,12 +103,24 @@ export default function SettingsAdmin() {
   setSaving(true);
   
   try {
-   await saveStoredSettings(settings);
-   markSaved(settings);
-   showToast('Perubahan berhasil disimpan ke Vercel Blob & langsung tampil di website!');
+   const latest = getStoredSettings();
+   const merged: SiteSettings = {
+     ...latest,
+     ...settings,
+     heroBackgroundBanner:
+       settings.heroBackgroundBanner !== undefined
+         ? settings.heroBackgroundBanner
+         : latest.heroBackgroundBanner,
+     collaboration: latest.collaboration ?? settings.collaboration,
+     savedAt: Date.now(),
+   };
+   await saveStoredSettings(merged);
+   setSettings(merged);
+   markSaved(merged);
+   showToast('Perubahan berhasil disimpan ke backend & langsung tampil di website!');
   } catch (err: any) {
    console.error("Save error:", err);
-   showToast(err?.message || 'Gagal menyimpan perubahan ke Vercel Blob.', 'error');
+   showToast(err?.message || 'Gagal menyimpan perubahan ke backend.', 'error');
   } finally {
    setSaving(false);
   }
@@ -249,14 +278,18 @@ export default function SettingsAdmin() {
        throw new Error('Gagal memperoleh URL banner yang valid dari server.');
      }
 
+     const latest = getStoredSettings();
      const updated: SiteSettings = {
+       ...latest,
        ...settings,
+       collaboration: latest.collaboration ?? settings.collaboration,
        heroBackgroundBanner: uploadedUrl,
        savedAt: Date.now(),
      };
      await saveStoredSettings(updated);
-     setSettings(updated);
-     markSaved(updated);
+     const persisted = getStoredSettings();
+     setSettings(persisted);
+     markSaved(persisted);
      showToast(successMessage);
    } catch (err: any) {
      const msg = err?.message || 'Gagal menyimpan Banner Beranda.';
@@ -346,14 +379,18 @@ export default function SettingsAdmin() {
 
    setDeletingHeroBanner(true);
    try {
+     const latest = getStoredSettings();
      const updated: SiteSettings = {
+       ...latest,
        ...settings,
+       collaboration: latest.collaboration ?? settings.collaboration,
        heroBackgroundBanner: '',
        savedAt: Date.now(),
      };
      await saveStoredSettings(updated);
-     setSettings(updated);
-     markSaved(updated);
+     const persisted = getStoredSettings();
+     setSettings(persisted);
+     markSaved(persisted);
      clearCropSource();
      setShowDeleteHeroBannerConfirm(false);
      showToast('Banner Beranda dihapus. Halaman utama kembali ke latar polos.');

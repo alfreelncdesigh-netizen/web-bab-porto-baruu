@@ -29,6 +29,61 @@ function isOrdersRequest(req: ApiRequest): boolean {
   return urlPath === '/api/orders' || urlPath.startsWith('/api/orders/');
 }
 
+function isValidSixDigitCode(val: unknown): val is string {
+  return typeof val === 'string' && /^\d{6}$/.test(val.trim());
+}
+
+function deterministicSixDigitCodeFromId(id: string): string {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) {
+    hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  }
+  return String(100000 + (hash % 900000));
+}
+
+function generateUniqueSixDigitCode(usedCodes: Set<string>, preferred?: unknown): string {
+  const prefStr = String(preferred ?? '').trim();
+  if (/^\d{6}$/.test(prefStr) && !usedCodes.has(prefStr)) {
+    return prefStr;
+  }
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const candidate = String(Math.floor(100000 + Math.random() * 900000));
+    if (!usedCodes.has(candidate)) {
+      return candidate;
+    }
+  }
+  // Fallback deterministik yang tetap 6 digit angka
+  let fallback = 100000 + (Date.now() % 900000);
+  while (usedCodes.has(String(fallback))) {
+    fallback = fallback >= 999999 ? 100000 : fallback + 1;
+  }
+  return String(fallback);
+}
+
+function sanitizeOrderBreakdown(raw: unknown): Array<{ label: string; price: number }> {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item) => item && typeof item === 'object')
+    .map((item: any) => ({
+      label: String(item.label || '').trim().slice(0, 120),
+      price: Number.isFinite(Number(item.price)) ? Math.max(0, Math.round(Number(item.price))) : 0,
+    }))
+    .filter((item) => item.label.length > 0);
+}
+
+function sanitizeOrderText(raw: unknown, maxLen = 1000): string {
+  if (raw === null || raw === undefined) return '';
+  return String(raw).trim().slice(0, maxLen);
+}
+
+function sanitizeOrderUrl(raw: unknown): string {
+  const trimmed = sanitizeOrderText(raw, 1500);
+  if (!trimmed || /^(data|blob|javascript|file):/i.test(trimmed)) return '';
+  if (trimmed.startsWith('/api/media-cache?')) return trimmed;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return '';
+}
+
 async function handleOrders(req: ApiRequest, res: ServerResponse, method: string): Promise<void> {
   const urlPath = (req.url || '').split('?')[0];
   const pathMatch = urlPath.match(/\/api\/orders\/([^/?]+)/);
@@ -47,7 +102,17 @@ async function handleOrders(req: ApiRequest, res: ServerResponse, method: string
       BLOB_PATHS.ORDERS,
       createInitialOrdersSeed
     );
-    const items = Array.isArray(data?.items) ? data.items : [];
+    const rawItems = Array.isArray(data?.items) ? data.items : [];
+    const items = rawItems.map((o: any) => {
+      if (!o || typeof o !== 'object') return o;
+      const existingCode = isValidSixDigitCode(o.orderCode)
+        ? o.orderCode.trim()
+        : deterministicSixDigitCodeFromId(String(o.id || '0'));
+      return {
+        ...o,
+        orderCode: existingCode,
+      };
+    });
     sendJson(res, 200, {
       items,
       totalCount: items.length,
@@ -65,27 +130,69 @@ async function handleOrders(req: ApiRequest, res: ServerResponse, method: string
       return;
     }
 
-    const orderId = String(
-      body.id || `ord_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`
+    const orderId = sanitizeOrderText(
+      body.id || `order_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      100
     );
-    const newOrder = {
-      ...body,
-      id: orderId,
-      status: body.status || 'pending',
-      createdAt: body.createdAt || new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
+    const nowIso = new Date().toISOString();
+    const allowedStatuses = new Set(['pending', 'proses', 'selesai']);
+    const incomingStatus = allowedStatuses.has(String(body.status)) ? String(body.status) : 'pending';
+    const rawTotal = Number(body.totalEstimasi);
+
+    let savedOrder: any = null;
 
     await mutateJsonInBlob<ItemsJsonData>(
       BLOB_PATHS.ORDERS,
       (current) => {
-        const items = (Array.isArray(current.items) ? current.items : []).filter(
-          (o: any) => String(o?.id) !== orderId
+        const currentItems = Array.isArray(current.items) ? current.items : [];
+        const existingIndex = currentItems.findIndex((o: any) => String(o?.id) === orderId);
+        const existingOrder = existingIndex !== -1 ? currentItems[existingIndex] : null;
+
+        const usedCodes = new Set<string>();
+        for (const item of currentItems) {
+          if (item && String(item.id) !== orderId && isValidSixDigitCode(item.orderCode)) {
+            usedCodes.add(item.orderCode.trim());
+          }
+        }
+
+        const resolvedCode = generateUniqueSixDigitCode(
+          usedCodes,
+          existingOrder?.orderCode || body.orderCode
         );
-        items.unshift(newOrder);
+
+        savedOrder = {
+          ...(existingOrder || {}),
+          id: orderId,
+          orderCode: resolvedCode,
+          nama: sanitizeOrderText(body.nama, 200),
+          whatsapp: sanitizeOrderText(body.whatsapp, 40),
+          email: sanitizeOrderText(body.email, 200),
+          sosmed: sanitizeOrderText(body.sosmed, 200),
+          layanan: sanitizeOrderText(body.layanan, 200),
+          kategori: sanitizeOrderText(body.kategori, 120),
+          tujuan: sanitizeOrderText(body.tujuan, 300),
+          gaya: sanitizeOrderText(body.gaya, 200),
+          format: sanitizeOrderText(body.format, 200),
+          jumlah: sanitizeOrderText(body.jumlah, 40) || '1',
+          deadline: sanitizeOrderText(body.deadline, 40),
+          estimasiWaktu: sanitizeOrderText(body.estimasiWaktu, 120),
+          budget: sanitizeOrderText(body.budget, 120),
+          referensiUrl: sanitizeOrderUrl(body.referensiUrl),
+          materi: sanitizeOrderText(body.materi, 4000),
+          materiPendukung: sanitizeOrderUrl(body.materiPendukung) || sanitizeOrderText(body.materiPendukung, 1500),
+          catatan: sanitizeOrderText(body.catatan, 2000),
+          breakdown: sanitizeOrderBreakdown(body.breakdown),
+          totalEstimasi: Number.isFinite(rawTotal) ? Math.max(0, Math.round(rawTotal)) : 0,
+          status: existingOrder?.status || incomingStatus,
+          createdAt: existingOrder?.createdAt || sanitizeOrderText(body.createdAt, 60) || nowIso,
+          updatedAt: nowIso,
+        };
+
+        const nextItems = currentItems.filter((o: any) => String(o?.id) !== orderId);
+        nextItems.unshift(savedOrder);
         return {
-          items,
-          updatedAt: new Date().toISOString(),
+          items: nextItems,
+          updatedAt: nowIso,
           version: (current.version || 1) + 1,
         };
       },
@@ -93,7 +200,7 @@ async function handleOrders(req: ApiRequest, res: ServerResponse, method: string
       3
     );
 
-    sendJson(res, 200, { success: true, order: newOrder });
+    sendJson(res, 200, { success: true, order: savedOrder, orderCode: savedOrder?.orderCode });
     return;
   }
 
@@ -117,9 +224,12 @@ async function handleOrders(req: ApiRequest, res: ServerResponse, method: string
       BLOB_PATHS.ORDERS,
       (current) => {
         const items = (Array.isArray(current.items) ? current.items : []).map((o: any) => {
-          if (String(o?.id) !== targetId) return o;
+          if (String(o?.id) !== targetId && String(o?.orderCode) !== targetId) return o;
           updatedOrder = {
             ...o,
+            orderCode: isValidSixDigitCode(o?.orderCode)
+              ? o.orderCode.trim()
+              : deterministicSixDigitCodeFromId(String(o?.id || '0')),
             ...(body?.status ? { status: body.status } : {}),
             updatedAt: new Date().toISOString(),
           };
@@ -153,7 +263,7 @@ async function handleOrders(req: ApiRequest, res: ServerResponse, method: string
       BLOB_PATHS.ORDERS,
       (current) => ({
         items: (Array.isArray(current.items) ? current.items : []).filter(
-          (o: any) => String(o?.id) !== targetId
+          (o: any) => String(o?.id) !== targetId && String(o?.orderCode) !== targetId
         ),
         updatedAt: new Date().toISOString(),
         version: (current.version || 1) + 1,
