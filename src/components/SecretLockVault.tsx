@@ -2726,7 +2726,7 @@ export default function SecretLockVault({
                   </p>
                 </div>
               ) : isLoadingItems && items.length === 0 ? (
-                <VaultFeedSkeleton embeddedMode />
+                <VaultFeedSkeleton embeddedMode preserveOriginalRatio={!publicMode} />
               ) : !publicMode && loadError && items.length === 0 ? (
                 <div className="px-6 py-20 text-center space-y-4 max-w-md mx-auto">
                   <div className="w-12 h-12 rounded-full bg-rose-500/15 text-rose-500 mx-auto flex items-center justify-center">
@@ -2795,12 +2795,19 @@ export default function SecretLockVault({
                 </div>
               ) : (
                 <>
-                  <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6">
+                  <div
+                    className={
+                      publicMode
+                        ? 'grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6'
+                        : 'columns-2 lg:columns-3 gap-3 sm:gap-5'
+                    }
+                  >
                     {pagedItems.map((it) => (
                       <VaultFeedCard
                         key={it.id}
                         item={it}
                         embeddedMode
+                        preserveOriginalRatio={!publicMode}
                         onOpen={handleOpenCard}
                         onCategoryClick={(cat) =>
                           setCategoryFilter((prev) => (prev === cat ? 'all' : cat))
@@ -3100,6 +3107,8 @@ export default function SecretLockVault({
           <VaultMediaViewer
             item={activeItem}
             initialSlideIndex={activeSlideIndex}
+            allItems={!publicMode ? items : undefined}
+            onSelectItem={!publicMode ? handleOpenCard : undefined}
             canModify={canModify}
             isMuted={globalMuted}
             copiedId={copiedId}

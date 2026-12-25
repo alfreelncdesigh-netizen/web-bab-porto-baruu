@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type TouchEvent as ReactTouchEvent,
@@ -18,6 +19,7 @@ import {
   Download,
   ExternalLink,
   History,
+  LayoutGrid,
   Loader2,
   Maximize2,
   Minimize2,
@@ -47,10 +49,13 @@ import {
   type SecretVaultItem,
   type VaultMediaItem,
 } from '../../lib/secretVault';
+import { VaultFeedCard } from './VaultFeedCard';
 
 interface VaultMediaViewerProps {
   item: SecretVaultItem;
   initialSlideIndex?: number;
+  allItems?: SecretVaultItem[];
+  onSelectItem?: (item: SecretVaultItem, slideIndex: number) => void;
   canModify: boolean;
   isMuted: boolean;
   copiedId: string | null;
@@ -112,6 +117,7 @@ function ViewerVideoSlide({
   onToggleMute,
   onToggleExpand,
   onPlaybackFailed,
+  onAspectRatio,
 }: {
   media: VaultMediaItem;
   alt: string;
@@ -121,6 +127,7 @@ function ViewerVideoSlide({
   onToggleMute: () => void;
   onToggleExpand: () => void;
   onPlaybackFailed?: (mediaUrl: string) => void;
+  onAspectRatio?: (ratio: number) => void;
 }) {
   const isLocal = isLocalVideoRefUrl(media.url);
   const isHls = !isLocal && (media.format === 'hls' || isHlsVideoUrl(media.url));
@@ -460,9 +467,13 @@ function ViewerVideoSlide({
             handleStageTap();
           }}
           onLoadedMetadata={(e) => {
+            const vid = e.currentTarget;
             setReady(true);
-            syncDuration(e.currentTarget);
-            syncBuffered(e.currentTarget);
+            syncDuration(vid);
+            syncBuffered(vid);
+            if (vid.videoWidth > 0 && vid.videoHeight > 0) {
+              onAspectRatio?.(vid.videoWidth / vid.videoHeight);
+            }
           }}
           onDurationChange={(e) => syncDuration(e.currentTarget)}
           onCanPlay={(e) => {
@@ -644,11 +655,13 @@ function ViewerImageSlide({
   alt,
   scale,
   translate,
+  onAspectRatio,
 }: {
   media: VaultMediaItem;
   alt: string;
   scale: number;
   translate: { x: number; y: number };
+  onAspectRatio?: (ratio: number) => void;
 }) {
   const [src, setSrc] = useState<string>(() => {
     if (isSafeRasterDataUrl(media.url)) return media.url;
@@ -690,7 +703,13 @@ function ViewerImageSlide({
         alt={alt}
         draggable={false}
         referrerPolicy="no-referrer"
-        onLoad={() => setLoaded(true)}
+        onLoad={(e) => {
+          const el = e.currentTarget;
+          if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+            onAspectRatio?.(el.naturalWidth / el.naturalHeight);
+          }
+          setLoaded(true);
+        }}
         onError={() => {
           if (!usedProxy && isSocialCdnProxyEligible(media.url)) {
             setUsedProxy(true);
@@ -724,6 +743,8 @@ function ViewerImageSlide({
 export function VaultMediaViewer({
   item,
   initialSlideIndex = 0,
+  allItems,
+  onSelectItem,
   canModify,
   isMuted,
   copiedId,
@@ -749,6 +770,22 @@ export function VaultMediaViewer({
   const [slideIndex, setSlideIndex] = useState<number>(() =>
     Math.min(Math.max(0, initialSlideIndex), total - 1)
   );
+  const [sidebarCategory, setSidebarCategory] = useState<string>('all');
+  const [showMobileOthers, setShowMobileOthers] = useState<boolean>(false);
+
+  const initialMediaObj = mediaList[Math.min(Math.max(0, initialSlideIndex), total - 1)] || mediaList[0];
+  const [activeAspectRatio, setActiveAspectRatio] = useState<number | null>(() => {
+    if (
+      initialMediaObj &&
+      typeof initialMediaObj.width === 'number' &&
+      typeof initialMediaObj.height === 'number' &&
+      initialMediaObj.width > 0 &&
+      initialMediaObj.height > 0
+    ) {
+      return initialMediaObj.width / initialMediaObj.height;
+    }
+    return null;
+  });
 
   // Gesture state for image zoom & pan
   const [scale, setScale] = useState<number>(1);
@@ -767,9 +804,20 @@ export function VaultMediaViewer({
   const axisRef = useRef<'x' | 'y' | null>(null);
   const wheelLockUntilRef = useRef<number>(0);
 
-  // Reset slide, zoom, and caption expansion whenever item switches via vertical scroll
+  // Reset slide, zoom, and caption expansion whenever item switches via vertical scroll or sidebar click
   useEffect(() => {
-    setSlideIndex(Math.min(Math.max(0, initialSlideIndex), total - 1));
+    const nextIdx = Math.min(Math.max(0, initialSlideIndex), total - 1);
+    setSlideIndex(nextIdx);
+    const nextMedia = mediaList[nextIdx] || mediaList[0];
+    setActiveAspectRatio(
+      nextMedia &&
+        typeof nextMedia.width === 'number' &&
+        typeof nextMedia.height === 'number' &&
+        nextMedia.width > 0 &&
+        nextMedia.height > 0
+        ? nextMedia.width / nextMedia.height
+        : null
+    );
     setScale(1);
     setTranslate({ x: 0, y: 0 });
     setDragOffset({ x: 0, y: 0 });
@@ -830,11 +878,47 @@ export function VaultMediaViewer({
     [total, resetZoom, onSlideChange]
   );
 
+  const otherItems = useMemo(
+    () => (allItems || []).filter((it) => it.id !== item.id),
+    [allItems, item.id]
+  );
+  const sidebarCategories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const it of otherItems) {
+      const cat = String(it.category || '').trim();
+      if (!cat) continue;
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([name, count]) => ({ name, count }));
+  }, [otherItems]);
+
+  const filteredOtherItems = useMemo(() => {
+    if (sidebarCategory === 'all') return otherItems;
+    return otherItems.filter((it) => String(it.category || '').trim() === sidebarCategory);
+  }, [otherItems, sidebarCategory]);
+
+  // If the selected filter becomes empty when switching items, fall back to "all"
+  useEffect(() => {
+    if (
+      sidebarCategory !== 'all' &&
+      !sidebarCategories.some((c) => c.name === sidebarCategory)
+    ) {
+      setSidebarCategory('all');
+    }
+  }, [sidebarCategory, sidebarCategories]);
+
+  const hasSidebar = Boolean(allItems && onSelectItem && otherItems.length > 0);
+  const isPortrait = activeAspectRatio !== null ? activeAspectRatio < 0.98 : false;
+
   // Keyboard navigation
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (isExpanded) {
+        if (showMobileOthers) {
+          setShowMobileOthers(false);
+        } else if (isExpanded) {
           if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
           setIsExpanded(false);
         } else {
@@ -854,7 +938,18 @@ export function VaultMediaViewer({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, isExpanded, slideIndex, total, goToSlide, hasNextItem, hasPrevItem, onNextItem, onPrevItem]);
+  }, [
+    onClose,
+    isExpanded,
+    showMobileOthers,
+    slideIndex,
+    total,
+    goToSlide,
+    hasNextItem,
+    hasPrevItem,
+    onNextItem,
+    onPrevItem,
+  ]);
 
   // Lock body scroll while viewer is open
   useEffect(() => {
@@ -1041,287 +1136,490 @@ export function VaultMediaViewer({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-      className="fixed inset-0 z-[200010] flex flex-col justify-between bg-black text-white select-none"
+      className="fixed inset-0 z-[200010] flex flex-col lg:flex-row bg-black text-white select-none"
       style={{ backgroundColor: `rgba(0, 0, 0, ${backdropOpacity})` }}
       role="dialog"
       aria-modal="true"
       aria-label={displayCaption || displayAccount || 'Penampil media'}
     >
-      {/* Top Safe-Area Bar */}
-      <div className="relative z-30 flex items-center justify-between px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2">
-        <button
-          type="button"
-          onClick={() => {
-            if (isExpanded) {
-              toggleExpand();
-            } else {
-              onClose();
-            }
-          }}
-          aria-label={isExpanded ? 'Keluar layar penuh' : 'Tutup'}
-          className="w-11 h-11 rounded-full bg-black/55 hover:bg-white/15 active:scale-95 flex items-center justify-center text-white transition-colors cursor-pointer"
-        >
-          {isExpanded ? <Minimize2 size={20} strokeWidth={2} /> : <X size={23} strokeWidth={2} />}
-        </button>
-
-        {!isExpanded && (
-          <div className="flex items-center gap-2 min-w-0">
-            {total > 1 && (
-              <div className="rounded-full bg-black/65 border border-white/15 px-3 py-1 text-[12px] font-semibold tabular-nums text-white">
-                {slideIndex + 1}/{total}
-              </div>
-            )}
-            {queueInfo && queueInfo.total > 1 && (
-              <div className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium tabular-nums text-zinc-200">
-                {queueInfo.mediaType === 'video' ? 'Video' : 'Foto'} {queueInfo.index + 1}/{queueInfo.total}
-              </div>
-            )}
-          </div>
-        )}
-
-        {isImageSlide && !isExpanded ? (
+      {/* Left Column: Opened Media (portrait stays cleanly on the left; landscape takes wider space) */}
+      <div
+        className={`relative flex flex-col justify-between min-h-0 min-w-0 flex-1 ${
+          hasSidebar && !isExpanded
+            ? isPortrait
+              ? 'lg:flex-none lg:w-[44%] xl:w-[40%] lg:border-r lg:border-white/[0.1]'
+              : 'lg:flex-1 lg:border-r lg:border-white/[0.1]'
+            : 'w-full'
+        }`}
+      >
+        {/* Top Safe-Area Bar */}
+        <div className="relative z-30 flex items-center justify-between px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2">
           <button
             type="button"
-            onClick={toggleExpand}
-            aria-label="Perlebar layar"
+            onClick={() => {
+              if (isExpanded) {
+                toggleExpand();
+              } else {
+                onClose();
+              }
+            }}
+            aria-label={isExpanded ? 'Keluar layar penuh' : 'Tutup'}
             className="w-11 h-11 rounded-full bg-black/55 hover:bg-white/15 active:scale-95 flex items-center justify-center text-white transition-colors cursor-pointer"
           >
-            <Maximize2 size={19} strokeWidth={2} />
+            {isExpanded ? <Minimize2 size={20} strokeWidth={2} /> : <X size={23} strokeWidth={2} />}
           </button>
-        ) : (
-          <div className="w-11 h-11 shrink-0" aria-hidden="true" />
-        )}
-      </div>
 
-      {/* Main Gesture Media Stage */}
-      <div
-        className="relative flex-1 min-h-0 flex items-center justify-center overflow-hidden px-1"
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-        onTouchCancel={handleTouchEnd}
-        onWheel={handleWheel}
-      >
-        <motion.div
-          key={item.id}
-          initial={{ opacity: 0.35, y: 18 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-          className="w-full h-full flex items-center justify-center"
+          {!isExpanded && (
+            <div className="flex items-center gap-2 min-w-0">
+              {total > 1 && (
+                <div className="rounded-full bg-black/65 border border-white/15 px-3 py-1 text-[12px] font-semibold tabular-nums text-white">
+                  {slideIndex + 1}/{total}
+                </div>
+              )}
+              {queueInfo && queueInfo.total > 1 && (
+                <div className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium tabular-nums text-zinc-200">
+                  {queueInfo.mediaType === 'video' ? 'Video' : 'Foto'} {queueInfo.index + 1}/{queueInfo.total}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center gap-1.5">
+            {hasSidebar && !isExpanded && (
+              <button
+                type="button"
+                onClick={() => setShowMobileOthers(true)}
+                aria-label="Lihat konten lainnya"
+                className="lg:hidden h-10 px-3 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <LayoutGrid size={14} />
+                <span>Lainnya ({otherItems.length})</span>
+              </button>
+            )}
+            {isImageSlide && !isExpanded ? (
+              <button
+                type="button"
+                onClick={toggleExpand}
+                aria-label="Perlebar layar"
+                className="w-11 h-11 rounded-full bg-black/55 hover:bg-white/15 active:scale-95 flex items-center justify-center text-white transition-colors cursor-pointer"
+              >
+                <Maximize2 size={19} strokeWidth={2} />
+              </button>
+            ) : (
+              <div className="w-11 h-11 shrink-0 hidden lg:block" aria-hidden="true" />
+            )}
+          </div>
+        </div>
+
+        {/* Main Gesture Media Stage */}
+        <div
+          className="relative flex-1 min-h-0 flex items-center justify-center overflow-hidden px-1"
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchEnd}
+          onWheel={handleWheel}
         >
+          <motion.div
+            key={item.id}
+            initial={{ opacity: 0.35, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            className="w-full h-full flex items-center justify-center"
+          >
+            <div
+              className="w-full h-full flex items-center justify-center will-change-transform"
+              style={{
+                transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) scale(${viewerScale})`,
+                transition: isDragging ? 'none' : 'transform 180ms ease-out',
+              }}
+            >
+              {activeMedia && activeMedia.type === 'video' ? (
+                <ViewerVideoSlide
+                  key={`${item.id}-${slideIndex}`}
+                  media={activeMedia}
+                  alt={displayCaption || displayAccount || 'Video'}
+                  isActive
+                  isMuted={isMuted}
+                  isExpanded={isExpanded}
+                  onToggleMute={onToggleMute}
+                  onToggleExpand={toggleExpand}
+                  onPlaybackFailed={(u) => onPlaybackFailed?.(item.id, u)}
+                  onAspectRatio={(r) => setActiveAspectRatio(r)}
+                />
+              ) : activeMedia ? (
+                <ViewerImageSlide
+                  key={`${item.id}-${slideIndex}`}
+                  media={activeMedia}
+                  alt={displayCaption || displayAccount || 'Gambar'}
+                  scale={scale}
+                  translate={translate}
+                  onAspectRatio={(r) => setActiveAspectRatio(r)}
+                />
+              ) : null}
+            </div>
+          </motion.div>
+
+          {/* Desktop Carousel Arrows */}
+          {!isExpanded && total > 1 && slideIndex > 0 && (
+            <button
+              type="button"
+              onClick={() => goToSlide(slideIndex - 1)}
+              aria-label="Sebelumnya"
+              className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/65 border border-white/15 hover:bg-white/15 text-white items-center justify-center cursor-pointer transition-colors"
+            >
+              <ChevronLeft size={22} />
+            </button>
+          )}
+          {!isExpanded && total > 1 && slideIndex < total - 1 && (
+            <button
+              type="button"
+              onClick={() => goToSlide(slideIndex + 1)}
+              aria-label="Berikutnya"
+              className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/65 border border-white/15 hover:bg-white/15 text-white items-center justify-center cursor-pointer transition-colors"
+            >
+              <ChevronRight size={22} />
+            </button>
+          )}
+
+          {/* Desktop Vertical Queue Arrows (matching media type only) */}
+          {!isExpanded && (hasPrevItem || hasNextItem) && (
+            <div className="hidden sm:flex flex-col gap-2 absolute right-4 bottom-24 z-20">
+              <button
+                type="button"
+                disabled={!hasPrevItem}
+                onClick={() => onPrevItem?.()}
+                aria-label="Konten sebelumnya"
+                className="w-10 h-10 rounded-full bg-black/65 border border-white/15 hover:bg-white/15 disabled:opacity-30 text-white flex items-center justify-center cursor-pointer transition-colors disabled:cursor-default"
+              >
+                <ChevronUp size={20} />
+              </button>
+              <button
+                type="button"
+                disabled={!hasNextItem}
+                onClick={() => onNextItem?.()}
+                aria-label="Konten berikutnya"
+                className="w-10 h-10 rounded-full bg-black/65 border border-white/15 hover:bg-white/15 disabled:opacity-30 text-white flex items-center justify-center cursor-pointer transition-colors disabled:cursor-default"
+              >
+                <ChevronDown size={20} />
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Carousel Dots (hidden when enlarged/fullscreen) */}
+        {!isExpanded && total > 1 && (
+          <div className="relative z-20 flex items-center justify-center gap-1.5 pb-1.5">
+            {mediaList.map((_, i) => (
+              <button
+                key={i}
+                type="button"
+                onClick={() => goToSlide(i)}
+                aria-label={`Slide ${i + 1}`}
+                className={`h-1.5 rounded-full transition-all duration-150 cursor-pointer ${
+                  i === slideIndex ? 'w-5 bg-[#1d9bf0]' : 'w-1.5 bg-white/35'
+                }`}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Account Name, Category & Caption at Bottom Front of Content */}
+        {!isExpanded && (displayAccount || displayCaption || item.category) && (
           <div
-            className="w-full h-full flex items-center justify-center will-change-transform"
-            style={{
-              transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) scale(${viewerScale})`,
-              transition: isDragging ? 'none' : 'transform 180ms ease-out',
+            className="relative z-20 px-4 py-2 bg-black/85 border-t border-white/[0.06]"
+            onClick={() => {
+              if (displayCaption.length > 90) setCaptionExpanded((v) => !v);
             }}
           >
-            {activeMedia && activeMedia.type === 'video' ? (
-              <ViewerVideoSlide
-                key={`${item.id}-${slideIndex}`}
-                media={activeMedia}
-                alt={displayCaption || displayAccount || 'Video'}
-                isActive
-                isMuted={isMuted}
-                isExpanded={isExpanded}
-                onToggleMute={onToggleMute}
-                onToggleExpand={toggleExpand}
-                onPlaybackFailed={(u) => onPlaybackFailed?.(item.id, u)}
-              />
-            ) : activeMedia ? (
-              <ViewerImageSlide
-                key={`${item.id}-${slideIndex}`}
-                media={activeMedia}
-                alt={displayCaption || displayAccount || 'Gambar'}
-                scale={scale}
-                translate={translate}
-              />
-            ) : null}
+            <div className="max-w-[600px] mx-auto space-y-1">
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                {displayAccount && (
+                  <p className="text-[13px] font-semibold text-white truncate">
+                    {displayAccount}
+                  </p>
+                )}
+                {item.category && (
+                  <span className="shrink-0 max-w-[160px] truncate rounded-full border border-white/[0.16] bg-white/[0.07] px-2.5 py-0.5 text-[10px] font-medium text-zinc-200">
+                    {item.category}
+                  </span>
+                )}
+              </div>
+              {displayCaption && (
+                <p
+                  className={`text-[12px] leading-relaxed text-zinc-300 ${
+                    captionExpanded ? 'max-h-36 overflow-y-auto whitespace-pre-line' : 'line-clamp-2'
+                  }`}
+                >
+                  {displayCaption}
+                </p>
+              )}
+            </div>
           </div>
-        </motion.div>
-
-        {/* Desktop Carousel Arrows */}
-        {!isExpanded && total > 1 && slideIndex > 0 && (
-          <button
-            type="button"
-            onClick={() => goToSlide(slideIndex - 1)}
-            aria-label="Sebelumnya"
-            className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/65 border border-white/15 hover:bg-white/15 text-white items-center justify-center cursor-pointer transition-colors"
-          >
-            <ChevronLeft size={22} />
-          </button>
-        )}
-        {!isExpanded && total > 1 && slideIndex < total - 1 && (
-          <button
-            type="button"
-            onClick={() => goToSlide(slideIndex + 1)}
-            aria-label="Berikutnya"
-            className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/65 border border-white/15 hover:bg-white/15 text-white items-center justify-center cursor-pointer transition-colors"
-          >
-            <ChevronRight size={22} />
-          </button>
         )}
 
-        {/* Desktop Vertical Queue Arrows (matching media type only) */}
-        {!isExpanded && (hasPrevItem || hasNextItem) && (
-          <div className="hidden sm:flex flex-col gap-2 absolute right-4 bottom-24 z-20">
-            <button
-              type="button"
-              disabled={!hasPrevItem}
-              onClick={() => onPrevItem?.()}
-              aria-label="Konten sebelumnya"
-              className="w-10 h-10 rounded-full bg-black/65 border border-white/15 hover:bg-white/15 disabled:opacity-30 text-white flex items-center justify-center cursor-pointer transition-colors disabled:cursor-default"
-            >
-              <ChevronUp size={20} />
-            </button>
-            <button
-              type="button"
-              disabled={!hasNextItem}
-              onClick={() => onNextItem?.()}
-              aria-label="Konten berikutnya"
-              className="w-10 h-10 rounded-full bg-black/65 border border-white/15 hover:bg-white/15 disabled:opacity-30 text-white flex items-center justify-center cursor-pointer transition-colors disabled:cursor-default"
-            >
-              <ChevronDown size={20} />
-            </button>
+        {/* Bottom Action Bar */}
+        {!isExpanded && (
+          <div className="relative z-20 border-t border-white/[0.1] bg-black/95 px-2 pt-1 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+            <div className="max-w-[600px] mx-auto flex items-center justify-around">
+              {safeSource ? (
+                <a
+                  href={safeSource}
+                  target="_blank"
+                  rel="noopener noreferrer nofollow"
+                  referrerPolicy="no-referrer"
+                  aria-label="Buka sumber asli"
+                  className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors"
+                >
+                  <ExternalLink size={21} strokeWidth={1.85} />
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  aria-label="Sumber tidak tersedia"
+                  className="w-12 h-12 rounded-full flex items-center justify-center text-zinc-700"
+                >
+                  <ExternalLink size={21} strokeWidth={1.85} />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => onCopy(item.id, safeSource || activeMedia?.url || '')}
+                aria-label="Salin link"
+                className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
+              >
+                {isCopied ? (
+                  <Check size={21} strokeWidth={2.2} className="text-[#1d9bf0]" />
+                ) : (
+                  <Copy size={21} strokeWidth={1.85} />
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={isDownloading || !activeMedia}
+                onClick={() => {
+                  if (!activeMedia) return;
+                  onDownload(activeMedia, displayCaption || displayAccount || 'media', slideIndex, downloadKey);
+                }}
+                aria-label="Unduh"
+                className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 disabled:opacity-40 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
+              >
+                {isDownloading ? (
+                  <Loader2 size={21} className="animate-spin text-[#1d9bf0]" />
+                ) : isDownloaded ? (
+                  <Check size={21} strokeWidth={2.2} className="text-emerald-400" />
+                ) : (
+                  <Download size={21} strokeWidth={1.85} />
+                )}
+              </button>
+
+              {onOpenHistory && (
+                <button
+                  type="button"
+                  onClick={() => onOpenHistory(item)}
+                  aria-label="Riwayat"
+                  title="Riwayat versi"
+                  className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
+                >
+                  <History size={20} strokeWidth={1.85} />
+                </button>
+              )}
+
+              {canModify && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onEdit(item)}
+                    aria-label="Edit"
+                    className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
+                  >
+                    <Pencil size={20} strokeWidth={1.85} />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onRequestDelete(item)}
+                    aria-label="Hapus"
+                    className="w-12 h-12 rounded-full hover:bg-rose-500/15 active:scale-95 flex items-center justify-center text-rose-400 hover:text-rose-300 transition-colors cursor-pointer"
+                  >
+                    <Trash2 size={20} strokeWidth={1.85} />
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         )}
       </div>
 
-      {/* Carousel Dots (hidden when enlarged/fullscreen) */}
-      {!isExpanded && total > 1 && (
-        <div className="relative z-20 flex items-center justify-center gap-1.5 pb-1.5">
-          {mediaList.map((_, i) => (
-            <button
-              key={i}
-              type="button"
-              onClick={() => goToSlide(i)}
-              aria-label={`Slide ${i + 1}`}
-              className={`h-1.5 rounded-full transition-all duration-150 cursor-pointer ${
-                i === slideIndex ? 'w-5 bg-[#1d9bf0]' : 'w-1.5 bg-white/35'
-              }`}
-            />
-          ))}
-        </div>
-      )}
-
-      {/* Account Name & Caption at Bottom Front of Content (hidden when enlarged/fullscreen!) */}
-      {!isExpanded && (displayAccount || displayCaption) && (
-        <div
-          className="relative z-20 px-4 py-2 bg-black/85 border-t border-white/[0.06]"
-          onClick={() => {
-            if (displayCaption.length > 90) setCaptionExpanded((v) => !v);
-          }}
+      {/* Right Sidebar (Desktop): All other contents in smaller original-ratio masonry grid with categories */}
+      {hasSidebar && !isExpanded && (
+        <aside
+          aria-label="Konten lainnya"
+          className={`hidden lg:flex flex-col min-h-0 min-w-0 bg-zinc-950 ${
+            isPortrait ? 'flex-1' : 'w-[380px] xl:w-[440px] shrink-0'
+          }`}
         >
-          <div className="max-w-[600px] mx-auto space-y-0.5">
-            {displayAccount && (
-              <p className="text-[13px] font-semibold text-white truncate">
-                {displayAccount}
-              </p>
-            )}
-            {displayCaption && (
-              <p
-                className={`text-[12px] leading-relaxed text-zinc-300 ${
-                  captionExpanded ? 'max-h-36 overflow-y-auto whitespace-pre-line' : 'line-clamp-2'
-                }`}
-              >
-                {displayCaption}
-              </p>
+          <div className="shrink-0 px-4 pt-3.5 pb-2.5 border-b border-white/[0.08] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-[13px] font-bold text-white truncate">Konten Lainnya</h2>
+                <p className="text-[11px] text-zinc-500 tabular-nums">
+                  {filteredOtherItems.length} dari {otherItems.length} item · rasio asli
+                </p>
+              </div>
+              <span className="shrink-0 rounded-full border border-white/[0.12] bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-medium text-zinc-300">
+                {isPortrait ? 'Potrait di kiri' : 'Rasio asli'}
+              </span>
+            </div>
+
+            {sidebarCategories.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <button
+                  type="button"
+                  onClick={() => setSidebarCategory('all')}
+                  className={`shrink-0 rounded-full px-2.5 py-1 text-[10.5px] font-semibold border transition-colors cursor-pointer ${
+                    sidebarCategory === 'all'
+                      ? 'bg-white text-zinc-950 border-transparent'
+                      : 'bg-white/[0.04] text-zinc-300 border-white/[0.12] hover:border-white/[0.28]'
+                  }`}
+                >
+                  Semua ({otherItems.length})
+                </button>
+                {sidebarCategories.map((cat) => {
+                  const active = sidebarCategory === cat.name;
+                  return (
+                    <button
+                      key={cat.name}
+                      type="button"
+                      onClick={() => setSidebarCategory(active ? 'all' : cat.name)}
+                      className={`shrink-0 rounded-full px-2.5 py-1 text-[10.5px] font-semibold border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#1d9bf0] text-white border-transparent'
+                          : 'bg-white/[0.04] text-zinc-300 border-white/[0.12] hover:border-white/[0.28]'
+                      }`}
+                    >
+                      {cat.name} ({cat.count})
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
-        </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3.5">
+            {filteredOtherItems.length === 0 ? (
+              <p className="py-12 text-center text-xs text-zinc-500">
+                Tidak ada konten lain di kategori ini.
+              </p>
+            ) : (
+              <div
+                className={
+                  isPortrait
+                    ? 'columns-2 xl:columns-3 gap-3'
+                    : 'columns-2 gap-3'
+                }
+              >
+                {filteredOtherItems.map((other) => (
+                  <VaultFeedCard
+                    key={other.id}
+                    item={other}
+                    preserveOriginalRatio
+                    compact
+                    onOpen={(target, sIdx) => onSelectItem?.(target, sIdx)}
+                    onCategoryClick={(cat) =>
+                      setSidebarCategory((prev) => (prev === cat ? 'all' : cat))
+                    }
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        </aside>
       )}
 
-      {/* Bottom Action Bar (hidden when enlarged/fullscreen; zero hover/tooltip text!) */}
-      {!isExpanded && (
-        <div className="relative z-20 border-t border-white/[0.1] bg-black/95 px-2 pt-1 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-          <div className="max-w-[600px] mx-auto flex items-center justify-around">
-            {safeSource ? (
-              <a
-                href={safeSource}
-                target="_blank"
-                rel="noopener noreferrer nofollow"
-                referrerPolicy="no-referrer"
-                aria-label="Buka sumber asli"
-                className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors"
-              >
-                <ExternalLink size={21} strokeWidth={1.85} />
-              </a>
-            ) : (
-              <button
-                type="button"
-                disabled
-                aria-label="Sumber tidak tersedia"
-                className="w-12 h-12 rounded-full flex items-center justify-center text-zinc-700"
-              >
-                <ExternalLink size={21} strokeWidth={1.85} />
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => onCopy(item.id, safeSource || activeMedia?.url || '')}
-              aria-label="Salin link"
-              className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
-            >
-              {isCopied ? (
-                <Check size={21} strokeWidth={2.2} className="text-[#1d9bf0]" />
-              ) : (
-                <Copy size={21} strokeWidth={1.85} />
-              )}
-            </button>
-
-            <button
-              type="button"
-              disabled={isDownloading || !activeMedia}
-              onClick={() => {
-                if (!activeMedia) return;
-                onDownload(activeMedia, displayCaption || displayAccount || 'media', slideIndex, downloadKey);
-              }}
-              aria-label="Unduh"
-              className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 disabled:opacity-40 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
-            >
-              {isDownloading ? (
-                <Loader2 size={21} className="animate-spin text-[#1d9bf0]" />
-              ) : isDownloaded ? (
-                <Check size={21} strokeWidth={2.2} className="text-emerald-400" />
-              ) : (
-                <Download size={21} strokeWidth={1.85} />
-              )}
-            </button>
-
-            {onOpenHistory && (
-              <button
-                type="button"
-                onClick={() => onOpenHistory(item)}
-                aria-label="Riwayat"
-                title="Riwayat versi"
-                className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
-              >
-                <History size={20} strokeWidth={1.85} />
-              </button>
-            )}
-
-            {canModify && (
-              <>
+      {/* Mobile Drawer: All other contents in original aspect ratio */}
+      {hasSidebar && !isExpanded && showMobileOthers && (
+        <div
+          className="lg:hidden fixed inset-0 z-40 bg-black/85 flex flex-col justify-end"
+          onClick={() => setShowMobileOthers(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-h-[82dvh] bg-zinc-950 border-t border-white/[0.14] rounded-t-2xl flex flex-col overflow-hidden"
+          >
+            <div className="shrink-0 px-4 py-3 border-b border-white/[0.08] space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-[14px] font-bold text-white">Konten Lainnya</h2>
+                  <p className="text-[11px] text-zinc-500 tabular-nums">
+                    {filteredOtherItems.length} item · rasio asli
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => onEdit(item)}
-                  aria-label="Edit"
-                  className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
+                  onClick={() => setShowMobileOthers(false)}
+                  aria-label="Tutup daftar lainnya"
+                  className="w-9 h-9 rounded-full hover:bg-white/10 text-zinc-300 flex items-center justify-center cursor-pointer"
                 >
-                  <Pencil size={20} strokeWidth={1.85} />
+                  <X size={18} />
                 </button>
+              </div>
+              {sidebarCategories.length > 0 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <button
+                    type="button"
+                    onClick={() => setSidebarCategory('all')}
+                    className={`shrink-0 rounded-full px-2.5 py-1 text-[10.5px] font-semibold border transition-colors cursor-pointer ${
+                      sidebarCategory === 'all'
+                        ? 'bg-white text-zinc-950 border-transparent'
+                        : 'bg-white/[0.04] text-zinc-300 border-white/[0.12]'
+                    }`}
+                  >
+                    Semua ({otherItems.length})
+                  </button>
+                  {sidebarCategories.map((cat) => {
+                    const active = sidebarCategory === cat.name;
+                    return (
+                      <button
+                        key={cat.name}
+                        type="button"
+                        onClick={() => setSidebarCategory(active ? 'all' : cat.name)}
+                        className={`shrink-0 rounded-full px-2.5 py-1 text-[10.5px] font-semibold border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#1d9bf0] text-white border-transparent'
+                            : 'bg-white/[0.04] text-zinc-300 border-white/[0.12]'
+                        }`}
+                      >
+                        {cat.name} ({cat.count})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
-                <button
-                  type="button"
-                  onClick={() => onRequestDelete(item)}
-                  aria-label="Hapus"
-                  className="w-12 h-12 rounded-full hover:bg-rose-500/15 active:scale-95 flex items-center justify-center text-rose-400 hover:text-rose-300 transition-colors cursor-pointer"
-                >
-                  <Trash2 size={20} strokeWidth={1.85} />
-                </button>
-              </>
-            )}
+            <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+              <div className="columns-2 gap-3">
+                {filteredOtherItems.map((other) => (
+                  <VaultFeedCard
+                    key={other.id}
+                    item={other}
+                    preserveOriginalRatio
+                    compact
+                    onOpen={(target, sIdx) => {
+                      setShowMobileOthers(false);
+                      onSelectItem?.(target, sIdx);
+                    }}
+                    onCategoryClick={(cat) =>
+                      setSidebarCategory((prev) => (prev === cat ? 'all' : cat))
+                    }
+                  />
+                ))}
+              </div>
+            </div>
           </div>
         </div>
       )}

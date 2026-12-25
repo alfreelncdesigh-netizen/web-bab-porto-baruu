@@ -16,6 +16,8 @@ interface VaultFeedCardProps {
   onOpen: (item: SecretVaultItem, slideIndex: number) => void;
   onCategoryClick?: (category: string) => void;
   embeddedMode?: boolean;
+  preserveOriginalRatio?: boolean;
+  compact?: boolean;
 }
 
 function getCardImageSrc(rawUrl?: string): { src: string; proxied: boolean } {
@@ -46,16 +48,39 @@ function formatDisplayAccount(item: SecretVaultItem): string {
   return candidate;
 }
 
+function getInitialMediaAspectRatio(
+  primary: { width?: number; height?: number } | undefined,
+  isVideo: boolean,
+  preserveOriginalRatio: boolean
+): number {
+  if (
+    primary &&
+    typeof primary.width === 'number' &&
+    typeof primary.height === 'number' &&
+    primary.width > 0 &&
+    primary.height > 0
+  ) {
+    return primary.width / primary.height;
+  }
+  if (preserveOriginalRatio) {
+    return isVideo ? 16 / 9 : 4 / 5;
+  }
+  return 4 / 5;
+}
+
 /**
- * Clean 2-column card for Secret Lock and Video menu:
+ * Clean card for Secret Lock and Video menu:
+ * - Preserves exact original aspect ratio when preserveOriginalRatio is enabled
  * - Lazy-loaded thumbnail / poster-first video badge / carousel counter
- * - Always displays account name and caption directly below the thumbnail
+ * - Always displays account name, caption, and category below the thumbnail
  */
 export const VaultFeedCard = memo(function VaultFeedCard({
   item,
   onOpen,
   onCategoryClick,
   embeddedMode = false,
+  preserveOriginalRatio = false,
+  compact = false,
 }: VaultFeedCardProps) {
   const mediaList = getVaultItemMedia(item);
   const primary = mediaList[0];
@@ -67,7 +92,13 @@ export const VaultFeedCard = memo(function VaultFeedCard({
   const [usedProxy, setUsedProxy] = useState<boolean>(initial.proxied);
   const [loaded, setLoaded] = useState<boolean>(false);
   const [failed, setFailed] = useState<boolean>(false);
-  const [aspectRatio, setAspectRatio] = useState<number>(isVideo ? 4 / 5 : 4 / 5);
+  const [aspectRatio, setAspectRatio] = useState<number>(() =>
+    getInitialMediaAspectRatio(primary, isVideo, preserveOriginalRatio)
+  );
+
+  useEffect(() => {
+    setAspectRatio(getInitialMediaAspectRatio(primary, isVideo, preserveOriginalRatio));
+  }, [primary?.width, primary?.height, isVideo, preserveOriginalRatio, item.id]);
 
   useEffect(() => {
     let active = true;
@@ -102,31 +133,41 @@ export const VaultFeedCard = memo(function VaultFeedCard({
   const displayCaption = (item.caption || item.title || item.note || '').trim();
   const displayCategory = (item.category || '').trim();
   const hasMultiple = mediaList.length > 1;
-  const clampedAspect = embeddedMode && isVideo
+  const effectiveAspect = preserveOriginalRatio
+    ? Math.max(0.25, Math.min(4, aspectRatio))
+    : embeddedMode && isVideo
     ? 16 / 9
     : embeddedMode
     ? Math.max(0.75, Math.min(1.91, aspectRatio))
     : 4 / 5;
 
+  const isLightSurface = embeddedMode && !compact;
+
   return (
-    <article className="flex flex-col min-w-0">
+    <article
+      className={`flex flex-col min-w-0 ${
+        preserveOriginalRatio ? 'break-inside-avoid mb-4 sm:mb-6' : ''
+      } ${compact ? 'mb-3.5' : ''}`}
+    >
       {/* Media Thumbnail */}
       <button
         type="button"
         onClick={() => onOpen(item, 0)}
         aria-label={displayCaption || displayAccount || 'Buka media'}
-        className={`group relative block w-full overflow-hidden text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1d9bf0] cursor-pointer active:scale-[0.985] transition-transform duration-150 ${
-          embeddedMode
+        className={`group relative block w-full overflow-hidden text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1d9bf0] cursor-pointer active:scale-[0.985] transition-all duration-150 ${
+          compact
+            ? 'rounded-xl border border-white/[0.12] hover:border-[#1d9bf0]/60 bg-zinc-950'
+            : isLightSurface
             ? 'rounded-2xl border border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-100 dark:bg-zinc-950'
             : 'rounded-xl border border-white/[0.1] bg-zinc-950'
         }`}
-        style={{ aspectRatio: String(clampedAspect) }}
+        style={{ aspectRatio: String(effectiveAspect) }}
       >
         {/* Skeleton shimmer while loading */}
         {!loaded && !failed && (
           <div
             className={`absolute inset-0 animate-pulse ${
-              embeddedMode ? 'bg-zinc-200 dark:bg-zinc-900' : 'bg-zinc-900'
+              isLightSurface ? 'bg-zinc-200 dark:bg-zinc-900' : 'bg-zinc-900'
             }`}
             aria-hidden="true"
           />
@@ -142,7 +183,11 @@ export const VaultFeedCard = memo(function VaultFeedCard({
             referrerPolicy="no-referrer"
             onLoad={(e) => {
               const el = e.currentTarget;
-              if (embeddedMode && !isVideo && el.naturalWidth > 0 && el.naturalHeight > 0) {
+              if (
+                (preserveOriginalRatio || (embeddedMode && !isVideo)) &&
+                el.naturalWidth > 0 &&
+                el.naturalHeight > 0
+              ) {
                 setAspectRatio(el.naturalWidth / el.naturalHeight);
               }
               setLoaded(true);
@@ -155,14 +200,16 @@ export const VaultFeedCard = memo(function VaultFeedCard({
         ) : (
           <div
             className={`absolute inset-0 flex flex-col items-center justify-center gap-1.5 ${
-              embeddedMode
+              isLightSurface
                 ? 'bg-zinc-100 dark:bg-zinc-950 text-zinc-400 dark:text-zinc-600'
                 : 'bg-zinc-950 text-zinc-600'
             }`}
           >
-            <Film className="w-7 h-7" strokeWidth={1.5} />
+            <Film className={compact ? 'w-5 h-5' : 'w-7 h-7'} strokeWidth={1.5} />
             {isVideo && (
-              <span className="text-[11px] font-medium text-zinc-500">Video</span>
+              <span className={`${compact ? 'text-[10px]' : 'text-[11px]'} font-medium text-zinc-500`}>
+                Video
+              </span>
             )}
           </div>
         )}
@@ -172,12 +219,20 @@ export const VaultFeedCard = memo(function VaultFeedCard({
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/15">
             <div
               className={`${
-                embeddedMode ? 'w-12 h-12 sm:w-14 sm:h-14' : 'w-10 h-10 sm:w-11 sm:h-11'
+                compact
+                  ? 'w-8 h-8'
+                  : isLightSurface
+                  ? 'w-12 h-12 sm:w-14 sm:h-14'
+                  : 'w-10 h-10 sm:w-11 sm:h-11'
               } rounded-full bg-black/65 border border-white/25 flex items-center justify-center text-white transition-transform duration-150 group-hover:scale-105`}
             >
               <Play
                 className={`${
-                  embeddedMode ? 'w-5 h-5 sm:w-6 sm:h-6' : 'w-4 h-4 sm:w-5 sm:h-5'
+                  compact
+                    ? 'w-3.5 h-3.5'
+                    : isLightSurface
+                    ? 'w-5 h-5 sm:w-6 sm:h-6'
+                    : 'w-4 h-4 sm:w-5 sm:h-5'
                 } translate-x-[1px] fill-white`}
                 strokeWidth={1.75}
               />
@@ -187,7 +242,11 @@ export const VaultFeedCard = memo(function VaultFeedCard({
 
         {/* Minimal carousel slide count badge */}
         {hasMultiple && (
-          <div className="pointer-events-none absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-black/75 border border-white/15 px-2 py-0.5 text-[10px] font-semibold text-white tabular-nums">
+          <div
+            className={`pointer-events-none absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-black/75 border border-white/15 font-semibold text-white tabular-nums ${
+              compact ? 'px-1.5 py-0.5 text-[9px]' : 'px-2 py-0.5 text-[10px]'
+            }`}
+          >
             <Layers className="w-2.5 h-2.5" strokeWidth={2} />
             <span>{mediaList.length}</span>
           </div>
@@ -198,12 +257,16 @@ export const VaultFeedCard = memo(function VaultFeedCard({
       <button
         type="button"
         onClick={() => onOpen(item, 0)}
-        className="mt-2 px-0.5 text-left flex flex-col gap-0.5 cursor-pointer group min-w-0"
+        className={`${compact ? 'mt-1.5' : 'mt-2'} px-0.5 text-left flex flex-col gap-0.5 cursor-pointer group min-w-0`}
       >
         {displayAccount && (
           <span
-            className={`text-[12px] sm:text-[13px] font-semibold truncate ${
-              embeddedMode ? 'text-zinc-900 dark:text-white' : 'text-white'
+            className={`truncate font-semibold ${
+              compact
+                ? 'text-[11px] text-white'
+                : isLightSurface
+                ? 'text-[12px] sm:text-[13px] text-zinc-900 dark:text-white'
+                : 'text-[12px] sm:text-[13px] text-white'
             }`}
           >
             {displayAccount}
@@ -211,30 +274,36 @@ export const VaultFeedCard = memo(function VaultFeedCard({
         )}
         {displayCaption ? (
           <span
-            className={`text-[11px] sm:text-[12px] leading-snug line-clamp-2 ${
-              embeddedMode
-                ? 'text-zinc-600 dark:text-zinc-400'
-                : 'text-zinc-400 group-hover:text-zinc-200'
+            className={`leading-snug line-clamp-2 ${
+              compact
+                ? 'text-[10.5px] text-zinc-400 group-hover:text-zinc-200'
+                : isLightSurface
+                ? 'text-[11px] sm:text-[12px] text-zinc-600 dark:text-zinc-400'
+                : 'text-[11px] sm:text-[12px] text-zinc-400 group-hover:text-zinc-200'
             }`}
           >
             {displayCaption}
           </span>
         ) : (
           !displayAccount && (
-            <span className="text-[11px] text-zinc-500 italic">Tanpa caption</span>
+            <span className={`${compact ? 'text-[10px]' : 'text-[11px]'} text-zinc-500 italic`}>
+              Tanpa caption
+            </span>
           )
         )}
       </button>
 
       {displayCategory && (
-        <div className="mt-1.5 px-0.5">
+        <div className={`${compact ? 'mt-1' : 'mt-1.5'} px-0.5`}>
           <button
             type="button"
             onClick={() => onCategoryClick?.(displayCategory)}
-            className={`max-w-full truncate rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors duration-150 cursor-pointer border ${
-              embeddedMode
-                ? 'border-zinc-200 dark:border-zinc-800 bg-zinc-100/80 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 hover:border-zinc-400 dark:hover:border-zinc-600'
-                : 'border-white/[0.12] bg-white/[0.05] hover:bg-[#1d9bf0]/15 hover:border-[#1d9bf0]/50 hover:text-[#1d9bf0] text-zinc-400'
+            className={`max-w-full truncate rounded-full font-medium transition-colors duration-150 cursor-pointer border ${
+              compact
+                ? 'px-2 py-0.5 text-[9.5px] border-white/[0.14] bg-white/[0.06] hover:bg-[#1d9bf0]/20 hover:border-[#1d9bf0]/50 hover:text-[#1d9bf0] text-zinc-300'
+                : isLightSurface
+                ? 'px-2 py-0.5 text-[10px] border-zinc-200 dark:border-zinc-800 bg-zinc-100/80 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 hover:border-zinc-400 dark:hover:border-zinc-600'
+                : 'px-2 py-0.5 text-[10px] border-white/[0.12] bg-white/[0.05] hover:bg-[#1d9bf0]/15 hover:border-[#1d9bf0]/50 hover:text-[#1d9bf0] text-zinc-400'
             }`}
           >
             {displayCategory}
@@ -245,7 +314,30 @@ export const VaultFeedCard = memo(function VaultFeedCard({
   );
 });
 
-export function VaultFeedSkeleton({ embeddedMode = false }: { embeddedMode?: boolean }) {
+export function VaultFeedSkeleton({
+  embeddedMode = false,
+  preserveOriginalRatio = false,
+}: {
+  embeddedMode?: boolean;
+  preserveOriginalRatio?: boolean;
+}) {
+  if (preserveOriginalRatio) {
+    const ratios = ['3 / 4', '16 / 9', '1 / 1', '9 / 16', '4 / 3', '4 / 5'];
+    return (
+      <div className="columns-2 lg:columns-3 gap-3 sm:gap-5" aria-label="Memuat media">
+        {ratios.map((ratio, idx) => (
+          <div key={idx} className="break-inside-avoid mb-4 sm:mb-6 space-y-2">
+            <div
+              className="w-full rounded-2xl bg-zinc-200 dark:bg-zinc-900 animate-pulse"
+              style={{ aspectRatio: ratio }}
+            />
+            <div className="h-3.5 w-2/5 rounded-full bg-zinc-200 dark:bg-zinc-900 animate-pulse" />
+            <div className="h-3 w-4/5 rounded-full bg-zinc-200 dark:bg-zinc-900 animate-pulse" />
+          </div>
+        ))}
+      </div>
+    );
+  }
   if (embeddedMode) {
     return (
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6" aria-label="Memuat video">
