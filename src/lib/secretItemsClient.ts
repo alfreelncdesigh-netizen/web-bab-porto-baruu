@@ -37,7 +37,7 @@ const MASTER_ADMIN_EMAILS = new Set([
 ]);
 
 const VALID_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,120}$/;
-const FIRESTORE_DATABASE_ID = (firebaseConfig as any).firestoreDatabaseId || '(default)';
+const FIRESTORE_DATABASE_ID = (firebaseConfig as any).firestoreDatabaseId || 'alfreelncwebsite';
 const FIRESTORE_PROJECT_ID = firebaseConfig.projectId || 'portofolio-albianfreelnc';
 
 const GOOGLE_SIGNIN_TIMEOUT_MS = 25000;

@@ -22,28 +22,23 @@ if (typeof window !== 'undefined') {
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 
-const rawDbId = (firebaseConfig as any).firestoreDatabaseId;
-const dbId = typeof rawDbId === 'string' && rawDbId.trim() && rawDbId.trim() !== '(default)'
-  ? rawDbId.trim()
-  : undefined;
+const FIRESTORE_DATABASE_ID =
+  typeof (firebaseConfig as any).firestoreDatabaseId === 'string' &&
+  (firebaseConfig as any).firestoreDatabaseId.trim()
+    ? (firebaseConfig as any).firestoreDatabaseId.trim()
+    : 'alfreelncwebsite';
 
 let dbInstance;
 try {
   // Gunakan memoryLocalCache + experimentalForceLongPolling agar koneksi stabil di iframe/proxy
-  const firestoreSettings = { 
+  const firestoreSettings = {
     localCache: memoryLocalCache(),
     experimentalForceLongPolling: true
   };
 
-  dbInstance = dbId 
-    ? initializeFirestore(app, firestoreSettings, dbId) 
-    : initializeFirestore(app, firestoreSettings);
+  dbInstance = initializeFirestore(app, firestoreSettings, FIRESTORE_DATABASE_ID);
 } catch (e) {
-  try {
-    dbInstance = dbId ? getFirestore(app, dbId) : getFirestore(app);
-  } catch (e2) {
-    dbInstance = getFirestore(app);
-  }
+  dbInstance = getFirestore(app, FIRESTORE_DATABASE_ID);
 }
 export const db = dbInstance;
 

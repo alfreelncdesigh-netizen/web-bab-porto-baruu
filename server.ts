@@ -209,7 +209,7 @@ try {
 }
 
 const FIREBASE_PROJECT_ID = firebaseAppConfig.projectId || 'portofolio-albianfreelnc';
-const FIRESTORE_DATABASE_ID = firebaseAppConfig.firestoreDatabaseId || '(default)';
+const FIRESTORE_DATABASE_ID = firebaseAppConfig.firestoreDatabaseId || process.env.FIRESTORE_DATABASE_ID || 'alfreelncwebsite';
 const FIREBASE_API_KEY = firebaseAppConfig.apiKey || process.env.FIREBASE_API_KEY || '';
 
 const getFirestoreRestDocUrl = (collection: string, docId: string): string => {

@@ -759,7 +759,7 @@ export default function SecretLockVault({
       saveSessionItemsCache(false, nextItems);
       setSyncWarning(latestSyncWarning);
       if (latestSyncWarning) {
-        showToast('Tersimpan terenkripsi di perangkat ini (menunggu sinkronisasi Firestore).', 'warn');
+        showToast(latestSyncWarning, 'warn');
       }
     },
     [publicMode, showToast, handleLogout]
@@ -1304,7 +1304,12 @@ export default function SecretLockVault({
       onExit();
       return;
     }
-    await clearAllSecretItems();
+    const clearRes = await clearAllSecretItems();
+    if (clearRes.ok === false) {
+      const fail = clearRes as Extract<typeof clearRes, { ok: false }>;
+      showToast(fail.error, 'err');
+      return;
+    }
     destroyStoredVault();
     await handleLogout();
   };

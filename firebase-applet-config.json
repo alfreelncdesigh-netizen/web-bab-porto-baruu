@@ -3,7 +3,7 @@
   "appId": "1:442154803271:web:f8c9555f07e863016b5162",
   "apiKey": "AIzaSyDAIJ31O24TYVP4TRbP8NieZF5r1AandiY",
   "authDomain": "portofolio-albianfreelnc.firebaseapp.com",
-  "firestoreDatabaseId": "(default)",
+  "firestoreDatabaseId": "alfreelncwebsite",
   "storageBucket": "portofolio-albianfreelnc.firebasestorage.app",
   "messagingSenderId": "442154803271"
 }

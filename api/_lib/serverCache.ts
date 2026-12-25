@@ -127,7 +127,7 @@ function getFirebaseRestConfig(): { projectId: string; firestoreDatabaseId: stri
 
   const fallback = {
     projectId: process.env.FIREBASE_PROJECT_ID || 'portofolio-albianfreelnc',
-    firestoreDatabaseId: process.env.FIRESTORE_DATABASE_ID || '(default)',
+    firestoreDatabaseId: process.env.FIRESTORE_DATABASE_ID || 'alfreelncwebsite',
     apiKey: process.env.FIREBASE_API_KEY || '',
   };
 
@@ -137,7 +137,7 @@ function getFirebaseRestConfig(): { projectId: string; firestoreDatabaseId: stri
       const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
       cachedFirebaseCfg = {
         projectId: String(parsed?.projectId || fallback.projectId),
-        firestoreDatabaseId: String(parsed?.firestoreDatabaseId || fallback.firestoreDatabaseId),
+        firestoreDatabaseId: String(parsed?.firestoreDatabaseId || fallback.firestoreDatabaseId || 'alfreelncwebsite').trim(),
         apiKey: String(parsed?.apiKey || fallback.apiKey),
       };
       return cachedFirebaseCfg;
