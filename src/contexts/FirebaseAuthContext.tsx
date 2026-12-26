@@ -11,6 +11,7 @@ import {
 import {
   GoogleAuthProvider,
   browserLocalPersistence,
+  browserSessionPersistence,
   onAuthStateChanged,
   setPersistence,
   signInWithPopup,
@@ -24,7 +25,7 @@ const MASTER_ADMIN_EMAILS = new Set([
   'alfreelnc.desigh@gmail.com',
 ]);
 
-const GOOGLE_SIGNIN_TIMEOUT_MS = 25000;
+const GOOGLE_SIGNIN_TIMEOUT_MS = 90000;
 
 export function isVerifiedMasterAdmin(user: User | null | undefined): boolean {
   if (!user || !user.email) return false;
@@ -40,9 +41,14 @@ function getCurrentHostname(): string {
 let persistencePromise: Promise<void> | null = null;
 export function ensureBrowserLocalPersistence(): Promise<void> {
   if (!persistencePromise) {
-    persistencePromise = setPersistence(auth, browserLocalPersistence).catch((err) => {
-      console.warn('[SecretLock Auth] setPersistence warning:', err?.code || err?.message || err);
-    });
+    persistencePromise = setPersistence(auth, browserLocalPersistence)
+      .catch(async (localErr) => {
+        console.warn(
+          '[SecretLock Auth] localPersistence blocked, falling back to sessionPersistence:',
+          localErr?.code || localErr?.message || localErr
+        );
+        await setPersistence(auth, browserSessionPersistence).catch(() => {});
+      });
   }
   return persistencePromise;
 }
@@ -54,7 +60,7 @@ export interface FirebaseAuthContextValue {
   isSigningIn: boolean;
   authError: string | null;
   clearAuthError: () => void;
-  signInWithGoogle: () => Promise<
+  signInWithGoogle: (options?: { forceAccountSelect?: boolean }) => Promise<
     { ok: true; email: string } | { ok: false; error: string }
   >;
   signOutGoogle: () => Promise<void>;
@@ -115,15 +121,16 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
     setAuthError(null);
   }, []);
 
-  const signInWithGoogle = useCallback(async (): Promise<
+  const signInWithGoogle = useCallback(async (options?: { forceAccountSelect?: boolean }): Promise<
     { ok: true; email: string } | { ok: false; error: string }
   > => {
     if (inFlightRef.current) {
       return inFlightRef.current;
     }
 
+    const forceSelect = Boolean(options?.forceAccountSelect);
     const current = auth.currentUser;
-    if (isVerifiedMasterAdmin(current) && current?.email) {
+    if (!forceSelect && isVerifiedMasterAdmin(current) && current?.email) {
       console.log('[SecretLock Auth] Reusing existing persisted session:', {
         email: current.email,
       });
@@ -144,7 +151,14 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
       try {
         await ensureBrowserLocalPersistence();
 
+        // Clear any non-admin or forced-switch session so Google never loops on a wrong account
+        if (auth.currentUser && (forceSelect || !isVerifiedMasterAdmin(auth.currentUser))) {
+          await signOut(auth).catch(() => {});
+          setUser(null);
+        }
+
         const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
 
         const timeoutPromise = new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
@@ -162,19 +176,22 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
         const signedInUser = cred.user;
         if (!signedInUser?.email) {
           await signOut(auth).catch(() => {});
+          setUser(null);
           const msg = 'Akun Google tidak memiliki alamat email yang terbaca.';
           setAuthError(msg);
           return { ok: false, error: msg };
         }
         if (!signedInUser.emailVerified) {
           await signOut(auth).catch(() => {});
+          setUser(null);
           const msg = 'Email akun Google belum terverifikasi.';
           setAuthError(msg);
           return { ok: false, error: msg };
         }
         if (!isVerifiedMasterAdmin(signedInUser)) {
           await signOut(auth).catch(() => {});
-          const msg = `Akun ${signedInUser.email} bukan akun admin terdaftar untuk Secret Lock.`;
+          setUser(null);
+          const msg = `Akun ${signedInUser.email} bukan akun admin terdaftar untuk Secret Lock. Klik "Ganti Akun Google" lalu pilih akun admin Anda.`;
           setAuthError(msg);
           return { ok: false, error: msg };
         }
@@ -197,7 +214,7 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
         let msg = `Gagal login Google Admin (${code || 'error'}): ${rawMsg || 'Coba lagi.'}`;
         if (code === 'auth/popup-timeout') {
           msg =
-            `Verifikasi Google terlalu lama (timeout 25 detik). Pastikan popup tidak diblokir/ditutup di iframe, atau buka website di tab baru` +
+            `Verifikasi Google terlalu lama (timeout 90 detik). Pastikan popup tidak diblokir/ditutup di iframe, atau buka website di tab baru` +
             (hostname
               ? ` dan pastikan domain "${hostname}" terdaftar di Firebase Console → Authentication → Settings → Authorized domains.`
               : '.');
@@ -212,6 +229,8 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
           msg = 'Jendela login Google ditutup sebelum selesai.';
         } else if (code === 'auth/popup-blocked') {
           msg = 'Popup login Google diblokir oleh browser. Izinkan popup lalu coba lagi.';
+        } else if (code === 'auth/account-exists-with-different-credential') {
+          msg = 'Email tersebut sudah terdaftar dengan metode login lain. Gunakan akun Google Admin Anda.';
         } else if (code === 'auth/network-request-failed') {
           msg = 'Koneksi jaringan ke layanan login Google gagal. Periksa internet lalu coba lagi.';
         }

@@ -432,12 +432,12 @@ export function setSessionCookie(res: ServerResponse, rawToken: string): void {
   const maxAgeSec = Math.floor(SESSION_IDLE_TTL_MS / 1000);
   const cookie = `${SECRET_LOCK_COOKIE_NAME}=${encodeURIComponent(
     rawToken
-  )}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAgeSec}`;
+  )}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`;
   res.setHeader('Set-Cookie', cookie);
 }
 
 export function clearSessionCookie(res: ServerResponse): void {
-  const cookie = `${SECRET_LOCK_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`;
+  const cookie = `${SECRET_LOCK_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`;
   res.setHeader('Set-Cookie', cookie);
 }
 

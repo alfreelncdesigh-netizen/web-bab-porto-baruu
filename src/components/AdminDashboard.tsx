@@ -499,7 +499,8 @@ export default function AdminDashboard() {
       }
 
       if (!isAllowed) {
-        setError(`Akun ${email} tidak memiliki akses administrator.`);
+        await auth.signOut().catch(() => {});
+        setError(`Akun ${email} tidak memiliki akses administrator. Pilih akun admin terdaftar.`);
         return;
       }
 

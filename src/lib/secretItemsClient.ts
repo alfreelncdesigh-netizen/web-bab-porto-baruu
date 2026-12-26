@@ -13,6 +13,7 @@ import {
 import {
   GoogleAuthProvider,
   browserLocalPersistence,
+  browserSessionPersistence,
   onAuthStateChanged,
   setPersistence,
   signInWithPopup,
@@ -40,7 +41,7 @@ const VALID_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,120}$/;
 const FIRESTORE_DATABASE_ID = (firebaseConfig as any).firestoreDatabaseId || 'alfreelncwebsite';
 const FIRESTORE_PROJECT_ID = firebaseConfig.projectId || 'portofolio-albianfreelnc';
 
-const GOOGLE_SIGNIN_TIMEOUT_MS = 25000;
+const GOOGLE_SIGNIN_TIMEOUT_MS = 90000;
 const AUTH_STATE_READY_TIMEOUT_MS = 3500;
 const FIRESTORE_LOAD_TIMEOUT_MS = 10000;
 const FIRESTORE_WRITE_TIMEOUT_MS = 12000;
@@ -165,9 +166,13 @@ export async function signInSecretLockGoogleAdmin(): Promise<
     const hostname = getCurrentHostname();
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
-      await setPersistence(auth, browserLocalPersistence).catch((err) => {
+      await setPersistence(auth, browserLocalPersistence).catch(async (err) => {
         console.warn('[SecretLock Auth] setPersistence notice:', err?.code || err?.message || err);
+        await setPersistence(auth, browserSessionPersistence).catch(() => {});
       });
+      if (auth.currentUser && !isVerifiedMasterAdminUser(auth.currentUser)) {
+        await signOut(auth).catch(() => {});
+      }
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
 
@@ -209,7 +214,7 @@ export async function signInSecretLockGoogleAdmin(): Promise<
         return {
           ok: false,
           error:
-            `Verifikasi Google terlalu lama (timeout 25 detik). Pastikan popup tidak diblokir/ditutup di iframe, atau buka website di tab baru` +
+            `Verifikasi Google terlalu lama (timeout 90 detik). Pastikan popup tidak diblokir/ditutup di iframe, atau buka website di tab baru` +
             (hostname
               ? ` dan pastikan domain "${hostname}" terdaftar di Firebase Console → Authentication → Settings → Authorized domains.`
               : '.'),

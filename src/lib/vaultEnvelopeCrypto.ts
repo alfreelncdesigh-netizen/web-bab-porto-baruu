@@ -558,6 +558,19 @@ export function isValidWrappedDekRecord(w: unknown): w is WrappedDekRecord {
   );
 }
 
+export function isValidPreviousWrappedDekRecord(w: unknown): w is PreviousWrappedDekRecord {
+  if (!isValidWrappedDekRecord(w)) return false;
+  const r = w as unknown as Record<string, unknown>;
+  return (
+    typeof r.keyVersion === 'number' &&
+    Number.isInteger(r.keyVersion) &&
+    r.keyVersion >= 1 &&
+    typeof r.retiredAt === 'string' &&
+    r.retiredAt.length >= 1 &&
+    r.retiredAt.length <= 64
+  );
+}
+
 export function isValidVaultKeyringData(raw: unknown): raw is VaultKeyringData {
   if (!raw || typeof raw !== 'object') return false;
   const d = raw as Record<string, unknown>;
@@ -598,6 +611,7 @@ export function validateBackupJson(raw: unknown): {
   if (!Array.isArray(obj.items)) {
     return { ok: false, error: 'Daftar item di file cadangan tidak valid.' };
   }
+  const sanitizedItems: BackupFileFormatV1['items'] = [];
   for (let i = 0; i < obj.items.length; i += 1) {
     const it = obj.items[i] as Record<string, unknown>;
     if (
@@ -611,13 +625,47 @@ export function validateBackupJson(raw: unknown): {
       typeof it.ct !== 'string' ||
       it.ct.length < 16 ||
       typeof it.keyVersion !== 'number' ||
-      typeof it.revision !== 'number'
+      !Number.isFinite(it.keyVersion) ||
+      typeof it.revision !== 'number' ||
+      !Number.isFinite(it.revision)
     ) {
       return {
         ok: false,
         error: `Item cadangan pada indeks #${i} tidak valid atau rusak.`,
       };
     }
+    const deletedAtRaw =
+      typeof it.deletedAt === 'string' && it.deletedAt.trim() && Number.isFinite(Date.parse(it.deletedAt))
+        ? it.deletedAt.trim()
+        : null;
+    sanitizedItems.push({
+      id: it.id,
+      encV: 3,
+      iv: it.iv,
+      ct: it.ct,
+      keyVersion: Math.min(1_000_000, Math.max(1, Math.trunc(it.keyVersion))),
+      revision: Math.min(1_000_000, Math.max(1, Math.trunc(it.revision))),
+      deletedAt: deletedAtRaw,
+      createdAt: typeof it.createdAt === 'string' ? it.createdAt : null,
+      updatedAt: typeof it.updatedAt === 'string' ? it.updatedAt : null,
+    });
   }
-  return { ok: true, backup: obj as unknown as BackupFileFormatV1 };
+
+  const sanitizedKeyring: VaultKeyringData = {
+    ...obj.keyring,
+    dekFingerprint: obj.keyring.dekFingerprint.toLowerCase(),
+    previousPasswordWraps: obj.keyring.previousPasswordWraps
+      .filter((w): w is PreviousWrappedDekRecord => isValidPreviousWrappedDekRecord(w))
+      .slice(0, MAX_PREVIOUS_WRAPS),
+  };
+
+  return {
+    ok: true,
+    backup: {
+      format: 'alfreelnc-secret-lock-backup-v1',
+      exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
+      keyring: sanitizedKeyring,
+      items: sanitizedItems,
+    },
+  };
 }

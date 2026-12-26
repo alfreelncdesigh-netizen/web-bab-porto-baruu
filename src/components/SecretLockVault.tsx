@@ -89,6 +89,7 @@ import {
   softDeleteAllActiveItems,
   softDeleteVaultItem,
   updateVaultItem,
+  validateVaultItemPayload,
   verifyAndUnlockWithPassword,
   type DecryptedVaultItemEntry,
   type EnvelopeSecretItemRecord,
@@ -951,9 +952,9 @@ export default function SecretLockVault({
     }
   }, [isGeneratingBackupCodes, publicMode, showToast, handleLogout]);
 
-  const handleGoogleAdminVerify = useCallback(async () => {
+  const handleGoogleAdminVerify = useCallback(async (forceAccountSelect = false) => {
     if (isGoogleAuthBusy) return;
-    const res = await signInWithGoogle();
+    const res = await signInWithGoogle({ forceAccountSelect });
     if (res.ok === false) {
       setLoadError({ message: res.error, code: 'FIRESTORE_AUTH_REQUIRED' });
       showToast(res.error, 'err');
@@ -1541,6 +1542,16 @@ export default function SecretLockVault({
       videoFailed: false,
       createdAt: targetEditing ? targetEditing.createdAt : new Date().toISOString(),
     };
+
+    if (!publicMode) {
+      const payloadErr = validateVaultItemPayload(newItem as EnvelopeSecretItemRecord);
+      if (payloadErr) {
+        isSavingItemRef.current = false;
+        setFormError(payloadErr);
+        showToast(payloadErr, 'err');
+        return;
+      }
+    }
 
     // Snapshot for instant rollback if backend save fails
     const prevItemsSnapshot = itemsRef.current;
@@ -2889,23 +2900,34 @@ export default function SecretLockVault({
                   <p className="text-sm text-zinc-500 dark:text-zinc-400 leading-relaxed break-words">
                     {loadError.message}
                   </p>
+                  {loadError.code === 'FIRESTORE_AUTH_REQUIRED' && firebaseUser?.email && !isFirebaseMasterAdmin && (
+                    <p className="text-xs text-amber-500 dark:text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-xl px-3.5 py-2">
+                      Saat ini browser masuk sebagai <span className="font-semibold">{firebaseUser.email}</span>. Silakan ganti ke akun Google Admin Anda.
+                    </p>
+                  )}
                   <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
                     {!isFirebaseMasterAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => void handleGoogleAdminVerify()}
-                        disabled={isGoogleAuthBusy}
-                        className="inline-flex items-center gap-2 min-h-[44px] px-6 rounded-xl bg-[#1d9bf0] hover:bg-[#1a8cd8] disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
-                      >
-                        {isGoogleAuthBusy ? (
-                          <Loader2 size={16} className="animate-spin" />
-                        ) : (
-                          <ShieldCheck size={16} />
-                        )}
-                        <span>
-                          {isGoogleAuthBusy ? 'Memverifikasi...' : 'Masuk dengan Google Admin'}
-                        </span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleGoogleAdminVerify(true)}
+                          disabled={isGoogleAuthBusy}
+                          className="inline-flex items-center gap-2 min-h-[44px] px-6 rounded-xl bg-[#1d9bf0] hover:bg-[#1a8cd8] disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
+                        >
+                          {isGoogleAuthBusy ? (
+                            <Loader2 size={16} className="animate-spin" />
+                          ) : (
+                            <ShieldCheck size={16} />
+                          )}
+                          <span>
+                            {isGoogleAuthBusy
+                              ? 'Memverifikasi...'
+                              : firebaseUser?.email
+                              ? 'Ganti Akun Google'
+                              : 'Masuk dengan Google Admin'}
+                          </span>
+                        </button>
+                      </>
                     )}
                     {loadError.code !== 'FIRESTORE_AUTH_REQUIRED' && (
                       <button

@@ -2,6 +2,7 @@ import {
   Timestamp,
   collection,
   doc,
+  documentId,
   getDoc,
   getDocFromServer,
   getDocs,
@@ -10,8 +11,10 @@ import {
   query,
   runTransaction,
   serverTimestamp,
+  startAfter,
   writeBatch,
   type DocumentData,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import {
@@ -202,6 +205,46 @@ function makeStableHistoryId(prefix: string): string {
           .join('')
       : Math.random().toString(36).slice(2, 10);
   return `${prefix}_${Date.now()}_${rand}`;
+}
+
+function clampRevision(val: unknown, fallback = 1): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(1_000_000, Math.max(1, Math.trunc(num)));
+}
+
+function safeTimestampFromIso(val: unknown): Timestamp | null {
+  if (typeof val !== 'string' || !val.trim()) return null;
+  const parsedMs = Date.parse(val.trim());
+  if (!Number.isFinite(parsedMs)) return null;
+  try {
+    return Timestamp.fromDate(new Date(parsedMs));
+  } catch {
+    return null;
+  }
+}
+
+async function fetchAllSecretItemDocs(
+  maxTotal = 5000,
+  pageSize = 400
+): Promise<QueryDocumentSnapshot<DocumentData>[]> {
+  const colRef = collection(db, SECRET_ITEMS_COLLECTION);
+  const all: QueryDocumentSnapshot<DocumentData>[] = [];
+  let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
+
+  while (all.length < maxTotal) {
+    const remaining = maxTotal - all.length;
+    const take = Math.min(pageSize, remaining);
+    const q = cursor
+      ? query(colRef, orderBy(documentId()), startAfter(cursor), limit(take))
+      : query(colRef, orderBy(documentId()), limit(take));
+    const snap = await withTimeout(getDocs(q), 'membaca daftar link Secret Lock');
+    if (snap.empty) break;
+    all.push(...snap.docs);
+    if (snap.size < take) break;
+    cursor = snap.docs[snap.docs.length - 1];
+  }
+  return all;
 }
 
 export function generateStableSecretItemId(): string {
@@ -604,26 +647,9 @@ export async function fetchKeyringHistory(): Promise<KeyringHistoryEntry[]> {
  */
 export async function loadVaultItemsFromFirestore(rawDek: Uint8Array): Promise<VaultLoadResult> {
   await requireVerifiedAdminEmail();
-  const colRef = collection(db, SECRET_ITEMS_COLLECTION);
-  let snap;
+  let docs: QueryDocumentSnapshot<DocumentData>[];
   try {
-    try {
-      snap = await withTimeout(
-        getDocs(query(colRef, orderBy('createdAt', 'desc'), limit(500))),
-        'membaca daftar link Secret Lock'
-      );
-    } catch (indexErr: any) {
-      const code = String(indexErr?.code || '').toLowerCase();
-      const msg = String(indexErr?.message || '').toLowerCase();
-      if (code === 'failed-precondition' || msg.includes('index')) {
-        snap = await withTimeout(
-          getDocs(query(colRef, limit(500))),
-          'membaca daftar link Secret Lock'
-        );
-      } else {
-        throw indexErr;
-      }
-    }
+    docs = await fetchAllSecretItemDocs();
   } catch (err) {
     logFirestoreError(err, OperationType.LIST, SECRET_ITEMS_COLLECTION);
     const info = classifySecretFirestoreError(err);
@@ -635,7 +661,7 @@ export async function loadVaultItemsFromFirestore(rawDek: Uint8Array): Promise<V
   const undecryptableDocs: UndecryptableVaultDoc[] = [];
   const legacyDocs: LegacyVaultItemDoc[] = [];
 
-  for (const docSnap of snap.docs) {
+  for (const docSnap of docs) {
     const id = docSnap.id;
     const data = docSnap.data() as Record<string, any>;
     const encV = Number(data?.encV || 0);
@@ -712,7 +738,7 @@ export async function loadVaultItemsFromFirestore(rawDek: Uint8Array): Promise<V
     trashItems,
     undecryptableDocs,
     legacyDocs,
-    totalDocsRead: snap.size,
+    totalDocsRead: docs.length,
   };
 }
 
@@ -801,7 +827,8 @@ export async function createVaultItem(
 export async function updateVaultItem(
   rawDek: Uint8Array,
   keyVersion: number,
-  item: EnvelopeSecretItemRecord
+  item: EnvelopeSecretItemRecord,
+  options?: { restoreFromTrash?: boolean }
 ): Promise<DecryptedVaultItemEntry> {
   const actorEmail = await requireVerifiedAdminEmail();
   const validationErr = validateVaultItemPayload(item);
@@ -830,25 +857,25 @@ export async function updateVaultItem(
           throw new Error('Link tidak ditemukan di Firestore.');
         }
         const prev = snap.data() as Record<string, any>;
-        const prevRev = Number(prev.revision || 1);
-        nextRevision = prevRev + 1;
-        preservedDeletedAt = timestampToIso(prev.deletedAt);
+        const prevRev = clampRevision(prev.revision, 1);
+        nextRevision = Math.min(1_000_000, prevRev + 1);
+        preservedDeletedAt = options?.restoreFromTrash ? null : timestampToIso(prev.deletedAt);
         preservedCreatedAt = timestampToIso(prev.createdAt) || preservedCreatedAt;
 
-        // 1. Archive previous version snapshot BEFORE overwriting
+        // 1. Archive previous version snapshot BEFORE overwriting (collision-free ID)
         const verRef = doc(
           db,
           SECRET_ITEMS_COLLECTION,
           item.id,
           ITEM_VERSIONS_SUBCOLLECTION,
-          `v${prevRev}_${Date.now()}`
+          `v${prevRev}_${makeStableHistoryId('s')}`
         );
         const versionDoc: DocumentData = {
           revision: prevRev,
           encV: Number(prev.encV || 3),
           iv: String(prev.iv || ''),
           ct: String(prev.ct || ''),
-          keyVersion: Number(prev.keyVersion || 1),
+          keyVersion: clampRevision(prev.keyVersion, 1),
           deletedAt: prev.deletedAt ?? null,
           archivedAt: serverTimestamp(),
         };
@@ -857,15 +884,22 @@ export async function updateVaultItem(
         }
         tx.set(verRef, versionDoc);
 
-        // 2. Update live doc (preserve createdAt & deletedAt)
-        tx.update(ref, {
+        // 2. Update live doc (preserve createdAt & optionally restore deletedAt -> null)
+        const updatePayload: DocumentData = {
           encV: encrypted.encV,
           iv: encrypted.iv,
           ct: encrypted.ct,
-          keyVersion,
+          keyVersion: clampRevision(keyVersion, 1),
           revision: nextRevision,
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (options?.restoreFromTrash) {
+          updatePayload.deletedAt = null;
+        }
+        if (Number(prev.encV) === 1 || Number(prev.encV) === 2) {
+          updatePayload.createdAt = serverTimestamp();
+        }
+        tx.update(ref, updatePayload);
 
         // 3. Append history entry
         const histRef = doc(
@@ -928,7 +962,7 @@ export async function softDeleteVaultItem(itemId: string): Promise<void> {
           SECRET_ITEMS_COLLECTION,
           itemId,
           ITEM_VERSIONS_SUBCOLLECTION,
-          `v${prevRev}_${Date.now()}`
+          `v${prevRev}_${makeStableHistoryId('s')}`
         );
         const versionDoc: DocumentData = {
           revision: prevRev,
@@ -994,7 +1028,7 @@ export async function restoreVaultItem(itemId: string): Promise<void> {
           SECRET_ITEMS_COLLECTION,
           itemId,
           ITEM_VERSIONS_SUBCOLLECTION,
-          `v${prevRev}_${Date.now()}`
+          `v${prevRev}_${makeStableHistoryId('s')}`
         );
         const versionDoc: DocumentData = {
           revision: prevRev,
@@ -1062,7 +1096,7 @@ export async function permanentlyDeleteTrashItem(itemId: string): Promise<void> 
           SECRET_ITEMS_COLLECTION,
           itemId,
           ITEM_VERSIONS_SUBCOLLECTION,
-          `v${prevRev}_final_${Date.now()}`
+          `v${prevRev}_final_${makeStableHistoryId('s')}`
         );
         const versionDoc: DocumentData = {
           revision: prevRev,
@@ -1091,34 +1125,67 @@ export async function permanentlyDeleteTrashItem(itemId: string): Promise<void> 
  */
 export async function softDeleteAllActiveItems(itemIds: string[]): Promise<number> {
   const actorEmail = await requireVerifiedAdminEmail();
+  const validIds = itemIds.filter((id) => isValidSecretDocId(id));
   let count = 0;
-  const CHUNK = 100;
-  for (let i = 0; i < itemIds.length; i += CHUNK) {
-    const slice = itemIds.slice(i, i + CHUNK).filter((id) => isValidSecretDocId(id));
-    if (slice.length === 0) continue;
-    const batch = writeBatch(db);
-    for (const id of slice) {
-      const ref = getItemDocRef(id);
-      batch.update(ref, {
-        deletedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      const histRef = doc(
-        db,
-        SECRET_ITEMS_COLLECTION,
-        id,
-        ITEM_HISTORY_SUBCOLLECTION,
-        makeStableHistoryId('h')
+
+  // Snapshot previous state and update revision safely per item so nothing is lost
+  for (const id of validIds) {
+    try {
+      await withTimeout(
+        runTransaction(db, async (tx) => {
+          const ref = getItemDocRef(id);
+          const snap = await tx.get(ref);
+          if (!snap.exists()) return;
+          const prev = snap.data() as Record<string, any>;
+          if (prev.deletedAt) return;
+          const prevRev = clampRevision(prev.revision, 1);
+          const nextRev = Math.min(1_000_000, prevRev + 1);
+
+          const verRef = doc(
+            db,
+            SECRET_ITEMS_COLLECTION,
+            id,
+            ITEM_VERSIONS_SUBCOLLECTION,
+            `v${prevRev}_${makeStableHistoryId('s')}`
+          );
+          const verDoc: DocumentData = {
+            revision: prevRev,
+            encV: Number(prev.encV || 3),
+            iv: String(prev.iv || ''),
+            ct: String(prev.ct || ''),
+            keyVersion: clampRevision(prev.keyVersion, 1),
+            deletedAt: null,
+            archivedAt: serverTimestamp(),
+          };
+          if (typeof prev.tag === 'string') verDoc.tag = prev.tag;
+          tx.set(verRef, verDoc);
+
+          tx.update(ref, {
+            deletedAt: serverTimestamp(),
+            revision: nextRev,
+            updatedAt: serverTimestamp(),
+          });
+
+          const histRef = doc(
+            db,
+            SECRET_ITEMS_COLLECTION,
+            id,
+            ITEM_HISTORY_SUBCOLLECTION,
+            makeStableHistoryId('h')
+          );
+          tx.set(histRef, {
+            action: 'soft_delete',
+            revision: nextRev,
+            actorEmail,
+            createdAt: serverTimestamp(),
+          });
+          count += 1;
+        }),
+        'memindahkan link ke tempat sampah'
       );
-      batch.set(histRef, {
-        action: 'soft_delete',
-        revision: 1,
-        actorEmail,
-        createdAt: serverTimestamp(),
-      });
-      count += 1;
+    } catch (err) {
+      logFirestoreError(err, OperationType.UPDATE, `${SECRET_ITEMS_COLLECTION}/${id}`);
     }
-    await withTimeout(batch.commit(), 'memindahkan semua link ke tempat sampah');
   }
   return count;
 }
@@ -1182,11 +1249,16 @@ export async function restoreItemFromVersionSnapshot(
     iv: version.iv,
     ct: version.ct,
   });
-  await updateVaultItem(rawDek, keyVersion, {
-    ...decrypted,
-    id: itemId,
-    updatedAt: new Date().toISOString(),
-  });
+  await updateVaultItem(
+    rawDek,
+    keyVersion,
+    {
+      ...decrypted,
+      id: itemId,
+      updatedAt: new Date().toISOString(),
+    },
+    { restoreFromTrash: true }
+  );
   return { ...decrypted, id: itemId };
 }
 
@@ -1197,13 +1269,10 @@ export async function exportEncryptedVaultBackup(
   keyring: VaultKeyringData
 ): Promise<BackupFileFormatV1> {
   await requireVerifiedAdminEmail();
-  const snap = await withTimeout(
-    getDocs(query(collection(db, SECRET_ITEMS_COLLECTION), limit(500))),
-    'mengekspor cadangan Firestore'
-  );
+  const docs = await fetchAllSecretItemDocs();
 
   const items: BackupFileFormatV1['items'] = [];
-  for (const docSnap of snap.docs) {
+  for (const docSnap of docs) {
     const data = docSnap.data() as Record<string, any>;
     if (Number(data.encV) !== ENVELOPE_ITEM_VERSION) continue;
     items.push({
@@ -1273,13 +1342,10 @@ export async function importEncryptedVaultBackup(params: {
     }
   }
 
-  // Read existing doc IDs & snapshots in one pass
-  const existingSnap = await withTimeout(
-    getDocs(query(collection(db, SECRET_ITEMS_COLLECTION), limit(500))),
-    'memeriksa item existing sebelum impor'
-  );
+  // Read ALL existing doc IDs & snapshots in paginated passes
+  const existingDocs = await fetchAllSecretItemDocs();
   const existingMap = new Map<string, Record<string, any>>();
-  existingSnap.docs.forEach((d) => existingMap.set(d.id, d.data() as Record<string, any>));
+  existingDocs.forEach((d) => existingMap.set(d.id, d.data() as Record<string, any>));
 
   const result: BackupImportResult = {
     imported: 0,
@@ -1289,11 +1355,16 @@ export async function importEncryptedVaultBackup(params: {
     errors: [],
   };
 
+  interface PreparedImportOp {
+    id: string;
+    kind: 'create' | 'update';
+    applyToBatch: (batch: ReturnType<typeof writeBatch>) => void;
+  }
+
   const CHUNK_SIZE = 80;
   for (let i = 0; i < backup.items.length; i += CHUNK_SIZE) {
     const chunk = backup.items.slice(i, i + CHUNK_SIZE);
-    const batch = writeBatch(db);
-    let batchOps = 0;
+    const ops: PreparedImportOp[] = [];
 
     for (const entry of chunk) {
       try {
@@ -1320,88 +1391,114 @@ export async function importEncryptedVaultBackup(params: {
 
         const ref = getItemDocRef(entry.id);
         const existing = existingMap.get(entry.id);
+        const safeDeletedTs = safeTimestampFromIso(entry.deletedAt);
 
         if (existing) {
-          // Skip identical ciphertext & deleted state
+          const isLegacyDoc = Number(existing.encV) === 1 || Number(existing.encV) === 2;
+          // Skip identical ciphertext & deleted state ONLY when already on encV 3
           const existingDeleted = Boolean(existing.deletedAt);
-          const backupDeleted = Boolean(entry.deletedAt);
-          if (sameDek && existing.ct === finalCt && existing.iv === finalIv && existingDeleted === backupDeleted) {
+          const backupDeleted = Boolean(safeDeletedTs);
+          if (
+            !isLegacyDoc &&
+            Number(existing.encV) === ENVELOPE_ITEM_VERSION &&
+            sameDek &&
+            existing.ct === finalCt &&
+            existing.iv === finalIv &&
+            existingDeleted === backupDeleted
+          ) {
             result.skipped += 1;
             continue;
           }
 
-          const prevRev = Number(existing.revision || 1);
-          const nextRev = prevRev + 1;
-          const verRef = doc(
-            db,
-            SECRET_ITEMS_COLLECTION,
-            entry.id,
-            ITEM_VERSIONS_SUBCOLLECTION,
-            `v${prevRev}_imp_${Date.now()}`
-          );
-          const verDoc: DocumentData = {
-            revision: prevRev,
-            encV: Number(existing.encV || 3),
-            iv: String(existing.iv || ''),
-            ct: String(existing.ct || ''),
-            keyVersion: Number(existing.keyVersion || 1),
-            deletedAt: existing.deletedAt ?? null,
-            archivedAt: serverTimestamp(),
-          };
-          if (typeof existing.tag === 'string') verDoc.tag = existing.tag;
-          batch.set(verRef, verDoc);
+          const prevRev = clampRevision(existing.revision, 1);
+          const nextRev = Math.min(1_000_000, prevRev + 1);
+          const verDocId = `v${prevRev}_imp_${makeStableHistoryId('s')}`;
+          const histDocId = makeStableHistoryId('h');
 
-          batch.update(ref, {
-            encV: 3,
-            iv: finalIv,
-            ct: finalCt,
-            keyVersion: params.activeKeyring.keyVersion,
-            revision: nextRev,
-            deletedAt: entry.deletedAt ? Timestamp.fromDate(new Date(entry.deletedAt)) : null,
-            updatedAt: serverTimestamp(),
-          });
+          ops.push({
+            id: entry.id,
+            kind: 'update',
+            applyToBatch: (b) => {
+              const verRef = doc(
+                db,
+                SECRET_ITEMS_COLLECTION,
+                entry.id,
+                ITEM_VERSIONS_SUBCOLLECTION,
+                verDocId
+              );
+              const verDoc: DocumentData = {
+                revision: prevRev,
+                encV: Number(existing.encV || 3),
+                iv: String(existing.iv || ''),
+                ct: String(existing.ct || ''),
+                keyVersion: clampRevision(existing.keyVersion, 1),
+                deletedAt: existing.deletedAt ?? null,
+                archivedAt: serverTimestamp(),
+              };
+              if (typeof existing.tag === 'string') verDoc.tag = existing.tag;
+              b.set(verRef, verDoc);
 
-          const histRef = doc(
-            db,
-            SECRET_ITEMS_COLLECTION,
-            entry.id,
-            ITEM_HISTORY_SUBCOLLECTION,
-            makeStableHistoryId('h')
-          );
-          batch.set(histRef, {
-            action: 'import',
-            revision: nextRev,
-            actorEmail,
-            createdAt: serverTimestamp(),
+              const updatePayload: DocumentData = {
+                encV: 3,
+                iv: finalIv,
+                ct: finalCt,
+                keyVersion: clampRevision(params.activeKeyring.keyVersion, 1),
+                revision: nextRev,
+                deletedAt: safeDeletedTs,
+                updatedAt: serverTimestamp(),
+              };
+              if (isLegacyDoc) {
+                updatePayload.createdAt = serverTimestamp();
+              }
+              b.update(ref, updatePayload);
+
+              const histRef = doc(
+                db,
+                SECRET_ITEMS_COLLECTION,
+                entry.id,
+                ITEM_HISTORY_SUBCOLLECTION,
+                histDocId
+              );
+              b.set(histRef, {
+                action: 'import',
+                revision: nextRev,
+                actorEmail,
+                createdAt: serverTimestamp(),
+              });
+            },
           });
-          result.updated += 1;
-          batchOps += 1;
         } else {
-          batch.set(ref, {
-            encV: 3,
-            iv: finalIv,
-            ct: finalCt,
-            keyVersion: params.activeKeyring.keyVersion,
-            revision: Math.max(1, Number(entry.revision || 1)),
-            deletedAt: entry.deletedAt ? Timestamp.fromDate(new Date(entry.deletedAt)) : null,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
+          const clampedRev = clampRevision(entry.revision, 1);
+          const histDocId = makeStableHistoryId('h');
+          ops.push({
+            id: entry.id,
+            kind: 'create',
+            applyToBatch: (b) => {
+              b.set(ref, {
+                encV: 3,
+                iv: finalIv,
+                ct: finalCt,
+                keyVersion: clampRevision(params.activeKeyring.keyVersion, 1),
+                revision: clampedRev,
+                deletedAt: safeDeletedTs,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+              const histRef = doc(
+                db,
+                SECRET_ITEMS_COLLECTION,
+                entry.id,
+                ITEM_HISTORY_SUBCOLLECTION,
+                histDocId
+              );
+              b.set(histRef, {
+                action: 'import',
+                revision: clampedRev,
+                actorEmail,
+                createdAt: serverTimestamp(),
+              });
+            },
           });
-          const histRef = doc(
-            db,
-            SECRET_ITEMS_COLLECTION,
-            entry.id,
-            ITEM_HISTORY_SUBCOLLECTION,
-            makeStableHistoryId('h')
-          );
-          batch.set(histRef, {
-            action: 'import',
-            revision: Math.max(1, Number(entry.revision || 1)),
-            actorEmail,
-            createdAt: serverTimestamp(),
-          });
-          result.imported += 1;
-          batchOps += 1;
         }
       } catch (itemErr) {
         result.failed += 1;
@@ -1411,8 +1508,32 @@ export async function importEncryptedVaultBackup(params: {
       }
     }
 
-    if (batchOps > 0) {
+    if (ops.length === 0) continue;
+
+    try {
+      const batch = writeBatch(db);
+      for (const op of ops) op.applyToBatch(batch);
       await withTimeout(batch.commit(), 'mengimpor cadangan ke Firestore');
+      for (const op of ops) {
+        if (op.kind === 'create') result.imported += 1;
+        else result.updated += 1;
+      }
+    } catch {
+      // Fallback per-item so 1 failing item never blocks recovery of all other items in the chunk
+      for (const op of ops) {
+        try {
+          const single = writeBatch(db);
+          op.applyToBatch(single);
+          await withTimeout(single.commit(), `mengimpor item ${op.id}`);
+          if (op.kind === 'create') result.imported += 1;
+          else result.updated += 1;
+        } catch (singleErr) {
+          result.failed += 1;
+          result.errors.push(
+            `${op.id}: ${singleErr instanceof Error ? singleErr.message : String(singleErr)}`
+          );
+        }
+      }
     }
   }
 
@@ -1474,7 +1595,7 @@ export async function migrateLegacyItemToEnvelope(
           SECRET_ITEMS_COLLECTION,
           legacyId,
           ITEM_VERSIONS_SUBCOLLECTION,
-          `v0_legacy_${Date.now()}`
+          `v0_legacy_${makeStableHistoryId('s')}`
         );
         const verDoc: DocumentData = {
           revision: 0,

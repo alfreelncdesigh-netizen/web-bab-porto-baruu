@@ -279,24 +279,24 @@ export function AddEditBottomSheet({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.14 }}
           onClick={onClose}
-          className={`fixed inset-0 z-[200020] flex justify-center ${
+          className={`fixed inset-0 z-[200020] flex items-start justify-center pt-[max(0.55rem,env(safe-area-inset-top))] sm:pt-5 px-2 sm:px-5 ${
             compact
-              ? 'items-start bg-black/35 backdrop-blur-[3px] pt-[max(0.5rem,env(safe-area-inset-top))] sm:pt-4 px-2 sm:px-5'
-              : 'items-end sm:items-center bg-black/60 backdrop-blur-md sm:p-5'
+              ? 'bg-black/35 backdrop-blur-[3px]'
+              : 'bg-black/55 backdrop-blur-md'
           }`}
         >
-          {/* Single unified black frosted-glass shape */}
+          {/* Single unified black frosted-glass shape docked at top-center (landscape on desktop) */}
           <motion.form
             onSubmit={onSubmit}
-            initial={compact ? { y: -22, opacity: 0, scale: 0.985 } : { y: 28, opacity: 0, scale: 0.985 }}
+            initial={{ y: -24, opacity: 0, scale: 0.985 }}
             animate={{ y: 0, opacity: 1, scale: 1 }}
-            exit={compact ? { y: -18, opacity: 0, scale: 0.985 } : { y: 22, opacity: 0, scale: 0.985 }}
+            exit={{ y: -18, opacity: 0, scale: 0.985 }}
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className={`relative w-full overflow-hidden bg-black/80 backdrop-blur-2xl border border-white/[0.14] shadow-[0_28px_80px_rgba(0,0,0,0.78)] ${
+            className={`relative w-full overflow-hidden bg-black/82 backdrop-blur-2xl border border-white/[0.14] shadow-[0_28px_80px_rgba(0,0,0,0.78)] rounded-2xl ${
               compact
-                ? 'max-w-[960px] h-[min(56dvh,470px)] sm:h-[min(52dvh,500px)] rounded-2xl grid grid-cols-12'
-                : 'max-w-[1000px] max-h-[92dvh] sm:h-[min(86dvh,640px)] rounded-t-3xl sm:rounded-2xl grid grid-cols-1 sm:grid-cols-12'
+                ? 'max-w-[960px] h-[min(56dvh,470px)] sm:h-[min(52dvh,500px)] grid grid-cols-12'
+                : 'max-w-[1040px] max-h-[82dvh] sm:h-[min(58dvh,510px)] grid grid-cols-1 sm:grid-cols-12'
             }`}
           >
             {/* Floating close button on top-right of the unified shape */}
