@@ -340,6 +340,8 @@ export default function SecretLockVault({
   const lastExtractedUrlRef = useRef<string>('');
   const extractAbortRef = useRef<AbortController | null>(null);
   const extractDebounceRef = useRef<number | null>(null);
+  const extractCacheRef = useRef<Map<string, Awaited<ReturnType<typeof extractSocialPostMedia>>>>(new Map());
+  const previewDimensionsRef = useRef<Map<string, { width: number; height: number }>>(new Map());
   const retryTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const inactivityRef = useRef<number | null>(null);
@@ -1235,16 +1237,8 @@ export default function SecretLockVault({
       }
 
       if (!force && lastExtractedUrlRef.current === safeUrl) return;
-      lastExtractedUrlRef.current = safeUrl;
-      extractAbortRef.current?.abort();
-      const controller = new AbortController();
-      extractAbortRef.current = controller;
 
-      setIsExtracting(true);
-      setExtractError('');
-      try {
-        const result = await extractSocialPostMedia(safeUrl, controller.signal);
-        if (controller.signal.aborted) return;
+      const applyExtractResult = (result: Awaited<ReturnType<typeof extractSocialPostMedia>>) => {
         const parsed = parseSocialSourceUrl(result.sourceUrl || safeUrl);
         setResolvedPlatform(result.platform || parsed?.platform || null);
         setResolvedAccount(result.accountName || parsed?.accountName || '');
@@ -1261,6 +1255,35 @@ export default function SecretLockVault({
           setExtractError(result.error || 'Media tidak ditemukan. Gunakan unggah manual di bawah.');
           setShowManualOptions(true);
         }
+      };
+
+      const cached = extractCacheRef.current.get(safeUrl);
+      if (cached && cached.ok && cached.media.length > 0) {
+        lastExtractedUrlRef.current = safeUrl;
+        extractAbortRef.current?.abort();
+        setIsExtracting(false);
+        applyExtractResult(cached);
+        return;
+      }
+
+      lastExtractedUrlRef.current = safeUrl;
+      extractAbortRef.current?.abort();
+      const controller = new AbortController();
+      extractAbortRef.current = controller;
+
+      setIsExtracting(true);
+      setExtractError('');
+      try {
+        const result = await extractSocialPostMedia(safeUrl, controller.signal);
+        if (controller.signal.aborted) return;
+        if (result.ok && result.media.length > 0) {
+          extractCacheRef.current.set(safeUrl, result);
+          if (extractCacheRef.current.size > 40) {
+            const firstKey = extractCacheRef.current.keys().next().value;
+            if (firstKey) extractCacheRef.current.delete(firstKey);
+          }
+        }
+        applyExtractResult(result);
       } catch (err: unknown) {
         if ((err as { name?: string })?.name === 'AbortError') return;
         setExtractedMedia([]);
@@ -1273,7 +1296,7 @@ export default function SecretLockVault({
     [editingItem]
   );
 
-  // Auto-extract shortly after typing/pasting URL
+  // Auto-extract shortly after typing URL
   useEffect(() => {
     if (!isAddOpen) return;
     const trimmed = primaryUrlInput.trim();
@@ -1286,7 +1309,7 @@ export default function SecretLockVault({
     if (extractDebounceRef.current) window.clearTimeout(extractDebounceRef.current);
     extractDebounceRef.current = window.setTimeout(() => {
       void runExtractUrl(trimmed);
-    }, 650);
+    }, 180);
     return () => {
       if (extractDebounceRef.current) window.clearTimeout(extractDebounceRef.current);
     };
@@ -1295,7 +1318,8 @@ export default function SecretLockVault({
   const handlePrimaryUrlPaste = (e: ClipboardEvent<HTMLInputElement>) => {
     const pasted = e.clipboardData?.getData('text')?.trim();
     if (pasted && /^https?:\/\//i.test(pasted)) {
-      window.setTimeout(() => void runExtractUrl(pasted, true), 40);
+      if (extractDebounceRef.current) window.clearTimeout(extractDebounceRef.current);
+      void runExtractUrl(pasted, true);
     }
   };
 
@@ -1306,12 +1330,18 @@ export default function SecretLockVault({
         showToast('Clipboard kosong', 'warn');
         return;
       }
+      if (extractDebounceRef.current) window.clearTimeout(extractDebounceRef.current);
       setPrimaryUrlInput(text);
       void runExtractUrl(text, true);
     } catch {
       showToast('Izin clipboard ditolak — tempel manual', 'warn');
     }
   };
+
+  const handlePreviewMediaDimensions = useCallback((url: string, width: number, height: number) => {
+    if (!url || width <= 0 || height <= 0) return;
+    previewDimensionsRef.current.set(url, { width, height });
+  }, []);
 
   const handleManualFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -1461,24 +1491,44 @@ export default function SecretLockVault({
       return;
     }
 
+    if (!publicMode && (!rawDekRef.current || !keyring)) {
+      const msg = 'Brankas terkunci. Buka kunci dengan password terlebih dahulu.';
+      setFormError(msg);
+      showToast(msg, 'err');
+      return;
+    }
+
     if (isSavingItemRef.current) return;
     isSavingItemRef.current = true;
+
+    // Attach decoded preview dimensions so the saved card keeps exact aspect ratio on frame 0
+    const enrichedMedia = finalMedia.map((m) => {
+      if (m.width && m.height) return m;
+      const dimKey = m.type === 'video' ? m.poster || '' : m.url;
+      const dims = dimKey ? previewDimensionsRef.current.get(dimKey) : undefined;
+      return dims ? { ...m, width: dims.width, height: dims.height } : m;
+    });
 
     const parsed = safeSource ? parseSocialSourceUrl(safeSource) : null;
     const platform = finalPlatform || parsed?.platform || 'website';
     const hostname = parsed?.hostname || 'lokal';
-    const mediaUrls = finalMedia.map((m) => m.url);
-    const itemId = editingItem
-      ? editingItem.id
+    const mediaUrls = enrichedMedia.map((m) => m.url);
+    const firstPosterOrImage =
+      enrichedMedia.find((m) => m.type === 'image')?.url ||
+      enrichedMedia.find((m) => m.type === 'video' && m.poster)?.poster ||
+      mediaUrls[0];
+    const targetEditing = editingItem;
+    const itemId = targetEditing
+      ? targetEditing.id
       : publicMode
       ? `pv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
       : generateStableSecretItemId();
 
     const newItem: SecretVaultItem = {
       id: itemId,
-      imageUrl: mediaUrls[0],
+      imageUrl: firstPosterOrImage || mediaUrls[0],
       imageUrls: mediaUrls,
-      media: finalMedia,
+      media: enrichedMedia,
       sourceUrl: safeSource,
       platform,
       accountName: finalAccount || parsed?.accountName || hostname,
@@ -1489,47 +1539,72 @@ export default function SecretLockVault({
       note: noteInput.trim(),
       comments: finalComments,
       videoFailed: false,
-      createdAt: editingItem ? editingItem.createdAt : new Date().toISOString(),
+      createdAt: targetEditing ? targetEditing.createdAt : new Date().toISOString(),
     };
+
+    // Snapshot for instant rollback if backend save fails
+    const prevItemsSnapshot = itemsRef.current;
+
+    // Optimistic UI update + close popup immediately so image appears right away
+    const optimisticItems = targetEditing
+      ? prevItemsSnapshot.map((it) => (it.id === targetEditing.id ? newItem : it))
+      : [newItem, ...prevItemsSnapshot];
+    setItems(optimisticItems);
+    setIsAddOpen(false);
+    setEditingItem(null);
+    setPrimaryUrlInput('');
+    setTitleInput('');
+    setCategoryInput('');
+    setCaptionInput('');
+    setResolvedAccount('');
+    setResolvedSourceUrl('');
+    setExtractedMedia([]);
+    setUploadedMedia([]);
+    setManualImageUrlsInput('');
+    setFormError('');
+    saveVaultUiState(publicMode, { draftUrl: '', draftTitle: '', draftCategory: '' });
+    void warmSecretVaultMediaCache([newItem]);
 
     try {
       if (publicMode) {
-        const nextItems = editingItem
-          ? items.map((it) => (it.id === editingItem.id ? newItem : it))
-          : [newItem, ...items];
-        await persistItems(nextItems);
+        await persistItems(optimisticItems);
       } else {
-        if (!rawDekRef.current || !keyring) {
+        const dek = rawDekRef.current;
+        const kr = keyring;
+        if (!dek || !kr) {
           throw new Error('Brankas terkunci. Buka kunci dengan password terlebih dahulu.');
         }
-        if (editingItem) {
+        if (targetEditing) {
           const saved = await updateVaultItem(
-            rawDekRef.current,
-            keyring.keyVersion,
+            dek,
+            kr.keyVersion,
             newItem as EnvelopeSecretItemRecord
           );
           setItems((prev) =>
-            prev.map((it) => (it.id === editingItem.id ? (saved.item as SecretVaultItem) : it))
+            prev.map((it) => (it.id === targetEditing.id ? (saved.item as SecretVaultItem) : it))
           );
         } else {
           const saved = await createVaultItem(
-            rawDekRef.current,
-            keyring.keyVersion,
+            dek,
+            kr.keyVersion,
             newItem as EnvelopeSecretItemRecord
           );
-          setItems((prev) => [saved.item as SecretVaultItem, ...prev]);
+          setItems((prev) =>
+            prev.map((it) => (it.id === newItem.id ? (saved.item as SecretVaultItem) : it))
+          );
         }
       }
-      setIsAddOpen(false);
-      setEditingItem(null);
-      setPrimaryUrlInput('');
-      setTitleInput('');
-      setCategoryInput('');
-      setExtractedMedia([]);
-      setUploadedMedia([]);
-      saveVaultUiState(publicMode, { draftUrl: '', draftTitle: '', draftCategory: '' });
-      showToast(editingItem ? 'Perubahan disimpan.' : 'Berhasil disimpan.', 'ok');
+      showToast(targetEditing ? 'Perubahan disimpan.' : 'Berhasil disimpan.', 'ok');
     } catch (err: unknown) {
+      // Revert optimistic item and surface exact error clearly
+      setItems((prev) =>
+        targetEditing
+          ? prev.map((it) => {
+              const orig = prevItemsSnapshot.find((o) => o.id === targetEditing.id);
+              return it.id === targetEditing.id && orig ? orig : it;
+            })
+          : prev.filter((it) => it.id !== newItem.id)
+      );
       const msg = (err as { message?: string })?.message || 'Gagal menyimpan item.';
       setFormError(msg);
       showToast(msg, 'err');
@@ -2337,6 +2412,7 @@ export default function SecretLockVault({
           availableCategories={availableCategories}
           previewMedia={previewMedia}
           onRemovePreviewSlide={handleRemovePreviewSlide}
+          onMediaDimensions={handlePreviewMediaDimensions}
           showManualOptions={showManualOptions}
           onToggleManualOptions={() => setShowManualOptions((v) => !v)}
           manualImageUrlsInput={manualImageUrlsInput}
@@ -3419,6 +3495,7 @@ export default function SecretLockVault({
         availableCategories={availableCategories}
         previewMedia={previewMedia}
         onRemovePreviewSlide={handleRemovePreviewSlide}
+        onMediaDimensions={handlePreviewMediaDimensions}
         showManualOptions={showManualOptions}
         onToggleManualOptions={() => setShowManualOptions((v) => !v)}
         manualImageUrlsInput={manualImageUrlsInput}

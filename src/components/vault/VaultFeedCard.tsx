@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Film, Globe, Layers, Play } from 'lucide-react';
 import {
   buildSocialProxyUrl,
@@ -128,12 +128,30 @@ export const VaultFeedCard = memo(function VaultFeedCard({
   const mediaList = getVaultItemMedia(item);
   const primary = mediaList[0];
   const isVideo = primary?.type === 'video';
-  const rawThumb = isVideo ? primary?.poster || '' : primary?.url || item.imageUrl || '';
+  const fallbackSlideThumb =
+    mediaList.find((m) => m.type === 'image')?.url ||
+    mediaList.find((m) => m.type === 'video' && m.poster)?.poster ||
+    '';
+  const safeLegacyThumb =
+    item.imageUrl && !/\.(mp4|webm|mov|m4v|m3u8)(\?|$)/i.test(item.imageUrl)
+      ? item.imageUrl
+      : '';
+  const rawThumb = isVideo
+    ? primary?.poster || fallbackSlideThumb || safeLegacyThumb
+    : primary?.url || safeLegacyThumb || fallbackSlideThumb;
 
+  const isRecentItem =
+    typeof item.createdAt === 'string' &&
+    Date.now() - Date.parse(item.createdAt) < 30_000;
+
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const prevRawThumbRef = useRef<string>(rawThumb);
   const initial = getCardImageSrc(rawThumb);
   const [src, setSrc] = useState<string>(initial.src);
   const [usedProxy, setUsedProxy] = useState<boolean>(initial.proxied);
-  const [loaded, setLoaded] = useState<boolean>(false);
+  const [loaded, setLoaded] = useState<boolean>(() =>
+    isSafeRasterDataUrl(rawThumb)
+  );
   const [failed, setFailed] = useState<boolean>(false);
   const [aspectRatio, setAspectRatio] = useState<number>(() =>
     getInitialMediaAspectRatio(primary, isVideo, preserveOriginalRatio)
@@ -145,11 +163,22 @@ export const VaultFeedCard = memo(function VaultFeedCard({
 
   useEffect(() => {
     let active = true;
+    const rawChanged = prevRawThumbRef.current !== rawThumb;
+    prevRawThumbRef.current = rawThumb;
+
     const next = getCardImageSrc(rawThumb);
-    setSrc(next.src);
-    setUsedProxy(next.proxied);
-    setLoaded(false);
-    setFailed(false);
+    if (rawChanged) {
+      setSrc(next.src);
+      setUsedProxy(next.proxied);
+      setFailed(false);
+      // Skip skeleton flicker for data URLs or already-decoded browser cache images
+      const alreadyDecoded =
+        isSafeRasterDataUrl(rawThumb) ||
+        Boolean(imgRef.current?.complete && imgRef.current.naturalWidth > 0 && imgRef.current.currentSrc.includes(next.src));
+      setLoaded(alreadyDecoded);
+    } else if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
+      setLoaded(true);
+    }
 
     if (rawThumb && !isSafeRasterDataUrl(rawThumb) && !isLocalVideoRefUrl(rawThumb)) {
       void getCachedMediaObjectUrl(rawThumb).then((blobUrl) => {
@@ -293,9 +322,10 @@ export const VaultFeedCard = memo(function VaultFeedCard({
 
         {src && !failed ? (
           <img
+            ref={imgRef}
             src={src}
             alt={displayCaption || displayAccount || displayCategory || 'Media tersimpan'}
-            loading="lazy"
+            loading={isRecentItem || compact ? 'eager' : 'lazy'}
             decoding="async"
             draggable={false}
             referrerPolicy="no-referrer"
@@ -311,7 +341,7 @@ export const VaultFeedCard = memo(function VaultFeedCard({
               setLoaded(true);
             }}
             onError={handleImgError}
-            className={`h-full w-full object-cover block transition-opacity duration-200 ${
+            className={`h-full w-full object-cover block transition-opacity duration-150 ${
               loaded ? 'opacity-100' : 'opacity-0'
             }`}
           />

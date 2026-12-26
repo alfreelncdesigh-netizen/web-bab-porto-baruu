@@ -1,15 +1,27 @@
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
+  ChevronLeft,
+  ChevronRight,
   ClipboardPaste,
   Film,
+  Image as ImageIcon,
   Loader2,
+  Play,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import type { ChangeEvent, ClipboardEvent, FormEvent, RefObject } from 'react';
-import type { VaultMediaItem } from '../../lib/secretVault';
+import {
+  buildSocialProxyUrl,
+  isLocalVideoRefUrl,
+  isSafeRasterDataUrl,
+  isSocialCdnNeedingProxy,
+  isSocialCdnProxyEligible,
+  type VaultMediaItem,
+} from '../../lib/secretVault';
 
 interface DeleteConfirmSheetProps {
   open: boolean;
@@ -47,7 +59,7 @@ export function DeleteConfirmSheet({
             exit={{ y: 40, opacity: 0 }}
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[460px] bg-zinc-950/80 backdrop-blur-2xl border-t sm:border border-white/[0.14] rounded-t-2xl sm:rounded-2xl shadow-2xl px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-5"
+            className="w-full max-w-[460px] bg-black/82 backdrop-blur-2xl border-t sm:border border-white/[0.14] rounded-t-2xl sm:rounded-2xl shadow-2xl px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-5"
           >
             <div className="sm:hidden w-10 h-1 rounded-full bg-white/25 mx-auto" />
             <div className="flex items-start gap-3">
@@ -85,6 +97,70 @@ export function DeleteConfirmSheet({
   );
 }
 
+function resolvePreviewImageSrc(rawUrl?: string): { src: string; proxied: boolean } {
+  if (!rawUrl) return { src: '', proxied: false };
+  if (isLocalVideoRefUrl(rawUrl)) return { src: '', proxied: false };
+  if (isSafeRasterDataUrl(rawUrl)) return { src: rawUrl, proxied: false };
+  if (isSocialCdnNeedingProxy(rawUrl)) {
+    return { src: buildSocialProxyUrl(rawUrl), proxied: true };
+  }
+  return { src: rawUrl, proxied: false };
+}
+
+function PreviewImageSlide({
+  rawUrl,
+  alt,
+  className,
+  onDimensions,
+}: {
+  rawUrl: string;
+  alt: string;
+  className?: string;
+  onDimensions?: (url: string, width: number, height: number) => void;
+}) {
+  const [state, setState] = useState<{ src: string; proxied: boolean; failed: boolean }>(() => {
+    const initial = resolvePreviewImageSrc(rawUrl);
+    return { ...initial, failed: false };
+  });
+
+  useEffect(() => {
+    const initial = resolvePreviewImageSrc(rawUrl);
+    setState({ ...initial, failed: false });
+  }, [rawUrl]);
+
+  if (!state.src || state.failed) {
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-white/35">
+        <ImageIcon size={28} strokeWidth={1.4} />
+        <span className="text-[11px]">Pratinjau tidak tersedia</span>
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={state.src}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      decoding="async"
+      onLoad={(e) => {
+        const el = e.currentTarget;
+        if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+          onDimensions?.(rawUrl, el.naturalWidth, el.naturalHeight);
+        }
+      }}
+      onError={() => {
+        if (!state.proxied && rawUrl && isSocialCdnProxyEligible(rawUrl)) {
+          setState({ src: buildSocialProxyUrl(rawUrl), proxied: true, failed: false });
+          return;
+        }
+        setState((prev) => ({ ...prev, failed: true }));
+      }}
+      className={className}
+    />
+  );
+}
+
 interface AddEditBottomSheetProps {
   open: boolean;
   isEditing: boolean;
@@ -107,6 +183,7 @@ interface AddEditBottomSheetProps {
   availableCategories: string[];
   previewMedia: VaultMediaItem[];
   onRemovePreviewSlide: (idx: number) => void;
+  onMediaDimensions?: (url: string, width: number, height: number) => void;
   showManualOptions: boolean;
   onToggleManualOptions: () => void;
   manualImageUrlsInput: string;
@@ -144,6 +221,7 @@ export function AddEditBottomSheet({
   availableCategories,
   previewMedia,
   onRemovePreviewSlide,
+  onMediaDimensions,
   showManualOptions,
   onToggleManualOptions,
   manualImageUrlsInput,
@@ -158,6 +236,40 @@ export function AddEditBottomSheet({
   onClose,
   onSubmit,
 }: AddEditBottomSheetProps) {
+  const [activeSlideIdx, setActiveSlideIdx] = useState(0);
+  const [playingVideoUrl, setPlayingVideoUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setActiveSlideIdx(0);
+      setPlayingVideoUrl(null);
+      return;
+    }
+    if (activeSlideIdx >= previewMedia.length) {
+      setActiveSlideIdx(Math.max(0, previewMedia.length - 1));
+    }
+  }, [open, previewMedia.length, activeSlideIdx]);
+
+  useEffect(() => {
+    setPlayingVideoUrl(null);
+  }, [activeSlideIdx]);
+
+  const activeMedia = previewMedia[activeSlideIdx] || null;
+  const activeVideoSrc =
+    activeMedia?.type === 'video' && !isLocalVideoRefUrl(activeMedia.url)
+      ? isSocialCdnNeedingProxy(activeMedia.url)
+        ? buildSocialProxyUrl(activeMedia.url)
+        : activeMedia.url
+      : '';
+  const activeVideoPosterSrc =
+    activeMedia?.type === 'video' && activeMedia.poster ? activeMedia.poster : '';
+
+  const compact = floatingOverViewer;
+  const inputHeightClass = compact ? 'min-h-[38px] text-[13px] px-3' : 'min-h-[42px] text-[14px] px-3.5';
+  const labelClass = compact
+    ? 'block text-[11px] font-medium text-white/55'
+    : 'block text-[12px] font-medium text-white/60';
+
   return (
     <AnimatePresence>
       {open && (
@@ -165,332 +277,483 @@ export function AddEditBottomSheet({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.16 }}
+          transition={{ duration: 0.14 }}
           onClick={onClose}
           className={`fixed inset-0 z-[200020] flex justify-center ${
-            floatingOverViewer
-              ? 'items-start bg-black/30 backdrop-blur-[2px] pt-[max(0.6rem,env(safe-area-inset-top))] sm:pt-4 px-2.5 sm:px-5'
-              : 'items-end sm:items-center bg-black/65 backdrop-blur-sm sm:p-4'
+            compact
+              ? 'items-start bg-black/35 backdrop-blur-[3px] pt-[max(0.5rem,env(safe-area-inset-top))] sm:pt-4 px-2 sm:px-5'
+              : 'items-end sm:items-center bg-black/60 backdrop-blur-md sm:p-5'
           }`}
         >
-          <motion.div
-            initial={floatingOverViewer ? { y: -28, opacity: 0, scale: 0.98 } : { y: 40, opacity: 0 }}
+          {/* Single unified black frosted-glass shape */}
+          <motion.form
+            onSubmit={onSubmit}
+            initial={compact ? { y: -22, opacity: 0, scale: 0.985 } : { y: 28, opacity: 0, scale: 0.985 }}
             animate={{ y: 0, opacity: 1, scale: 1 }}
-            exit={floatingOverViewer ? { y: -24, opacity: 0, scale: 0.98 } : { y: 40, opacity: 0 }}
-            transition={{ duration: 0.19, ease: [0.16, 1, 0.3, 1] }}
+            exit={compact ? { y: -18, opacity: 0, scale: 0.985 } : { y: 22, opacity: 0, scale: 0.985 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className={`w-full overflow-y-auto bg-zinc-950/78 backdrop-blur-2xl border border-white/[0.14] shadow-[0_24px_64px_rgba(0,0,0,0.6)] ${
-              floatingOverViewer
-                ? 'max-w-[460px] lg:max-w-[920px] max-h-[56dvh] sm:max-h-[48dvh] rounded-2xl'
-                : 'max-w-[540px] max-h-[90dvh] border-b-0 sm:border-b rounded-t-2xl sm:rounded-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))]'
+            className={`relative w-full overflow-hidden bg-black/80 backdrop-blur-2xl border border-white/[0.14] shadow-[0_28px_80px_rgba(0,0,0,0.78)] ${
+              compact
+                ? 'max-w-[960px] h-[min(56dvh,470px)] sm:h-[min(52dvh,500px)] rounded-2xl grid grid-cols-12'
+                : 'max-w-[1000px] max-h-[92dvh] sm:h-[min(86dvh,640px)] rounded-t-3xl sm:rounded-2xl grid grid-cols-1 sm:grid-cols-12'
             }`}
           >
-            <div
-              className={`sticky top-0 z-10 bg-zinc-950/70 backdrop-blur-xl border-b border-white/[0.08] flex items-center justify-between ${
-                floatingOverViewer ? 'px-3.5 py-2' : 'px-4 pt-2.5 pb-3'
+            {/* Floating close button on top-right of the unified shape */}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tutup"
+              className={`absolute z-20 rounded-full bg-black/55 hover:bg-white/[0.16] backdrop-blur-xl border border-white/[0.14] text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer ${
+                compact ? 'top-2 right-2 w-7 h-7' : 'top-3 right-3 w-9 h-9'
               }`}
             >
-              <div>
-                {!floatingOverViewer && (
-                  <div className="sm:hidden w-10 h-1 rounded-full bg-white/25 mx-auto mb-2.5 -mt-1" />
-                )}
-                <h2 className={`${floatingOverViewer ? 'text-[14px] sm:text-[15px]' : 'text-[17px]'} font-semibold text-white`}>
+              <X size={compact ? 14 : 17} />
+            </button>
+
+            {/* LEFT COLUMN: ALL inputs, controls, errors, and Simpan button */}
+            <div
+              className={`min-h-0 flex flex-col ${
+                compact
+                  ? 'col-span-7 sm:col-span-6 lg:col-span-5'
+                  : 'sm:col-span-6 lg:col-span-5'
+              }`}
+            >
+              {/* Title header inside left column */}
+              <div
+                className={`shrink-0 flex items-center justify-between border-b border-white/[0.08] ${
+                  compact ? 'px-3 py-2' : 'px-4 sm:px-5 pt-3.5 pb-3 pr-14 sm:pr-5'
+                }`}
+              >
+                <h2
+                  className={`${
+                    compact ? 'text-[13px] sm:text-[14px]' : 'text-[16px] sm:text-[17px]'
+                  } font-semibold text-white tracking-tight truncate`}
+                >
                   {isEditing ? 'Edit Media' : 'Tambah Link Baru'}
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Tutup"
-                className={`${
-                  floatingOverViewer ? 'w-8 h-8' : 'w-10 h-10 -mr-1.5'
-                } rounded-full hover:bg-white/[0.12] text-white/65 hover:text-white flex items-center justify-center transition-colors cursor-pointer`}
+
+              {/* Scrollable form fields */}
+              <div
+                className={`flex-1 min-h-0 overflow-y-auto overscroll-contain ${
+                  compact ? 'px-3 py-2.5 space-y-2' : 'px-4 sm:px-5 py-3.5 space-y-3'
+                }`}
               >
-                <X size={floatingOverViewer ? 17 : 20} />
-              </button>
-            </div>
-
-            <form
-              onSubmit={onSubmit}
-              className={
-                floatingOverViewer
-                  ? 'p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-4 items-start'
-                  : 'p-4 space-y-4'
-              }
-            >
-              <div className={floatingOverViewer ? 'lg:col-span-6 space-y-2.5' : 'space-y-4'}>
-              {/* Paste Link Input */}
-              <div className="space-y-1.5">
-                <label className="block text-[13px] font-medium text-zinc-400">
-                  Link (Instagram, X, Threads, atau URL MP4/M3U8)
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="url"
-                    inputMode="url"
-                    autoFocus={!isEditing}
-                    value={primaryUrlInput}
-                    onChange={(e) => onPrimaryUrlChange(e.target.value)}
-                    onPaste={onPrimaryUrlPaste}
-                    placeholder="https://..."
-                    className="flex-1 min-w-0 min-h-[48px] rounded-2xl border border-white/[0.12] focus:border-[#1d9bf0] bg-white/[0.06] px-4 text-[15px] text-white placeholder:text-zinc-600 outline-none transition-colors"
-                  />
-                  <button
-                    type="button"
-                    onClick={onPasteFromClipboard}
-                    aria-label="Tempel dari clipboard"
-                    title="Tempel"
-                    className="w-12 h-12 shrink-0 rounded-2xl border border-white/[0.14] hover:border-[#1d9bf0] hover:text-[#1d9bf0] text-zinc-200 flex items-center justify-center cursor-pointer transition-colors"
-                  >
-                    <ClipboardPaste size={19} />
-                  </button>
-                </div>
-                {primaryUrlInput.trim() && !isExtracting && previewMedia.length === 0 && (
-                  <button
-                    type="button"
-                    onClick={onExtractNow}
-                    className="text-[13px] font-medium text-[#1d9bf0] hover:underline cursor-pointer pt-0.5"
-                  >
-                    Ambil media dari link ini
-                  </button>
-                )}
-              </div>
-
-              {/* Extraction Status / Error */}
-              {isExtracting && (
-                <div className="flex items-center gap-2.5 rounded-2xl border border-[#1d9bf0]/25 bg-[#1d9bf0]/10 px-4 py-3 text-sm text-[#7cc8fb]">
-                  <Loader2 size={17} className="animate-spin shrink-0" />
-                  <span>Mengambil media dari link...</span>
-                </div>
-              )}
-
-              {extractError && (
-                <div className="flex items-start gap-2.5 rounded-2xl border border-amber-500/30 bg-amber-950/35 px-4 py-3 text-[13px] text-amber-200 leading-relaxed">
-                  <AlertCircle size={16} className="shrink-0 mt-0.5" />
-                  <span>{extractError}</span>
-                </div>
-              )}
-
-              {/* Compact Media Preview Strip */}
-              {previewMedia.length > 0 && (
-                <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                  {previewMedia.map((m, idx) => (
-                    <div
-                      key={`${m.url}-${idx}`}
-                      className="relative w-20 h-24 shrink-0 rounded-xl overflow-hidden border border-white/[0.14] bg-zinc-900"
+                {/* Paste Link Input */}
+                <div className="space-y-1">
+                  <label className={labelClass}>
+                    Link (Instagram, X, Threads, MP4/M3U8)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="url"
+                      inputMode="url"
+                      autoFocus={!isEditing}
+                      value={primaryUrlInput}
+                      onChange={(e) => onPrimaryUrlChange(e.target.value)}
+                      onPaste={onPrimaryUrlPaste}
+                      placeholder="https://..."
+                      className={`flex-1 min-w-0 rounded-xl border border-white/[0.12] focus:border-[#1d9bf0] bg-white/[0.06] text-white placeholder:text-white/25 outline-none transition-colors ${inputHeightClass}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={onPasteFromClipboard}
+                      aria-label="Tempel dari clipboard"
+                      title="Tempel"
+                      className={`${
+                        compact ? 'w-[38px] h-[38px]' : 'w-[42px] h-[42px]'
+                      } shrink-0 rounded-xl border border-white/[0.14] bg-white/[0.04] hover:border-[#1d9bf0] hover:text-[#1d9bf0] text-white/80 flex items-center justify-center cursor-pointer transition-colors`}
                     >
-                      {m.type === 'video' ? (
-                        m.poster ? (
-                          <img
-                            src={m.poster}
-                            alt={`Slide ${idx + 1}`}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center text-zinc-500">
-                            <Film size={20} />
-                          </div>
-                        )
-                      ) : (
-                        <img
-                          src={m.url}
-                          alt={`Slide ${idx + 1}`}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => onRemovePreviewSlide(idx)}
-                        aria-label={`Hapus slide ${idx + 1}`}
-                        className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/80 text-white flex items-center justify-center cursor-pointer"
-                      >
-                        <X size={13} />
-                      </button>
-                    </div>
-                  ))}
+                      <ClipboardPaste size={compact ? 15 : 17} />
+                    </button>
+                  </div>
+                  {primaryUrlInput.trim() && !isExtracting && previewMedia.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={onExtractNow}
+                      className="text-[11.5px] font-medium text-[#38bdf8] hover:underline cursor-pointer pt-0.5"
+                    >
+                      Ambil media dari link ini
+                    </button>
+                  )}
                 </div>
-              )}
 
-              </div>
-
-              <div className={floatingOverViewer ? 'lg:col-span-6 space-y-2.5' : 'space-y-4'}>
-              {/* Category Picker */}
-              <div className="space-y-1.5">
-                <label className="block text-[12px] font-medium text-white/60">
-                  Kategori
-                </label>
-                <input
-                  type="text"
-                  list="vault-category-list"
-                  value={categoryInput}
-                  onChange={(e) => onCategoryChange(e.target.value)}
-                  placeholder="Contoh: Desain, Referensi, Inspirasi"
-                  className="w-full min-h-[48px] rounded-2xl border border-white/[0.12] focus:border-[#1d9bf0] bg-white/[0.06] px-4 text-[15px] text-white placeholder:text-zinc-600 outline-none transition-colors"
-                />
-                <datalist id="vault-category-list">
-                  {availableCategories.map((cat) => (
-                    <option key={cat} value={cat} />
-                  ))}
-                </datalist>
-                {availableCategories.length > 0 && (
-                  <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                    {availableCategories.slice(0, 12).map((cat) => {
-                      const active = categoryInput.trim() === cat;
-                      return (
-                        <button
-                          key={cat}
-                          type="button"
-                          onClick={() => onCategoryChange(active ? '' : cat)}
-                          className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#1d9bf0] text-white'
-                              : 'border border-white/[0.14] text-zinc-300 hover:bg-white/[0.06]'
-                          }`}
-                        >
-                          {cat}
-                        </button>
-                      );
-                    })}
+                {/* Extraction Status / Error */}
+                {isExtracting && (
+                  <div className="flex items-center gap-2 rounded-xl border border-[#1d9bf0]/25 bg-[#1d9bf0]/10 px-3 py-2 text-[12px] text-[#7cc8fb]">
+                    <Loader2 size={14} className="animate-spin shrink-0" />
+                    <span>Mengambil media...</span>
                   </div>
                 )}
-              </div>
 
-              {/* Optional Title */}
-              <div className="space-y-1.5">
-                <label className="block text-[13px] font-medium text-zinc-400">
-                  Judul (opsional)
-                </label>
-                <input
-                  type="text"
-                  value={titleInput}
-                  onChange={(e) => onTitleChange(e.target.value)}
-                  placeholder="Tambahkan judul singkat..."
-                  className="w-full min-h-[48px] rounded-2xl border border-white/[0.12] focus:border-[#1d9bf0] bg-white/[0.06] px-4 text-[15px] text-white placeholder:text-zinc-600 outline-none transition-colors"
-                />
-              </div>
+                {extractError && (
+                  <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-950/35 px-3 py-2 text-[11.5px] text-amber-200 leading-snug">
+                    <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                    <span>{extractError}</span>
+                  </div>
+                )}
 
-              {/* Account Name */}
-              {onAccountNameChange && (
-                <div className="space-y-1.5">
-                  <label className="block text-[13px] font-medium text-zinc-400">
-                    Nama akun
-                  </label>
+                {/* Category Picker */}
+                <div className="space-y-1">
+                  <label className={labelClass}>Kategori</label>
                   <input
                     type="text"
-                    value={accountNameInput}
-                    onChange={(e) => onAccountNameChange(e.target.value)}
-                    placeholder="Contoh: @namaakun atau nama kreator"
-                    className="w-full min-h-[48px] rounded-2xl border border-white/[0.12] focus:border-[#1d9bf0] bg-white/[0.06] px-4 text-[15px] text-white placeholder:text-zinc-600 outline-none transition-colors"
+                    list="vault-category-list"
+                    value={categoryInput}
+                    onChange={(e) => onCategoryChange(e.target.value)}
+                    placeholder="Desain, Referensi, Inspirasi"
+                    className={`w-full rounded-xl border border-white/[0.12] focus:border-[#1d9bf0] bg-white/[0.06] text-white placeholder:text-white/25 outline-none transition-colors ${inputHeightClass}`}
                   />
+                  <datalist id="vault-category-list">
+                    {availableCategories.map((cat) => (
+                      <option key={cat} value={cat} />
+                    ))}
+                  </datalist>
+                  {availableCategories.length > 0 && (
+                    <div className="flex items-center gap-1 overflow-x-auto pt-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                      {availableCategories.slice(0, 12).map((cat) => {
+                        const active = categoryInput.trim() === cat;
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => onCategoryChange(active ? '' : cat)}
+                            className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#1d9bf0] text-white'
+                                : 'border border-white/[0.12] bg-white/[0.04] text-white/70 hover:bg-white/[0.1]'
+                            }`}
+                          >
+                            {cat}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              )}
 
-              {/* Caption */}
-              {onCaptionChange && (
-                <div className="space-y-1.5">
-                  <label className="block text-[13px] font-medium text-zinc-400">
-                    Caption
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={captionInput}
-                    onChange={(e) => onCaptionChange(e.target.value)}
-                    placeholder="Teks caption konten..."
-                    className="w-full rounded-2xl border border-white/[0.12] focus:border-[#1d9bf0] bg-white/[0.06] px-4 py-3 text-[15px] text-white placeholder:text-zinc-600 outline-none transition-colors resize-none"
-                  />
-                </div>
-              )}
-
-              {/* Collapsible Manual Upload Fallback */}
-              <div className="space-y-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={onToggleManualOptions}
-                  className="text-[13px] font-medium text-zinc-400 hover:text-white cursor-pointer"
-                >
-                  {showManualOptions ? 'Sembunyikan unggah manual' : 'Unggah gambar/video manual'}
-                </button>
-
-                {showManualOptions && (
-                  <div className="space-y-3 rounded-2xl border border-white/[0.1] bg-black p-3.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        disabled={isUploadingManual}
-                        className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-full border border-white/[0.16] hover:bg-white/[0.08] text-sm text-white cursor-pointer"
-                      >
-                        {isUploadingManual ? (
-                          <Loader2 size={16} className="animate-spin" />
-                        ) : (
-                          <Upload size={16} />
-                        )}
-                        <span>Gambar</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => videoFileInputRef.current?.click()}
-                        disabled={isUploadingVideo}
-                        className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-full border border-white/[0.16] hover:bg-white/[0.08] text-sm text-white cursor-pointer"
-                      >
-                        {isUploadingVideo ? (
-                          <Loader2 size={16} className="animate-spin" />
-                        ) : (
-                          <Film size={16} />
-                        )}
-                        <span>Video</span>
-                      </button>
+                {/* Title & Account Name */}
+                <div className={compact ? 'grid grid-cols-1 sm:grid-cols-2 gap-2' : 'grid grid-cols-1 sm:grid-cols-2 gap-2.5'}>
+                  <div className="space-y-1">
+                    <label className={labelClass}>Judul (opsional)</label>
+                    <input
+                      type="text"
+                      value={titleInput}
+                      onChange={(e) => onTitleChange(e.target.value)}
+                      placeholder="Judul singkat..."
+                      className={`w-full rounded-xl border border-white/[0.12] focus:border-[#1d9bf0] bg-white/[0.06] text-white placeholder:text-white/25 outline-none transition-colors ${inputHeightClass}`}
+                    />
+                  </div>
+                  {onAccountNameChange && (
+                    <div className="space-y-1">
+                      <label className={labelClass}>Nama akun</label>
                       <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/*"
-                        multiple
-                        onChange={onManualFileUpload}
-                        className="hidden"
-                      />
-                      <input
-                        ref={videoFileInputRef}
-                        type="file"
-                        accept="video/*"
-                        onChange={onManualVideoUpload}
-                        className="hidden"
+                        type="text"
+                        value={accountNameInput}
+                        onChange={(e) => onAccountNameChange(e.target.value)}
+                        placeholder="@namaakun"
+                        className={`w-full rounded-xl border border-white/[0.12] focus:border-[#1d9bf0] bg-white/[0.06] text-white placeholder:text-white/25 outline-none transition-colors ${inputHeightClass}`}
                       />
                     </div>
+                  )}
+                </div>
+
+                {/* Caption */}
+                {onCaptionChange && (
+                  <div className="space-y-1">
+                    <label className={labelClass}>Caption</label>
                     <textarea
-                      rows={2}
-                      value={manualImageUrlsInput}
-                      onChange={(e) => onManualImageUrlsChange(e.target.value)}
-                      placeholder="Atau tempel URL gambar/video langsung (1 per baris)..."
-                      className="w-full rounded-2xl border border-white/[0.12] focus:border-[#1d9bf0] bg-zinc-950 px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-600 outline-none resize-none font-mono"
+                      rows={compact ? 2 : 3}
+                      value={captionInput}
+                      onChange={(e) => onCaptionChange(e.target.value)}
+                      placeholder="Teks caption konten..."
+                      className={`w-full rounded-xl border border-white/[0.12] focus:border-[#1d9bf0] bg-white/[0.06] text-white placeholder:text-white/25 outline-none transition-colors resize-none ${
+                        compact ? 'px-3 py-2 text-[12.5px]' : 'px-3.5 py-2.5 text-[14px]'
+                      }`}
                     />
                   </div>
                 )}
+
+                {/* Collapsible Manual Upload Fallback */}
+                <div className="space-y-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={onToggleManualOptions}
+                    className="text-[11.5px] font-medium text-white/50 hover:text-white cursor-pointer transition-colors"
+                  >
+                    {showManualOptions ? 'Sembunyikan unggah manual' : 'Unggah gambar/video manual'}
+                  </button>
+
+                  {showManualOptions && (
+                    <div className="space-y-2.5 rounded-xl border border-white/[0.1] bg-white/[0.03] p-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          disabled={isUploadingManual}
+                          className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-full border border-white/[0.14] bg-white/[0.05] hover:bg-white/[0.12] text-[12px] text-white cursor-pointer"
+                        >
+                          {isUploadingManual ? (
+                            <Loader2 size={14} className="animate-spin" />
+                          ) : (
+                            <Upload size={14} />
+                          )}
+                          <span>Gambar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => videoFileInputRef.current?.click()}
+                          disabled={isUploadingVideo}
+                          className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-full border border-white/[0.14] bg-white/[0.05] hover:bg-white/[0.12] text-[12px] text-white cursor-pointer"
+                        >
+                          {isUploadingVideo ? (
+                            <Loader2 size={14} className="animate-spin" />
+                          ) : (
+                            <Film size={14} />
+                          )}
+                          <span>Video</span>
+                        </button>
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          onChange={onManualFileUpload}
+                          className="hidden"
+                        />
+                        <input
+                          ref={videoFileInputRef}
+                          type="file"
+                          accept="video/*"
+                          onChange={onManualVideoUpload}
+                          className="hidden"
+                        />
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={manualImageUrlsInput}
+                        onChange={(e) => onManualImageUrlsChange(e.target.value)}
+                        placeholder="Atau tempel URL gambar/video langsung (1 per baris)..."
+                        className="w-full rounded-xl border border-white/[0.12] focus:border-[#1d9bf0] bg-black/50 px-3 py-2 text-[12px] text-white placeholder:text-white/25 outline-none resize-none font-mono"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {formError && (
+                  <div className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-950/45 px-3 py-2 text-[12px] text-rose-200 leading-snug">
+                    <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                    <span>{formError}</span>
+                  </div>
+                )}
               </div>
 
-              {formError && (
-                <div className="flex items-start gap-2.5 rounded-2xl border border-rose-500/35 bg-rose-950/40 px-4 py-3 text-[13px] text-rose-200 leading-relaxed">
-                  <AlertCircle size={16} className="shrink-0 mt-0.5" />
-                  <span>{formError}</span>
+              {/* Pinned action footer inside left column */}
+              <div
+                className={`shrink-0 border-t border-white/[0.08] bg-black/35 flex items-center gap-2 ${
+                  compact
+                    ? 'px-3 py-2'
+                    : 'px-4 sm:px-5 pt-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] sm:pb-3.5'
+                }`}
+              >
+                <button
+                  type="submit"
+                  disabled={isExtracting || isUploadingManual || isUploadingVideo}
+                  className={`flex-1 ${
+                    compact ? 'min-h-[38px] text-[13px]' : 'min-h-[44px] text-[14.5px]'
+                  } rounded-xl bg-[#1d9bf0] hover:bg-[#1a8cd8] disabled:opacity-50 text-white font-semibold active:scale-[0.985] transition-all duration-150 cursor-pointer inline-flex items-center justify-center gap-2 shadow-lg shadow-[#1d9bf0]/20`}
+                >
+                  {(isExtracting || isUploadingManual || isUploadingVideo) && (
+                    <Loader2 size={compact ? 14 : 16} className="animate-spin" />
+                  )}
+                  <span>{isEditing ? 'Simpan Perubahan' : 'Simpan'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* RIGHT COLUMN: Full-ratio media preview filling the shape height */}
+            <div
+              className={`relative min-h-0 flex flex-col bg-black/45 ${
+                compact
+                  ? 'col-span-5 sm:col-span-6 lg:col-span-7 border-l border-white/[0.08]'
+                  : 'sm:col-span-6 lg:col-span-7 h-[220px] sm:h-full border-t sm:border-t-0 sm:border-l border-white/[0.08]'
+              }`}
+            >
+              <div className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden p-2 sm:p-4">
+                {activeMedia ? (
+                  <>
+                    {activeMedia.type === 'video' ? (
+                      playingVideoUrl === activeMedia.url && activeVideoSrc ? (
+                        <video
+                          src={activeVideoSrc}
+                          poster={
+                            activeVideoPosterSrc
+                              ? resolvePreviewImageSrc(activeVideoPosterSrc).src
+                              : undefined
+                          }
+                          controls
+                          autoPlay
+                          playsInline
+                          className="w-full h-full max-w-full max-h-full object-contain rounded-xl"
+                        />
+                      ) : activeVideoPosterSrc ? (
+                        <div className="relative w-full h-full flex items-center justify-center">
+                          <PreviewImageSlide
+                            rawUrl={activeVideoPosterSrc}
+                            alt={`Pratinjau video ${activeSlideIdx + 1}`}
+                            onDimensions={onMediaDimensions}
+                            className="w-full h-full max-w-full max-h-full object-contain rounded-xl"
+                          />
+                          {activeVideoSrc && (
+                            <button
+                              type="button"
+                              onClick={() => setPlayingVideoUrl(activeMedia.url)}
+                              aria-label="Putar pratinjau video"
+                              className="absolute inset-0 m-auto w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-black/65 hover:bg-black/80 backdrop-blur-md border border-white/25 text-white flex items-center justify-center transition-transform hover:scale-105 cursor-pointer"
+                            >
+                              <Play size={22} fill="currentColor" className="ml-0.5" />
+                            </button>
+                          )}
+                        </div>
+                      ) : activeVideoSrc ? (
+                        <video
+                          src={activeVideoSrc}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          className="w-full h-full max-w-full max-h-full object-contain rounded-xl"
+                        />
+                      ) : (
+                        <div className="flex flex-col items-center justify-center gap-2 text-white/45">
+                          <Film size={32} strokeWidth={1.5} />
+                          <span className="text-[12px]">Video lokal siap disimpan</span>
+                        </div>
+                      )
+                    ) : (
+                      <PreviewImageSlide
+                        rawUrl={activeMedia.url}
+                        alt={`Pratinjau ${activeSlideIdx + 1}`}
+                        onDimensions={onMediaDimensions}
+                        className="w-full h-full max-w-full max-h-full object-contain rounded-xl"
+                      />
+                    )}
+
+                    {/* Loading overlay when re-extracting */}
+                    {isExtracting && (
+                      <div className="absolute inset-0 bg-black/45 backdrop-blur-[2px] flex items-center justify-center">
+                        <Loader2 size={24} className="animate-spin text-white/80" />
+                      </div>
+                    )}
+
+                    {/* Remove current slide button */}
+                    <button
+                      type="button"
+                      onClick={() => onRemovePreviewSlide(activeSlideIdx)}
+                      aria-label={`Hapus slide ${activeSlideIdx + 1}`}
+                      title="Hapus slide ini"
+                      className={`absolute left-2.5 top-2.5 z-10 rounded-full bg-black/65 hover:bg-rose-600/85 backdrop-blur-md border border-white/[0.14] text-white/85 hover:text-white flex items-center gap-1 px-2.5 ${
+                        compact ? 'h-6 text-[10px]' : 'h-7 text-[11px]'
+                      } cursor-pointer transition-colors`}
+                    >
+                      <Trash2 size={compact ? 11 : 12} />
+                      <span>Hapus</span>
+                    </button>
+
+                    {/* Carousel prev/next */}
+                    {previewMedia.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setActiveSlideIdx((i) => (i - 1 + previewMedia.length) % previewMedia.length)
+                          }
+                          aria-label="Slide sebelumnya"
+                          className="absolute left-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/[0.16] text-white flex items-center justify-center cursor-pointer transition-colors"
+                        >
+                          <ChevronLeft size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveSlideIdx((i) => (i + 1) % previewMedia.length)}
+                          aria-label="Slide berikutnya"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/[0.16] text-white flex items-center justify-center cursor-pointer transition-colors"
+                        >
+                          <ChevronRight size={16} />
+                        </button>
+                        <div className="absolute bottom-2.5 right-3 rounded-full bg-black/65 backdrop-blur-md border border-white/[0.14] px-2.5 py-0.5 text-[11px] font-medium text-white/90 tabular-nums">
+                          {activeSlideIdx + 1} / {previewMedia.length}
+                        </div>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex flex-col items-center justify-center gap-2.5 text-center px-4">
+                    {isExtracting ? (
+                      <>
+                        <Loader2 size={compact ? 22 : 28} className="animate-spin text-[#38bdf8]" />
+                        <p className={`${compact ? 'text-[11px]' : 'text-[13px]'} text-white/60`}>
+                          Mengambil pratinjau...
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <div
+                          className={`${
+                            compact ? 'w-10 h-10' : 'w-14 h-14'
+                          } rounded-2xl bg-white/[0.05] border border-white/[0.1] flex items-center justify-center text-white/30`}
+                        >
+                          <ImageIcon size={compact ? 18 : 24} strokeWidth={1.5} />
+                        </div>
+                        <p className={`${compact ? 'text-[11px]' : 'text-[13px]'} text-white/40 max-w-[200px]`}>
+                          Pratinjau konten tampil penuh di sini
+                        </p>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Mini carousel thumbnail selector strip */}
+              {previewMedia.length > 1 && (
+                <div className="shrink-0 border-t border-white/[0.08] bg-black/30 px-2.5 py-2 flex items-center justify-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  {previewMedia.map((m, idx) => {
+                    const thumbRaw = m.type === 'video' ? m.poster || '' : m.url;
+                    const active = idx === activeSlideIdx;
+                    return (
+                      <button
+                        key={`${m.url}-${idx}`}
+                        type="button"
+                        onClick={() => setActiveSlideIdx(idx)}
+                        className={`relative shrink-0 rounded-lg overflow-hidden border transition-all cursor-pointer ${
+                          compact ? 'w-8 h-10' : 'w-10 h-12'
+                        } ${
+                          active
+                            ? 'border-[#1d9bf0] ring-1 ring-[#1d9bf0]/60 opacity-100'
+                            : 'border-white/[0.14] opacity-55 hover:opacity-90'
+                        }`}
+                      >
+                        {thumbRaw ? (
+                          <PreviewImageSlide
+                            rawUrl={thumbRaw}
+                            alt={`Thumb ${idx + 1}`}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full bg-zinc-900 flex items-center justify-center text-white/40">
+                            <Film size={12} />
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
-
-              <button
-                type="submit"
-                disabled={isExtracting || isUploadingManual || isUploadingVideo}
-                className={`w-full ${
-                  floatingOverViewer ? 'min-h-[42px] text-[13.5px]' : 'min-h-[48px] text-[15px]'
-                } rounded-2xl bg-[#1d9bf0] hover:bg-[#1a8cd8] disabled:opacity-50 text-white font-semibold active:scale-[0.985] transition-all duration-150 cursor-pointer inline-flex items-center justify-center gap-2`}
-              >
-                {isExtracting && <Loader2 size={17} className="animate-spin" />}
-                <span>Simpan</span>
-              </button>
-              </div>
-            </form>
-          </motion.div>
+            </div>
+          </motion.form>
         </motion.div>
       )}
     </AnimatePresence>
   );
 }
+
