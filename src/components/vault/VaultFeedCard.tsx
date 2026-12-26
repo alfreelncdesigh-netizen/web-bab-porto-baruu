@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { Film, Globe, Layers, Play } from 'lucide-react';
 import {
   buildSocialProxyUrl,
+  cacheSingleVaultMediaUrl,
   getCachedMediaObjectUrl,
   getVaultItemMedia,
   isLocalVideoRefUrl,
@@ -59,6 +60,7 @@ interface VaultFeedCardProps {
   platformTheme?: 'all' | SocialPlatform;
   showPlatformBadge?: boolean;
   viewCount?: number;
+  priority?: boolean;
 }
 
 function getCardImageSrc(rawUrl?: string): { src: string; proxied: boolean } {
@@ -126,6 +128,7 @@ export const VaultFeedCard = memo(function VaultFeedCard({
   platformTheme = 'all',
   showPlatformBadge = false,
   viewCount,
+  priority = false,
 }: VaultFeedCardProps) {
   const mediaList = getVaultItemMedia(item);
   const primary = mediaList[0];
@@ -184,8 +187,13 @@ export const VaultFeedCard = memo(function VaultFeedCard({
 
     if (rawThumb && !isSafeRasterDataUrl(rawThumb) && !isLocalVideoRefUrl(rawThumb)) {
       void getCachedMediaObjectUrl(rawThumb).then((blobUrl) => {
-        if (!active || !blobUrl) return;
-        setSrc(blobUrl);
+        if (!active) return;
+        if (blobUrl) {
+          setSrc(blobUrl);
+        } else {
+          // Persist thumbnail into browser Cache API in background so next load is instant
+          void cacheSingleVaultMediaUrl(rawThumb);
+        }
       });
     }
     return () => {
@@ -327,7 +335,8 @@ export const VaultFeedCard = memo(function VaultFeedCard({
             ref={imgRef}
             src={src}
             alt={displayCaption || displayAccount || displayCategory || 'Media tersimpan'}
-            loading={isRecentItem || compact ? 'eager' : 'lazy'}
+            loading={priority || isRecentItem || compact ? 'eager' : 'lazy'}
+            fetchPriority={priority || isRecentItem ? 'high' : 'auto'}
             decoding="async"
             draggable={false}
             referrerPolicy="no-referrer"

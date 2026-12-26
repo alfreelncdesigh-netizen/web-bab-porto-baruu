@@ -2047,6 +2047,7 @@ export async function compressUploadedImageFile(file: File): Promise<VaultMediaI
 // ---------- Dedicated Browser Media Cache (quota saver) & Direct Downloader ----------
 
 const sessionObjectUrlMap = new Map<string, string>();
+const inflightMediaCacheMap = new Map<string, Promise<{ blob: Blob; contentType: string } | null>>();
 const inflightVideoCacheMap = new Map<string, Promise<string | null>>();
 
 function setBoundedSessionObjectUrl(key: string, objUrl: string): void {
@@ -2118,52 +2119,70 @@ async function getOrStoreMediaBlob(rawUrl: string): Promise<{ blob: Blob; conten
   }
 
   const cacheKeyUrl = getCacheFetchUrl(rawUrl);
-  const canUseCache = typeof window !== 'undefined' && 'caches' in window;
+  const existingInflight = inflightMediaCacheMap.get(cacheKeyUrl);
+  if (existingInflight) return existingInflight;
 
-  if (canUseCache) {
-    try {
-      const cache = await window.caches.open(VAULT_MEDIA_CACHE_NAME);
-      const cached = await cache.match(cacheKeyUrl);
-      if (cached && cached.ok) {
-        const blob = await cached.blob();
-        if (blob.size > 0) {
-          return { blob, contentType: cached.headers.get('content-type') || blob.type || '' };
+  const work = (async (): Promise<{ blob: Blob; contentType: string } | null> => {
+    const canUseCache = typeof window !== 'undefined' && 'caches' in window;
+
+    if (canUseCache) {
+      try {
+        const cache = await window.caches.open(VAULT_MEDIA_CACHE_NAME);
+        const cached = await cache.match(cacheKeyUrl);
+        if (cached && cached.ok) {
+          const blob = await cached.blob();
+          if (blob.size > 0) {
+            return { blob, contentType: cached.headers.get('content-type') || blob.type || '' };
+          }
         }
+
+        const resp = await fetch(cacheKeyUrl, {
+          method: 'GET',
+          credentials: 'same-origin',
+        });
+        if (!resp.ok) return null;
+        const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+        if (
+          contentType.includes('svg') ||
+          contentType.includes('text/html') ||
+          contentType.includes('application/json')
+        ) {
+          return null;
+        }
+
+        const contentLen = Number(resp.headers.get('content-length') || 0);
+        const clone = contentLen <= MAX_CACHE_FILE_BYTES ? resp.clone() : null;
+        const blob = await resp.blob();
+        if (blob.size === 0) return null;
+
+        if (clone && blob.size <= MAX_CACHE_FILE_BYTES) {
+          try {
+            await cache.put(cacheKeyUrl, clone);
+            await pruneVaultCacheIfNeeded(cache);
+          } catch {}
+        }
+        return { blob, contentType: contentType || blob.type || '' };
+      } catch {
+        return null;
       }
+    }
 
-      const resp = await fetch(cacheKeyUrl, {
-        method: 'GET',
-        credentials: 'same-origin',
-      });
+    try {
+      const resp = await fetch(cacheKeyUrl, { method: 'GET' });
       if (!resp.ok) return null;
-      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
-      if (contentType.includes('svg') || contentType.includes('text/html')) return null;
-
-      const contentLen = Number(resp.headers.get('content-length') || 0);
-      const clone = contentLen <= MAX_CACHE_FILE_BYTES ? resp.clone() : null;
       const blob = await resp.blob();
       if (blob.size === 0) return null;
-
-      if (clone && blob.size <= MAX_CACHE_FILE_BYTES) {
-        try {
-          await cache.put(cacheKeyUrl, clone);
-          await pruneVaultCacheIfNeeded(cache);
-        } catch {}
-      }
-      return { blob, contentType: contentType || blob.type || '' };
+      return { blob, contentType: resp.headers.get('content-type') || blob.type || '' };
     } catch {
       return null;
     }
-  }
+  })();
 
+  inflightMediaCacheMap.set(cacheKeyUrl, work);
   try {
-    const resp = await fetch(cacheKeyUrl, { method: 'GET' });
-    if (!resp.ok) return null;
-    const blob = await resp.blob();
-    if (blob.size === 0) return null;
-    return { blob, contentType: resp.headers.get('content-type') || blob.type || '' };
-  } catch {
-    return null;
+    return await work;
+  } finally {
+    inflightMediaCacheMap.delete(cacheKeyUrl);
   }
 }
 
@@ -2315,7 +2334,7 @@ export async function warmSecretVaultMediaCache(
   const seen = new Set<string>();
   for (const item of items) {
     for (const m of getVaultItemMedia(item)) {
-      // Cache images & video posters automatically; leave full video bodies to stream on demand so long videos load immediately
+      // Cache images & video posters automatically with bounded parallel workers
       if (m.type === 'image' && m.url && !isSafeRasterDataUrl(m.url) && !seen.has(m.url)) {
         seen.add(m.url);
         urls.push(m.url);
@@ -2327,15 +2346,31 @@ export async function warmSecretVaultMediaCache(
     }
   }
 
-  for (const url of urls.slice(0, MAX_CACHED_MEDIA_ENTRIES)) {
-    if (signal?.aborted) return;
-    try {
-      const cache = await window.caches.open(VAULT_MEDIA_CACHE_NAME);
-      const hit = await cache.match(getCacheFetchUrl(url));
-      if (hit) continue;
-      await getOrStoreMediaBlob(url);
-    } catch {}
+  const queue = urls.slice(0, MAX_CACHED_MEDIA_ENTRIES);
+  if (queue.length === 0) return;
+
+  let cache: Cache | null = null;
+  try {
+    cache = await window.caches.open(VAULT_MEDIA_CACHE_NAME);
+  } catch {
+    return;
   }
+
+  let cursor = 0;
+  const workerCount = Math.min(4, queue.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (cursor < queue.length) {
+      if (signal?.aborted) return;
+      const url = queue[cursor++];
+      if (!url) continue;
+      try {
+        const hit = await cache!.match(getCacheFetchUrl(url));
+        if (hit && hit.ok) continue;
+        await getOrStoreMediaBlob(url);
+      } catch {}
+    }
+  });
+  await Promise.all(workers);
 }
 
 function extensionFromMimeOrUrl(contentType: string, rawUrl: string, mediaType: 'image' | 'video'): string {

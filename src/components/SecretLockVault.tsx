@@ -3225,6 +3225,7 @@ export default function SecretLockVault({
                               platformTheme={publicMode ? 'all' : platformRoom}
                               showPlatformBadge={!publicMode}
                               viewCount={count}
+                              priority
                               onOpen={handleOpenCard}
                               onCategoryClick={(cat) =>
                                 setCategoryFilter((prev) => (prev === cat ? 'all' : cat))
@@ -3246,7 +3247,7 @@ export default function SecretLockVault({
                         : 'columns-2 sm:columns-3 lg:columns-4 gap-2.5 sm:gap-3'
                     }
                   >
-                    {pagedItems.map((it) => (
+                    {pagedItems.map((it, idx) => (
                       <VaultFeedCard
                         key={it.id}
                         item={it}
@@ -3255,6 +3256,7 @@ export default function SecretLockVault({
                         size={!publicMode ? 'small' : 'default'}
                         platformTheme={publicMode ? 'all' : platformRoom}
                         showPlatformBadge={!publicMode && platformRoom === 'all'}
+                        priority={idx < 8}
                         onOpen={handleOpenCard}
                         onCategoryClick={(cat) =>
                           setCategoryFilter((prev) => (prev === cat ? 'all' : cat))

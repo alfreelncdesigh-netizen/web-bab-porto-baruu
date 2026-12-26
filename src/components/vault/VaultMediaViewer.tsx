@@ -29,6 +29,7 @@ import {
   Pencil,
   Play,
   Plus,
+  RectangleHorizontal,
   RotateCcw,
   RotateCw,
   Search,
@@ -129,8 +130,13 @@ function ViewerVideoSlide({
   isActive,
   isMuted,
   isExpanded,
+  isLandscapeMode = false,
+  isLandscapeVideo = false,
+  revealSignal = 0,
   onToggleMute,
   onToggleExpand,
+  onToggleLandscapeMode,
+  onControlsVisibilityChange,
   onPlaybackFailed,
   onAspectRatio,
 }: {
@@ -139,8 +145,13 @@ function ViewerVideoSlide({
   isActive: boolean;
   isMuted: boolean;
   isExpanded: boolean;
+  isLandscapeMode?: boolean;
+  isLandscapeVideo?: boolean;
+  revealSignal?: number;
   onToggleMute: () => void;
   onToggleExpand: () => void;
+  onToggleLandscapeMode?: () => void;
+  onControlsVisibilityChange?: (visible: boolean) => void;
   onPlaybackFailed?: (mediaUrl: string) => void;
   onAspectRatio?: (ratio: number) => void;
 }) {
@@ -191,6 +202,8 @@ function ViewerVideoSlide({
     }
   }, []);
 
+  const hideDelayMs = isLandscapeMode ? 1000 : 2200;
+
   const scheduleHideControls = useCallback(() => {
     clearHideControlsTimer();
     hideControlsTimerRef.current = window.setTimeout(() => {
@@ -198,13 +211,23 @@ function ViewerVideoSlide({
       if (!isSeekingRef.current && vid && !vid.paused && !vid.ended) {
         setControlsVisible(false);
       }
-    }, 2200);
-  }, [clearHideControlsTimer]);
+    }, hideDelayMs);
+  }, [clearHideControlsTimer, hideDelayMs]);
 
   const revealControls = useCallback(() => {
     setControlsVisible(true);
     scheduleHideControls();
   }, [scheduleHideControls]);
+
+  useEffect(() => {
+    onControlsVisibilityChange?.(controlsVisible || !isPlaying);
+  }, [controlsVisible, isPlaying, onControlsVisibilityChange]);
+
+  useEffect(() => {
+    if (revealSignal > 0) {
+      revealControls();
+    }
+  }, [revealSignal, revealControls]);
 
   useEffect(() => {
     return () => {
@@ -220,7 +243,7 @@ function ViewerVideoSlide({
     } else {
       clearHideControlsTimer();
     }
-  }, [isActive, failed, media.url, scheduleHideControls, clearHideControlsTimer]);
+  }, [isActive, failed, media.url, isLandscapeMode, scheduleHideControls, clearHideControlsTimer]);
 
   const triggerCenterFlash = useCallback((state: 'play' | 'pause') => {
     setCenterFlash(state);
@@ -524,14 +547,17 @@ function ViewerVideoSlide({
       onMouseEnter={revealControls}
       onMouseMove={revealControls}
       onPointerMove={revealControls}
+      onTouchStart={revealControls}
       onClick={(e) => {
         e.stopPropagation();
         handleStageTap();
       }}
-      className="relative flex flex-col items-center justify-center w-full h-full bg-black/0 cursor-pointer"
+      className={`relative flex flex-col items-center justify-center w-full h-full bg-black/0 ${
+        isLandscapeMode && !controlsVisible && isPlaying ? 'cursor-none' : 'cursor-pointer'
+      }`}
     >
       {/* Video Display Surface */}
-      <div className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
+      <div className="relative flex-1 min-h-0 w-full h-full flex items-center justify-center overflow-hidden">
         {(!ready || isBuffering) && (
           <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
             {!ready && posterSrc && (
@@ -629,15 +655,19 @@ function ViewerVideoSlide({
             revealControls();
           }}
           onError={handleVideoError}
-          className={`max-h-full max-w-full w-auto h-auto object-contain rounded-lg cursor-pointer transition-opacity duration-150 ${
-            ready ? 'opacity-100' : 'opacity-0'
-          }`}
+          className={`w-full h-full max-h-full max-w-full object-contain cursor-pointer transition-opacity duration-150 ${
+            isLandscapeMode ? '' : 'rounded-md'
+          } ${ready ? 'opacity-100' : 'opacity-0'}`}
         />
       </div>
 
-      {/* Slightly Elevated Transparent Video Navigation Controls (always shown on cursor move / click / pause) */}
+      {/* Slightly Elevated Transparent Video Navigation Controls (auto-hide after 1s in landscape mode) */}
       <div
-        className={`absolute inset-x-0 bottom-5 sm:bottom-7 z-30 w-full max-w-2xl mx-auto px-4 sm:px-5 select-none transition-opacity duration-200 ${
+        className={`absolute inset-x-0 z-30 w-full mx-auto px-3 sm:px-5 select-none transition-opacity duration-200 ${
+          isLandscapeMode
+            ? 'bottom-3 sm:bottom-5 max-w-3xl'
+            : 'bottom-2.5 sm:bottom-4 max-w-2xl'
+        } ${
           controlsVisible || !isPlaying ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
         aria-hidden={!(controlsVisible || !isPlaying)}
@@ -753,19 +783,43 @@ function ViewerVideoSlide({
                 onClick={handleMuteButtonClick}
                 aria-label={effectiveMuted ? 'Aktifkan suara' : 'Bisukan suara'}
                 title={effectiveMuted ? 'Aktifkan suara' : 'Bisukan suara'}
-                className="w-10 h-10 rounded-full hover:bg-white/15 active:scale-95 text-white flex items-center justify-center cursor-pointer transition-colors"
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full hover:bg-white/15 active:scale-95 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
-                {effectiveMuted ? <VolumeX size={19} /> : <Volume2 size={19} />}
+                {effectiveMuted ? <VolumeX size={18} /> : <Volume2 size={18} />}
               </button>
 
-              <button
-                type="button"
-                onClick={handleFullscreen}
-                aria-label={isExpanded ? 'Keluar layar penuh' : 'Perlebar layar'}
-                className="w-10 h-10 rounded-full hover:bg-white/15 active:scale-95 text-white flex items-center justify-center cursor-pointer transition-colors"
-              >
-                {isExpanded ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
-              </button>
+              {isLandscapeVideo && onToggleLandscapeMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    revealControls();
+                    onToggleLandscapeMode();
+                  }}
+                  aria-label={isLandscapeMode ? 'Keluar mode landscape' : 'Mode landscape penuh'}
+                  title={isLandscapeMode ? 'Keluar mode landscape' : 'Mode landscape penuh'}
+                  className={`h-9 sm:h-10 px-2.5 rounded-full active:scale-95 text-white inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors ${
+                    isLandscapeMode
+                      ? 'bg-[#1d9bf0]/85 hover:bg-[#1d9bf0]'
+                      : 'hover:bg-white/15'
+                  }`}
+                >
+                  <RectangleHorizontal size={17} />
+                  <span className="hidden sm:inline">
+                    {isLandscapeMode ? 'Keluar' : 'Landscape'}
+                  </span>
+                </button>
+              )}
+
+              {!isLandscapeMode && (
+                <button
+                  type="button"
+                  onClick={handleFullscreen}
+                  aria-label={isExpanded ? 'Keluar layar penuh' : 'Perlebar layar'}
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full hover:bg-white/15 active:scale-95 text-white flex items-center justify-center cursor-pointer transition-colors"
+                >
+                  {isExpanded ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -850,7 +904,7 @@ function ViewerImageSlide({
           transform: `translate3d(${translate.x}px, ${translate.y}px, 0) scale(${scale})`,
           transition: scale === 1 && translate.x === 0 && translate.y === 0 ? 'transform 180ms ease-out' : 'none',
         }}
-        className={`max-h-[82dvh] max-w-full object-contain touch-none will-change-transform transition-opacity duration-150 ${
+        className={`w-full h-full max-h-full max-w-full object-contain touch-none will-change-transform transition-opacity duration-150 ${
           loaded ? 'opacity-100' : 'opacity-0'
         }`}
       />
@@ -927,6 +981,9 @@ export function VaultMediaViewer({
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
+  const [isLandscapeMode, setIsLandscapeMode] = useState<boolean>(false);
+  const [landscapeControlsVisible, setLandscapeControlsVisible] = useState<boolean>(true);
+  const [landscapeRevealTick, setLandscapeRevealTick] = useState<number>(0);
   const [captionExpanded, setCaptionExpanded] = useState<boolean>(false);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -937,31 +994,53 @@ export function VaultMediaViewer({
   const axisRef = useRef<'x' | 'y' | null>(null);
   const wheelLockUntilRef = useRef<number>(0);
 
-  // Reset slide, zoom, and caption expansion whenever item switches via vertical scroll or sidebar click
+  const exitOrientationAndFullscreen = useCallback(() => {
+    try {
+      const ori = screen.orientation as ScreenOrientation & { unlock?: () => void };
+      ori?.unlock?.();
+    } catch {}
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+  }, []);
+
+  // Reset slide, zoom, landscape mode, and caption expansion whenever item switches
   useEffect(() => {
     const nextIdx = Math.min(Math.max(0, initialSlideIndex), total - 1);
     setSlideIndex(nextIdx);
     const nextMedia = mediaList[nextIdx] || mediaList[0];
-    setActiveAspectRatio(
+    const nextRatio =
       nextMedia &&
-        typeof nextMedia.width === 'number' &&
-        typeof nextMedia.height === 'number' &&
-        nextMedia.width > 0 &&
-        nextMedia.height > 0
+      typeof nextMedia.width === 'number' &&
+      typeof nextMedia.height === 'number' &&
+      nextMedia.width > 0 &&
+      nextMedia.height > 0
         ? nextMedia.width / nextMedia.height
-        : null
-    );
+        : null;
+    setActiveAspectRatio(nextRatio);
     setScale(1);
     setTranslate({ x: 0, y: 0 });
     setDragOffset({ x: 0, y: 0 });
     setIsDragging(false);
     setCaptionExpanded(false);
+    if (!nextMedia || nextMedia.type !== 'video' || (nextRatio !== null && nextRatio < 1.0)) {
+      setIsLandscapeMode(false);
+    }
   }, [item.id, initialSlideIndex, total]);
 
-  // Sync expand state with native browser fullscreen
+  // Sync expand/landscape state with native browser fullscreen
   useEffect(() => {
     const onFullscreenChange = () => {
-      setIsExpanded(Boolean(document.fullscreenElement));
+      if (!document.fullscreenElement) {
+        setIsExpanded(false);
+        setIsLandscapeMode(false);
+        try {
+          const ori = screen.orientation as ScreenOrientation & { unlock?: () => void };
+          ori?.unlock?.();
+        } catch {}
+      } else {
+        setIsExpanded(true);
+      }
     };
     document.addEventListener('fullscreenchange', onFullscreenChange);
     return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
@@ -969,13 +1048,10 @@ export function VaultMediaViewer({
 
   const toggleExpand = useCallback(() => {
     const el = rootRef.current;
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
+    if (document.fullscreenElement || isExpanded || isLandscapeMode) {
+      exitOrientationAndFullscreen();
       setIsExpanded(false);
-      return;
-    }
-    if (isExpanded) {
-      setIsExpanded(false);
+      setIsLandscapeMode(false);
       return;
     }
     setIsExpanded(true);
@@ -984,7 +1060,36 @@ export function VaultMediaViewer({
         // Fallback: keep CSS-expanded clean view even if fullscreen API is unavailable (e.g. iOS Safari)
       });
     }
-  }, [isExpanded]);
+  }, [isExpanded, isLandscapeMode, exitOrientationAndFullscreen]);
+
+  const toggleLandscapeMode = useCallback(() => {
+    const el = rootRef.current;
+    if (isLandscapeMode) {
+      setIsLandscapeMode(false);
+      setIsExpanded(false);
+      exitOrientationAndFullscreen();
+      return;
+    }
+    setShowMobileOthers(false);
+    setLandscapeControlsVisible(true);
+    setLandscapeRevealTick((t) => t + 1);
+    setIsExpanded(false);
+    setIsLandscapeMode(true);
+    if (el?.requestFullscreen) {
+      el.requestFullscreen()
+        .then(() => {
+          try {
+            const ori = screen.orientation as ScreenOrientation & {
+              lock?: (orientation: string) => Promise<void>;
+            };
+            void ori?.lock?.('landscape')?.catch(() => {});
+          } catch {}
+        })
+        .catch(() => {
+          // Graceful fallback: full-viewport CSS landscape mode works in iframes & iOS Safari
+        });
+    }
+  }, [isLandscapeMode, exitOrientationAndFullscreen]);
 
   const activeMedia = mediaList[slideIndex] || mediaList[0];
   const isImageSlide = activeMedia?.type === 'image';
@@ -1044,6 +1149,33 @@ export function VaultMediaViewer({
 
   const hasSidebar = Boolean(allItems && onSelectItem && otherItems.length > 0);
   const isPortrait = activeAspectRatio !== null ? activeAspectRatio < 0.98 : false;
+  const isLandscapeVideo =
+    activeMedia?.type === 'video' &&
+    activeAspectRatio !== null &&
+    activeAspectRatio >= 1.02;
+
+  // Automatically exit landscape mode if switched media is no longer a landscape video
+  useEffect(() => {
+    if (isLandscapeMode && activeMedia?.type !== 'video') {
+      setIsLandscapeMode(false);
+      exitOrientationAndFullscreen();
+    } else if (isLandscapeMode && activeAspectRatio !== null && activeAspectRatio < 1.0) {
+      setIsLandscapeMode(false);
+      exitOrientationAndFullscreen();
+    }
+  }, [isLandscapeMode, activeMedia?.type, activeAspectRatio, exitOrientationAndFullscreen]);
+
+  // Prefetch sibling slides' images/posters for instant switching
+  useEffect(() => {
+    for (const m of mediaList) {
+      if (m.type === 'image' && m.url && !isSafeRasterDataUrl(m.url)) {
+        void cacheSingleVaultMediaUrl(m.url);
+      }
+      if (m.poster && !isSafeRasterDataUrl(m.poster)) {
+        void cacheSingleVaultMediaUrl(m.poster);
+      }
+    }
+  }, [item.id]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -1051,20 +1183,23 @@ export function VaultMediaViewer({
       if (e.key === 'Escape') {
         if (showMobileOthers) {
           setShowMobileOthers(false);
+        } else if (isLandscapeMode) {
+          setIsLandscapeMode(false);
+          exitOrientationAndFullscreen();
         } else if (isExpanded) {
-          if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+          exitOrientationAndFullscreen();
           setIsExpanded(false);
         } else {
           onClose();
         }
-      } else if (e.key === 'ArrowRight' && slideIndex < total - 1) {
+      } else if (e.key === 'ArrowRight' && slideIndex < total - 1 && !isLandscapeMode) {
         goToSlide(slideIndex + 1);
-      } else if (e.key === 'ArrowLeft' && slideIndex > 0) {
+      } else if (e.key === 'ArrowLeft' && slideIndex > 0 && !isLandscapeMode) {
         goToSlide(slideIndex - 1);
-      } else if (e.key === 'ArrowDown' && hasNextItem && onNextItem) {
+      } else if (e.key === 'ArrowDown' && hasNextItem && onNextItem && !isLandscapeMode) {
         e.preventDefault();
         onNextItem();
-      } else if (e.key === 'ArrowUp' && hasPrevItem && onPrevItem) {
+      } else if (e.key === 'ArrowUp' && hasPrevItem && onPrevItem && !isLandscapeMode) {
         e.preventDefault();
         onPrevItem();
       }
@@ -1074,6 +1209,8 @@ export function VaultMediaViewer({
   }, [
     onClose,
     isExpanded,
+    isLandscapeMode,
+    exitOrientationAndFullscreen,
     showMobileOthers,
     slideIndex,
     total,
@@ -1090,11 +1227,9 @@ export function VaultMediaViewer({
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = prev;
-      if (document.fullscreenElement) {
-        document.exitFullscreen().catch(() => {});
-      }
+      exitOrientationAndFullscreen();
     };
-  }, []);
+  }, [exitOrientationAndFullscreen]);
 
   const getTouchDistance = (t1: React.Touch, t2: React.Touch) => {
     const dx = t1.clientX - t2.clientX;
@@ -1262,109 +1397,169 @@ export function VaultMediaViewer({
   const viewerScale = 1 - dismissProgress * 0.16;
   const backdropOpacity = 1 - dismissProgress * 0.72;
 
+  const isCleanFullView = isExpanded || isLandscapeMode;
+  const portraitColumnClass =
+    activeAspectRatio !== null && activeAspectRatio < 0.62
+      ? 'lg:flex-none lg:w-[31%] xl:w-[27%] lg:border-r lg:border-white/[0.08]'
+      : activeAspectRatio !== null && activeAspectRatio < 0.85
+      ? 'lg:flex-none lg:w-[36%] xl:w-[32%] lg:border-r lg:border-white/[0.08]'
+      : 'lg:flex-none lg:w-[40%] xl:w-[36%] lg:border-r lg:border-white/[0.08]';
+
+  const triggerLandscapeReveal = () => {
+    if (!isLandscapeMode) return;
+    setLandscapeControlsVisible(true);
+    setLandscapeRevealTick((t) => t + 1);
+  };
+
   return (
     <motion.div
       ref={rootRef}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+      transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+      onMouseMove={triggerLandscapeReveal}
+      onPointerMove={triggerLandscapeReveal}
+      onTouchStart={triggerLandscapeReveal}
+      onClick={triggerLandscapeReveal}
       className="fixed inset-0 z-[200010] flex flex-col lg:flex-row bg-black text-white select-none"
       style={{ backgroundColor: `rgba(0, 0, 0, ${backdropOpacity})` }}
       role="dialog"
       aria-modal="true"
       aria-label={displayCaption || displayAccount || 'Penampil media'}
     >
-      {/* Left Column: Opened Media (portrait stays compact on the left; landscape takes wider space) */}
+      {/* Left Column: Opened Media hugs its true aspect ratio to eliminate empty black bars */}
       <div
         className={`relative flex flex-col justify-between min-h-0 min-w-0 flex-1 ${
-          hasSidebar && !isExpanded
+          hasSidebar && !isCleanFullView
             ? isPortrait
-              ? 'lg:flex-none lg:w-[39%] xl:w-[35%] lg:border-r lg:border-white/[0.1]'
-              : 'lg:flex-1 lg:border-r lg:border-white/[0.1]'
-            : 'w-full'
+              ? portraitColumnClass
+              : 'lg:flex-1 lg:border-r lg:border-white/[0.08]'
+            : 'w-full h-full'
         }`}
       >
-        {/* Top Safe-Area Bar */}
-        <div className="relative z-30 flex items-center justify-between px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2">
+        {/* Floating Top Safe-Area Bar (auto-hides with 1s timer in Landscape Mode) */}
+        <div
+          className={`absolute inset-x-0 top-0 z-40 flex items-center justify-between px-2.5 sm:px-3 pt-[max(0.45rem,env(safe-area-inset-top))] pb-1 pointer-events-none transition-opacity duration-200 ${
+            isLandscapeMode && !landscapeControlsVisible ? 'opacity-0' : 'opacity-100'
+          }`}
+        >
           <button
             type="button"
-            onClick={() => {
-              if (isExpanded) {
+            onClick={(e) => {
+              e.stopPropagation();
+              if (isLandscapeMode) {
+                toggleLandscapeMode();
+              } else if (isExpanded) {
                 toggleExpand();
               } else {
                 onClose();
               }
             }}
-            aria-label={isExpanded ? 'Keluar layar penuh' : 'Tutup'}
-            className="w-10 h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.16] backdrop-blur-xl border border-white/[0.12] active:scale-95 flex items-center justify-center text-white/90 hover:text-white transition-all duration-150 cursor-pointer"
+            aria-label={
+              isLandscapeMode
+                ? 'Keluar mode landscape'
+                : isExpanded
+                ? 'Keluar layar penuh'
+                : 'Tutup'
+            }
+            className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-black/45 hover:bg-black/70 backdrop-blur-xl border border-white/[0.16] active:scale-95 flex items-center justify-center text-white/95 hover:text-white transition-all duration-150 cursor-pointer ${
+              isLandscapeMode && !landscapeControlsVisible
+                ? 'pointer-events-none'
+                : 'pointer-events-auto'
+            }`}
           >
-            {isExpanded ? <Minimize2 size={18} strokeWidth={1.9} /> : <X size={20} strokeWidth={1.9} />}
+            {isCleanFullView ? (
+              <Minimize2 size={17} strokeWidth={1.9} />
+            ) : (
+              <X size={19} strokeWidth={1.9} />
+            )}
           </button>
 
-          {!isExpanded && (
-            <div className="flex items-center gap-2 min-w-0">
+          {!isCleanFullView && (
+            <div className="flex items-center gap-1.5 min-w-0">
               {total > 1 && (
-                <div className="rounded-full bg-white/[0.08] backdrop-blur-xl border border-white/[0.12] px-3 py-1 text-[11.5px] font-medium tabular-nums text-white/95">
+                <div className="rounded-full bg-black/45 backdrop-blur-xl border border-white/[0.14] px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-white/95">
                   {slideIndex + 1}/{total}
                 </div>
               )}
               {queueInfo && queueInfo.total > 1 && (
-                <div className="rounded-full bg-white/[0.06] backdrop-blur-xl border border-white/[0.08] px-2.5 py-1 text-[11px] font-medium tabular-nums text-white/75">
+                <div className="rounded-full bg-black/38 backdrop-blur-xl border border-white/[0.1] px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-white/80">
                   {queueInfo.mediaType === 'video' ? 'Video' : 'Foto'} {queueInfo.index + 1}/{queueInfo.total}
                 </div>
               )}
             </div>
           )}
 
-          <div className="flex items-center gap-1.5">
-            {hasSidebar && !isExpanded && (
+          <div className="flex items-center gap-1.5 pointer-events-auto">
+            {hasSidebar && !isCleanFullView && (
               <button
                 type="button"
-                onClick={() => setShowMobileOthers(true)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowMobileOthers(true);
+                }}
                 aria-label="Lihat konten lainnya"
-                className="lg:hidden h-10 px-3 rounded-full bg-white/[0.08] hover:bg-white/[0.16] backdrop-blur-xl border border-white/[0.12] text-[11px] font-medium text-white inline-flex items-center gap-1.5 active:scale-95 transition-all duration-150 cursor-pointer"
+                className="lg:hidden h-9 px-2.5 rounded-full bg-black/45 hover:bg-black/70 backdrop-blur-xl border border-white/[0.14] text-[10.5px] font-medium text-white inline-flex items-center gap-1 active:scale-95 transition-all duration-150 cursor-pointer"
               >
-                <LayoutGrid size={13.5} />
+                <LayoutGrid size={13} />
                 <span>Lainnya ({otherItems.length})</span>
               </button>
             )}
-            {isImageSlide && !isExpanded ? (
+            {isLandscapeVideo && !isCleanFullView && (
               <button
                 type="button"
-                onClick={toggleExpand}
-                aria-label="Perlebar layar"
-                className="w-10 h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.16] backdrop-blur-xl border border-white/[0.12] active:scale-95 flex items-center justify-center text-white/90 hover:text-white transition-all duration-150 cursor-pointer"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleLandscapeMode();
+                }}
+                aria-label="Mode landscape penuh"
+                title="Mode landscape penuh"
+                className="h-9 sm:h-10 px-2.5 rounded-full bg-black/45 hover:bg-[#1d9bf0]/80 backdrop-blur-xl border border-white/[0.16] active:scale-95 inline-flex items-center gap-1 text-[11px] font-semibold text-white transition-all duration-150 cursor-pointer"
               >
-                <Maximize2 size={17} strokeWidth={1.9} />
+                <RectangleHorizontal size={16} strokeWidth={1.9} />
+                <span className="hidden sm:inline">Landscape</span>
               </button>
-            ) : (
-              <div className="w-10 h-10 shrink-0 hidden lg:block" aria-hidden="true" />
             )}
+            {isImageSlide && !isCleanFullView ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleExpand();
+                }}
+                aria-label="Perlebar layar"
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-black/45 hover:bg-black/70 backdrop-blur-xl border border-white/[0.14] active:scale-95 flex items-center justify-center text-white/90 hover:text-white transition-all duration-150 cursor-pointer"
+              >
+                <Maximize2 size={16} strokeWidth={1.9} />
+              </button>
+            ) : !isLandscapeVideo && !isCleanFullView ? (
+              <div className="w-9 h-9 shrink-0 hidden lg:block" aria-hidden="true" />
+            ) : null}
           </div>
         </div>
 
-        {/* Main Gesture Media Stage */}
+        {/* Main Gesture Media Stage — full edge-to-edge ratio */}
         <div
-          className="relative flex-1 min-h-0 flex items-center justify-center overflow-hidden px-1"
-          onTouchStart={handleTouchStart}
-          onTouchMove={handleTouchMove}
-          onTouchEnd={handleTouchEnd}
-          onTouchCancel={handleTouchEnd}
-          onWheel={handleWheel}
+          className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden p-0"
+          onTouchStart={isLandscapeMode ? undefined : handleTouchStart}
+          onTouchMove={isLandscapeMode ? undefined : handleTouchMove}
+          onTouchEnd={isLandscapeMode ? undefined : handleTouchEnd}
+          onTouchCancel={isLandscapeMode ? undefined : handleTouchEnd}
+          onWheel={isLandscapeMode ? undefined : handleWheel}
         >
           <motion.div
             key={item.id}
-            initial={{ opacity: 0.35, y: 18 }}
+            initial={{ opacity: 0.4, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
             className="w-full h-full flex items-center justify-center"
           >
             <div
               className="w-full h-full flex items-center justify-center will-change-transform"
               style={{
                 transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) scale(${viewerScale})`,
-                transition: isDragging ? 'none' : 'transform 180ms ease-out',
+                transition: isDragging ? 'none' : 'transform 160ms ease-out',
               }}
             >
               {activeMedia && activeMedia.type === 'video' ? (
@@ -1375,8 +1570,13 @@ export function VaultMediaViewer({
                   isActive
                   isMuted={isMuted}
                   isExpanded={isExpanded}
+                  isLandscapeMode={isLandscapeMode}
+                  isLandscapeVideo={isLandscapeVideo}
+                  revealSignal={landscapeRevealTick}
                   onToggleMute={onToggleMute}
                   onToggleExpand={toggleExpand}
+                  onToggleLandscapeMode={toggleLandscapeMode}
+                  onControlsVisibilityChange={setLandscapeControlsVisible}
                   onPlaybackFailed={(u) => onPlaybackFailed?.(item.id, u)}
                   onAspectRatio={(r) => setActiveAspectRatio(r)}
                 />
@@ -1394,99 +1594,105 @@ export function VaultMediaViewer({
           </motion.div>
 
           {/* Desktop Carousel Arrows */}
-          {!isExpanded && total > 1 && slideIndex > 0 && (
+          {!isCleanFullView && total > 1 && slideIndex > 0 && (
             <button
               type="button"
               onClick={() => goToSlide(slideIndex - 1)}
               aria-label="Sebelumnya"
-              className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/65 border border-white/15 hover:bg-white/15 text-white items-center justify-center cursor-pointer transition-colors"
+              className="hidden sm:flex absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/55 border border-white/15 hover:bg-white/15 text-white items-center justify-center cursor-pointer transition-colors"
             >
-              <ChevronLeft size={22} />
+              <ChevronLeft size={20} />
             </button>
           )}
-          {!isExpanded && total > 1 && slideIndex < total - 1 && (
+          {!isCleanFullView && total > 1 && slideIndex < total - 1 && (
             <button
               type="button"
               onClick={() => goToSlide(slideIndex + 1)}
               aria-label="Berikutnya"
-              className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/65 border border-white/15 hover:bg-white/15 text-white items-center justify-center cursor-pointer transition-colors"
+              className="hidden sm:flex absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/55 border border-white/15 hover:bg-white/15 text-white items-center justify-center cursor-pointer transition-colors"
             >
-              <ChevronRight size={22} />
+              <ChevronRight size={20} />
             </button>
           )}
 
           {/* Desktop Vertical Queue Arrows (matching media type only) */}
-          {!isExpanded && (hasPrevItem || hasNextItem) && (
-            <div className="hidden sm:flex flex-col gap-2 absolute right-4 bottom-24 z-20">
+          {!isCleanFullView && (hasPrevItem || hasNextItem) && (
+            <div className="hidden sm:flex flex-col gap-1.5 absolute right-2.5 bottom-20 z-20">
               <button
                 type="button"
                 disabled={!hasPrevItem}
                 onClick={() => onPrevItem?.()}
                 aria-label="Konten sebelumnya"
-                className="w-10 h-10 rounded-full bg-black/65 border border-white/15 hover:bg-white/15 disabled:opacity-30 text-white flex items-center justify-center cursor-pointer transition-colors disabled:cursor-default"
+                className="w-9 h-9 rounded-full bg-black/55 border border-white/15 hover:bg-white/15 disabled:opacity-30 text-white flex items-center justify-center cursor-pointer transition-colors disabled:cursor-default"
               >
-                <ChevronUp size={20} />
+                <ChevronUp size={18} />
               </button>
               <button
                 type="button"
                 disabled={!hasNextItem}
                 onClick={() => onNextItem?.()}
                 aria-label="Konten berikutnya"
-                className="w-10 h-10 rounded-full bg-black/65 border border-white/15 hover:bg-white/15 disabled:opacity-30 text-white flex items-center justify-center cursor-pointer transition-colors disabled:cursor-default"
+                className="w-9 h-9 rounded-full bg-black/55 border border-white/15 hover:bg-white/15 disabled:opacity-30 text-white flex items-center justify-center cursor-pointer transition-colors disabled:cursor-default"
               >
-                <ChevronDown size={20} />
+                <ChevronDown size={18} />
               </button>
             </div>
           )}
         </div>
 
-        {/* Carousel Dots (hidden when enlarged/fullscreen) */}
-        {!isExpanded && total > 1 && (
-          <div className="relative z-20 flex items-center justify-center gap-1.5 pb-1.5">
+        {/* Carousel Dots (hidden when enlarged/landscape mode) */}
+        {!isCleanFullView && total > 1 && (
+          <div className="relative z-20 flex items-center justify-center gap-1.5 py-1 bg-black/40">
             {mediaList.map((_, i) => (
               <button
                 key={i}
                 type="button"
                 onClick={() => goToSlide(i)}
                 aria-label={`Slide ${i + 1}`}
-                className={`h-1.5 rounded-full transition-all duration-150 cursor-pointer ${
-                  i === slideIndex ? 'w-5 bg-[#1d9bf0]' : 'w-1.5 bg-white/35'
+                className={`h-1 rounded-full transition-all duration-150 cursor-pointer ${
+                  i === slideIndex ? 'w-4 bg-[#1d9bf0]' : 'w-1 bg-white/35'
                 }`}
               />
             ))}
           </div>
         )}
 
-        {/* Account Name, Category & Caption — Minimal Translucent Glass Strip */}
-        {!isExpanded && (displayAccount || displayCaption || item.category) && (
+        {/* Slimmer, Thinner Frosted-Glass Caption Strip */}
+        {!isCleanFullView && (displayAccount || displayCaption || item.category) && (
           <div
-            className="relative z-20 px-4 pt-2.5 pb-1.5 bg-black/35 backdrop-blur-xl border-t border-white/[0.06]"
+            className="relative z-20 px-3 py-1 bg-black/28 backdrop-blur-lg border-t border-white/[0.06] cursor-pointer"
             onClick={() => {
-              if (displayCaption.length > 90) setCaptionExpanded((v) => !v);
+              if (displayCaption.length > 60) setCaptionExpanded((v) => !v);
             }}
           >
-            <div className="max-w-[600px] mx-auto space-y-0.5">
-              <div className="flex items-center gap-2 min-w-0 text-[12.5px]">
+            <div className="max-w-[760px] mx-auto flex flex-col gap-0">
+              <div className="flex items-center gap-1.5 min-w-0 text-[11px] leading-tight">
                 {displayAccount && (
-                  <p className="font-semibold text-white/95 truncate">
+                  <p className="font-semibold text-white/95 truncate shrink-0 max-w-[45%]">
                     {displayAccount}
                   </p>
                 )}
                 {displayAccount && item.category && (
-                  <span className="text-white/35 shrink-0" aria-hidden="true">·</span>
+                  <span className="text-white/30 shrink-0" aria-hidden="true">·</span>
                 )}
                 {item.category && (
-                  <span className="shrink-0 max-w-[160px] truncate text-[11.5px] font-medium text-white/65">
+                  <span className="shrink-0 max-w-[130px] truncate text-[10px] font-medium text-white/60">
                     {item.category}
                   </span>
                 )}
+                {!captionExpanded && displayCaption && (
+                  <>
+                    {(displayAccount || item.category) && (
+                      <span className="text-white/25 shrink-0" aria-hidden="true">—</span>
+                    )}
+                    <p className="text-[11px] text-white/75 truncate min-w-0 flex-1">
+                      {displayCaption}
+                    </p>
+                  </>
+                )}
               </div>
-              {displayCaption && (
-                <p
-                  className={`text-[12px] leading-relaxed text-white/75 ${
-                    captionExpanded ? 'max-h-36 overflow-y-auto whitespace-pre-line' : 'line-clamp-2'
-                  }`}
-                >
+              {captionExpanded && displayCaption && (
+                <p className="text-[11px] leading-snug text-white/80 max-h-24 overflow-y-auto whitespace-pre-line pt-1">
                   {displayCaption}
                 </p>
               )}
@@ -1494,10 +1700,10 @@ export function VaultMediaViewer({
           </div>
         )}
 
-        {/* Minimal Floating Frosted-Glass Action Dock */}
-        {!isExpanded && (
-          <div className="relative z-20 px-3 pt-1.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/75 via-black/35 to-transparent">
-            <div className="max-w-[440px] mx-auto flex items-center justify-around gap-0.5 px-2 py-1 rounded-2xl bg-white/[0.07] backdrop-blur-2xl border border-white/[0.12] shadow-[0_8px_32px_rgba(0,0,0,0.45)]">
+        {/* Compact Floating Frosted-Glass Action Dock */}
+        {!isCleanFullView && (
+          <div className="relative z-20 px-2.5 pt-1 pb-[max(0.45rem,env(safe-area-inset-bottom))] bg-black/45">
+            <div className="max-w-[420px] mx-auto flex items-center justify-around gap-0.5 px-1.5 py-0.5 rounded-xl bg-white/[0.06] backdrop-blur-2xl border border-white/[0.11]">
               {safeSource ? (
                 <a
                   href={safeSource}
@@ -1506,10 +1712,10 @@ export function VaultMediaViewer({
                   referrerPolicy="no-referrer"
                   aria-label="Buka sumber asli"
                   title="Buka sumber asli"
-                  className="group flex-1 h-11 rounded-xl hover:bg-white/[0.12] active:scale-[0.94] flex flex-col items-center justify-center gap-0.5 text-white/80 hover:text-white transition-all duration-150"
+                  className="group flex-1 h-9 rounded-lg hover:bg-white/[0.12] active:scale-[0.94] flex flex-col items-center justify-center gap-0.5 text-white/80 hover:text-white transition-all duration-150"
                 >
-                  <ExternalLink size={17} strokeWidth={1.75} className="transition-transform duration-150 group-hover:-translate-y-px" />
-                  <span className="text-[9.5px] font-medium leading-none tracking-wide text-white/60 group-hover:text-white/95 hidden sm:block">
+                  <ExternalLink size={15} strokeWidth={1.75} />
+                  <span className="text-[9px] font-medium leading-none text-white/60 group-hover:text-white/95 hidden sm:block">
                     Sumber
                   </span>
                 </a>
@@ -1518,10 +1724,10 @@ export function VaultMediaViewer({
                   type="button"
                   disabled
                   aria-label="Sumber tidak tersedia"
-                  className="flex-1 h-11 rounded-xl flex flex-col items-center justify-center gap-0.5 text-white/25"
+                  className="flex-1 h-9 rounded-lg flex flex-col items-center justify-center gap-0.5 text-white/25"
                 >
-                  <ExternalLink size={17} strokeWidth={1.75} />
-                  <span className="text-[9.5px] font-medium leading-none hidden sm:block">Sumber</span>
+                  <ExternalLink size={15} strokeWidth={1.75} />
+                  <span className="text-[9px] font-medium leading-none hidden sm:block">Sumber</span>
                 </button>
               )}
 
@@ -1530,14 +1736,14 @@ export function VaultMediaViewer({
                 onClick={() => onCopy(item.id, safeSource || activeMedia?.url || '')}
                 aria-label="Salin link"
                 title="Salin link"
-                className="group flex-1 h-11 rounded-xl hover:bg-white/[0.12] active:scale-[0.94] flex flex-col items-center justify-center gap-0.5 text-white/80 hover:text-white transition-all duration-150 cursor-pointer"
+                className="group flex-1 h-9 rounded-lg hover:bg-white/[0.12] active:scale-[0.94] flex flex-col items-center justify-center gap-0.5 text-white/80 hover:text-white transition-all duration-150 cursor-pointer"
               >
                 {isCopied ? (
-                  <Check size={17} strokeWidth={2.2} className="text-[#38bdf8]" />
+                  <Check size={15} strokeWidth={2.2} className="text-[#38bdf8]" />
                 ) : (
-                  <Copy size={17} strokeWidth={1.75} className="transition-transform duration-150 group-hover:-translate-y-px" />
+                  <Copy size={15} strokeWidth={1.75} />
                 )}
-                <span className={`text-[9.5px] font-medium leading-none tracking-wide hidden sm:block ${isCopied ? 'text-[#38bdf8]' : 'text-white/60 group-hover:text-white/95'}`}>
+                <span className={`text-[9px] font-medium leading-none hidden sm:block ${isCopied ? 'text-[#38bdf8]' : 'text-white/60 group-hover:text-white/95'}`}>
                   {isCopied ? 'Disalin' : 'Salin'}
                 </span>
               </button>
@@ -1551,22 +1757,22 @@ export function VaultMediaViewer({
                 }}
                 aria-label="Unduh"
                 title="Unduh media"
-                className="group flex-1 h-11 rounded-xl hover:bg-white/[0.12] active:scale-[0.94] disabled:opacity-35 flex flex-col items-center justify-center gap-0.5 text-white/80 hover:text-white transition-all duration-150 cursor-pointer"
+                className="group flex-1 h-9 rounded-lg hover:bg-white/[0.12] active:scale-[0.94] disabled:opacity-35 flex flex-col items-center justify-center gap-0.5 text-white/80 hover:text-white transition-all duration-150 cursor-pointer"
               >
                 {isDownloading ? (
-                  <Loader2 size={17} className="animate-spin text-[#38bdf8]" />
+                  <Loader2 size={15} className="animate-spin text-[#38bdf8]" />
                 ) : isDownloaded ? (
-                  <Check size={17} strokeWidth={2.2} className="text-emerald-400" />
+                  <Check size={15} strokeWidth={2.2} className="text-emerald-400" />
                 ) : (
-                  <Download size={17} strokeWidth={1.75} className="transition-transform duration-150 group-hover:-translate-y-px" />
+                  <Download size={15} strokeWidth={1.75} />
                 )}
-                <span className={`text-[9.5px] font-medium leading-none tracking-wide hidden sm:block ${isDownloaded ? 'text-emerald-400' : 'text-white/60 group-hover:text-white/95'}`}>
+                <span className={`text-[9px] font-medium leading-none hidden sm:block ${isDownloaded ? 'text-emerald-400' : 'text-white/60 group-hover:text-white/95'}`}>
                   {isDownloaded ? 'Selesai' : 'Unduh'}
                 </span>
               </button>
 
               {(onOpenHistory || canModify) && (
-                <span className="h-6 w-px bg-white/[0.12] shrink-0 mx-0.5" aria-hidden="true" />
+                <span className="h-5 w-px bg-white/[0.12] shrink-0 mx-0.5" aria-hidden="true" />
               )}
 
               {onOpenHistory && (
@@ -1575,10 +1781,10 @@ export function VaultMediaViewer({
                   onClick={() => onOpenHistory(item)}
                   aria-label="Riwayat"
                   title="Riwayat versi"
-                  className="group flex-1 h-11 rounded-xl hover:bg-white/[0.12] active:scale-[0.94] flex flex-col items-center justify-center gap-0.5 text-white/80 hover:text-white transition-all duration-150 cursor-pointer"
+                  className="group flex-1 h-9 rounded-lg hover:bg-white/[0.12] active:scale-[0.94] flex flex-col items-center justify-center gap-0.5 text-white/80 hover:text-white transition-all duration-150 cursor-pointer"
                 >
-                  <History size={16.5} strokeWidth={1.75} className="transition-transform duration-150 group-hover:-translate-y-px" />
-                  <span className="text-[9.5px] font-medium leading-none tracking-wide text-white/60 group-hover:text-white/95 hidden sm:block">
+                  <History size={14.5} strokeWidth={1.75} />
+                  <span className="text-[9px] font-medium leading-none text-white/60 group-hover:text-white/95 hidden sm:block">
                     Riwayat
                   </span>
                 </button>
@@ -1591,10 +1797,10 @@ export function VaultMediaViewer({
                     onClick={() => onEdit(item)}
                     aria-label="Edit"
                     title="Edit media"
-                    className="group flex-1 h-11 rounded-xl hover:bg-white/[0.12] active:scale-[0.94] flex flex-col items-center justify-center gap-0.5 text-white/80 hover:text-white transition-all duration-150 cursor-pointer"
+                    className="group flex-1 h-9 rounded-lg hover:bg-white/[0.12] active:scale-[0.94] flex flex-col items-center justify-center gap-0.5 text-white/80 hover:text-white transition-all duration-150 cursor-pointer"
                   >
-                    <Pencil size={16.5} strokeWidth={1.75} className="transition-transform duration-150 group-hover:-translate-y-px" />
-                    <span className="text-[9.5px] font-medium leading-none tracking-wide text-white/60 group-hover:text-white/95 hidden sm:block">
+                    <Pencil size={14.5} strokeWidth={1.75} />
+                    <span className="text-[9px] font-medium leading-none text-white/60 group-hover:text-white/95 hidden sm:block">
                       Edit
                     </span>
                   </button>
@@ -1604,10 +1810,10 @@ export function VaultMediaViewer({
                     onClick={() => onRequestDelete(item)}
                     aria-label="Hapus"
                     title="Hapus media"
-                    className="group flex-1 h-11 rounded-xl hover:bg-rose-500/20 active:scale-[0.94] flex flex-col items-center justify-center gap-0.5 text-rose-300/90 hover:text-rose-200 transition-all duration-150 cursor-pointer"
+                    className="group flex-1 h-9 rounded-lg hover:bg-rose-500/20 active:scale-[0.94] flex flex-col items-center justify-center gap-0.5 text-rose-300/90 hover:text-rose-200 transition-all duration-150 cursor-pointer"
                   >
-                    <Trash2 size={16.5} strokeWidth={1.75} className="transition-transform duration-150 group-hover:-translate-y-px" />
-                    <span className="text-[9.5px] font-medium leading-none tracking-wide text-rose-300/75 group-hover:text-rose-200 hidden sm:block">
+                    <Trash2 size={14.5} strokeWidth={1.75} />
+                    <span className="text-[9px] font-medium leading-none text-rose-300/75 group-hover:text-rose-200 hidden sm:block">
                       Hapus
                     </span>
                   </button>
@@ -1618,12 +1824,12 @@ export function VaultMediaViewer({
         )}
       </div>
 
-      {/* Right Sidebar (Desktop): Top nav beside 'Konten Lainnya' + smaller original-ratio masonry grid */}
-      {hasSidebar && !isExpanded && (
+      {/* Right Sidebar (Desktop): Top nav beside 'Konten Lainnya' + compact masonry grid */}
+      {hasSidebar && !isCleanFullView && (
         <aside
           aria-label="Konten lainnya"
           className={`hidden lg:flex flex-col min-h-0 min-w-0 bg-zinc-950 ${
-            isPortrait ? 'flex-1' : 'w-[410px] xl:w-[480px] shrink-0'
+            isPortrait ? 'flex-1' : 'w-[320px] xl:w-[370px] shrink-0'
           }`}
         >
           <div className="shrink-0 px-3.5 pt-2.5 pb-2.5 border-b border-white/[0.08] space-y-2">
@@ -1772,7 +1978,7 @@ export function VaultMediaViewer({
       )}
 
       {/* Mobile Drawer: All other contents in original aspect ratio + quick nav */}
-      {hasSidebar && !isExpanded && showMobileOthers && (
+      {hasSidebar && !isCleanFullView && showMobileOthers && (
         <div
           className="lg:hidden fixed inset-0 z-40 bg-black/55 backdrop-blur-sm flex flex-col justify-end"
           onClick={() => setShowMobileOthers(false)}
