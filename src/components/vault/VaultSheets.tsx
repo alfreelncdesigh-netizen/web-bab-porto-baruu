@@ -1,9 +1,11 @@
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ClipboardPaste,
+  ExternalLink,
   Film,
   Image as ImageIcon,
   Loader2,
@@ -16,12 +18,16 @@ import { useEffect, useState } from 'react';
 import type { ChangeEvent, ClipboardEvent, FormEvent, RefObject } from 'react';
 import {
   buildSocialProxyUrl,
+  getVaultItemMedia,
   isLocalVideoRefUrl,
   isSafeRasterDataUrl,
   isSocialCdnNeedingProxy,
   isSocialCdnProxyEligible,
+  type SecretVaultItem,
+  type SocialPlatform,
   type VaultMediaItem,
 } from '../../lib/secretVault';
+import { PlatformBrandIcon } from './VaultFeedCard';
 
 interface DeleteConfirmSheetProps {
   open: boolean;
@@ -112,11 +118,13 @@ function PreviewImageSlide({
   alt,
   className,
   onDimensions,
+  onReady,
 }: {
   rawUrl: string;
   alt: string;
   className?: string;
   onDimensions?: (url: string, width: number, height: number) => void;
+  onReady?: () => void;
 }) {
   const [state, setState] = useState<{ src: string; proxied: boolean; failed: boolean }>(() => {
     const initial = resolvePreviewImageSrc(rawUrl);
@@ -147,6 +155,7 @@ function PreviewImageSlide({
         const el = e.currentTarget;
         if (el.naturalWidth > 0 && el.naturalHeight > 0) {
           onDimensions?.(rawUrl, el.naturalWidth, el.naturalHeight);
+          onReady?.();
         }
       }}
       onError={() => {
@@ -195,6 +204,9 @@ interface AddEditBottomSheetProps {
   fileInputRef: RefObject<HTMLInputElement | null>;
   videoFileInputRef: RefObject<HTMLInputElement | null>;
   formError: string;
+  autoSaveStatus?: string;
+  isDuplicate?: boolean;
+  onPreviewMediaReady?: () => void;
   onClose: () => void;
   onSubmit: (e: FormEvent) => void;
 }
@@ -233,6 +245,9 @@ export function AddEditBottomSheet({
   fileInputRef,
   videoFileInputRef,
   formError,
+  autoSaveStatus = '',
+  isDuplicate = false,
+  onPreviewMediaReady,
   onClose,
   onSubmit,
 }: AddEditBottomSheetProps) {
@@ -384,6 +399,13 @@ export function AddEditBottomSheet({
                   <div className="flex items-center gap-2 rounded-xl border border-[#1d9bf0]/25 bg-[#1d9bf0]/10 px-3 py-2 text-[12px] text-[#7cc8fb]">
                     <Loader2 size={14} className="animate-spin shrink-0" />
                     <span>Mengambil media...</span>
+                  </div>
+                )}
+
+                {autoSaveStatus && (
+                  <div className="flex items-center gap-2 rounded-xl border border-emerald-400/30 bg-emerald-950/40 px-3 py-2 text-[11.5px] text-emerald-200 leading-snug">
+                    <CheckCircle2 size={14} className="shrink-0 text-emerald-400" />
+                    <span>{autoSaveStatus}</span>
                   </div>
                 )}
 
@@ -595,6 +617,8 @@ export function AddEditBottomSheet({
                           controls
                           autoPlay
                           playsInline
+                          onLoadedMetadata={() => onPreviewMediaReady?.()}
+                          onCanPlay={() => onPreviewMediaReady?.()}
                           className="w-full h-full max-w-full max-h-full object-contain rounded-xl"
                         />
                       ) : activeVideoPosterSrc ? (
@@ -603,8 +627,25 @@ export function AddEditBottomSheet({
                             rawUrl={activeVideoPosterSrc}
                             alt={`Pratinjau video ${activeSlideIdx + 1}`}
                             onDimensions={onMediaDimensions}
+                            onReady={
+                              !isEditing && !isDuplicate && activeVideoSrc
+                                ? undefined
+                                : onPreviewMediaReady
+                            }
                             className="w-full h-full max-w-full max-h-full object-contain rounded-xl"
                           />
+                          {!isEditing && !isDuplicate && activeVideoSrc && (
+                            <video
+                              src={activeVideoSrc}
+                              preload="metadata"
+                              muted
+                              playsInline
+                              className="hidden"
+                              aria-hidden="true"
+                              onLoadedMetadata={() => onPreviewMediaReady?.()}
+                              onCanPlay={() => onPreviewMediaReady?.()}
+                            />
+                          )}
                           {activeVideoSrc && (
                             <button
                               type="button"
@@ -622,6 +663,8 @@ export function AddEditBottomSheet({
                           controls
                           playsInline
                           preload="metadata"
+                          onLoadedMetadata={() => onPreviewMediaReady?.()}
+                          onCanPlay={() => onPreviewMediaReady?.()}
                           className="w-full h-full max-w-full max-h-full object-contain rounded-xl"
                         />
                       ) : (
@@ -635,6 +678,7 @@ export function AddEditBottomSheet({
                         rawUrl={activeMedia.url}
                         alt={`Pratinjau ${activeSlideIdx + 1}`}
                         onDimensions={onMediaDimensions}
+                        onReady={onPreviewMediaReady}
                         className="w-full h-full max-w-full max-h-full object-contain rounded-xl"
                       />
                     )}
@@ -756,4 +800,169 @@ export function AddEditBottomSheet({
     </AnimatePresence>
   );
 }
+
+interface DuplicateLinkModalProps {
+  item: SecretVaultItem | null;
+  onClose: () => void;
+  onOpenExisting: (item: SecretVaultItem) => void;
+}
+
+export function DuplicateLinkModal({
+  item,
+  onClose,
+  onOpenExisting,
+}: DuplicateLinkModalProps) {
+  const mediaList = item ? getVaultItemMedia(item) : [];
+  const primary = mediaList[0];
+  const isVideo = primary?.type === 'video';
+  const rawThumb = item
+    ? isVideo
+      ? primary?.poster ||
+        mediaList.find((m) => m.type === 'image')?.url ||
+        (item.imageUrl && !/\.(mp4|webm|mov|m4v|m3u8)(\?|$)/i.test(item.imageUrl)
+          ? item.imageUrl
+          : '')
+      : primary?.url || item.imageUrl || ''
+    : '';
+
+  const itemPlatform: SocialPlatform = item?.platform || 'website';
+  const platformLabel =
+    itemPlatform === 'x'
+      ? 'X'
+      : itemPlatform === 'instagram'
+      ? 'Instagram'
+      : itemPlatform === 'threads'
+      ? 'Threads'
+      : 'Browser';
+  const accountLabel = (item?.accountName || item?.hostname || '').trim();
+  const displayAccount =
+    accountLabel && accountLabel !== 'lokal'
+      ? (itemPlatform === 'x' || itemPlatform === 'instagram' || itemPlatform === 'threads') &&
+        !accountLabel.startsWith('@') &&
+        !accountLabel.includes(' ') &&
+        !accountLabel.includes('.')
+        ? `@${accountLabel}`
+        : accountLabel
+      : '';
+  const displayCaption = (item?.caption || item?.title || item?.note || '').trim();
+
+  return (
+    <AnimatePresence>
+      {item && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
+          onClick={onClose}
+          className="fixed inset-0 z-[200040] bg-black/65 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <motion.div
+            initial={{ scale: 0.94, y: 12, opacity: 0 }}
+            animate={{ scale: 1, y: 0, opacity: 1 }}
+            exit={{ scale: 0.95, y: 8, opacity: 0 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[440px] rounded-2xl bg-black/84 backdrop-blur-2xl border border-amber-400/25 shadow-[0_28px_80px_rgba(0,0,0,0.82)] overflow-hidden"
+          >
+            {/* Header */}
+            <div className="flex items-start justify-between gap-3 px-5 pt-4 pb-3 border-b border-white/[0.08]">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/25 text-amber-300 flex items-center justify-center shrink-0">
+                  <AlertCircle size={20} strokeWidth={2} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-[16px] font-semibold text-white leading-tight">
+                    Konten Sudah Ada
+                  </h3>
+                  <p className="text-[12.5px] text-amber-200/80 mt-1 leading-snug">
+                    Link yang sama tidak bisa ditambahkan dua kali ke Secret Lock.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Tutup pemberitahuan"
+                className="w-8 h-8 rounded-full hover:bg-white/[0.1] text-white/60 hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* Existing Content Preview */}
+            <div className="p-4">
+              <div className="flex gap-3 rounded-xl bg-white/[0.04] border border-white/[0.1] p-2.5 items-start">
+                <div className="relative w-20 aspect-[4/5] rounded-lg overflow-hidden bg-zinc-950 border border-white/[0.1] shrink-0">
+                  {rawThumb ? (
+                    <PreviewImageSlide
+                      rawUrl={rawThumb}
+                      alt={displayCaption || displayAccount || 'Konten yang sudah ada'}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-white/35">
+                      <Film size={20} />
+                    </div>
+                  )}
+                  {isVideo && (
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20">
+                      <div className="w-7 h-7 rounded-full bg-black/65 border border-white/25 flex items-center justify-center text-white">
+                        <Play size={12} fill="currentColor" className="ml-0.5" />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="min-w-0 flex-1 space-y-1.5 py-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.08] border border-white/[0.12] px-2 py-0.5 text-[10px] font-medium text-white/90">
+                      <PlatformBrandIcon platform={itemPlatform} className="w-3 h-3" />
+                      <span>{platformLabel}</span>
+                    </span>
+                    {item.category && (
+                      <span className="truncate rounded-full bg-[#1d9bf0]/15 border border-[#1d9bf0]/30 px-2 py-0.5 text-[10px] font-medium text-[#7cc8fb]">
+                        {item.category}
+                      </span>
+                    )}
+                  </div>
+
+                  {displayAccount && (
+                    <p className="text-[13px] font-semibold text-white truncate">
+                      {displayAccount}
+                    </p>
+                  )}
+
+                  <p className="text-[12px] text-zinc-400 leading-snug line-clamp-3">
+                    {displayCaption || item.sourceUrl || 'Tanpa caption'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Actions */}
+            <div className="flex items-center gap-2.5 px-4 pb-4">
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex-1 min-h-[42px] rounded-xl border border-white/[0.15] bg-white/[0.04] hover:bg-white/[0.1] text-white/90 text-[13.5px] font-medium transition-colors cursor-pointer"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenExisting(item)}
+                className="flex-1 min-h-[42px] rounded-xl bg-[#1d9bf0] hover:bg-[#1a8cd8] text-white text-[13.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-lg shadow-[#1d9bf0]/20"
+              >
+                <ExternalLink size={15} />
+                <span>Buka Konten</span>
+              </button>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
 

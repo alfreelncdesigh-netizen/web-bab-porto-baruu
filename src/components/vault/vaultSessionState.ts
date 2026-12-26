@@ -1,7 +1,7 @@
 import type { SecretVaultItem } from '../../lib/secretVault';
 import { clearSecretVaultMediaCache } from '../../lib/secretVault';
 
-export type VaultTab = 'home' | 'search' | 'trash' | 'settings';
+export type VaultTab = 'home' | 'search' | 'history' | 'trash' | 'settings';
 export type VaultMediaFilter = 'all' | 'video' | 'image';
 export type VaultPlatformRoom = 'all' | 'x' | 'instagram' | 'threads' | 'website';
 
@@ -67,7 +67,7 @@ export function resolveVaultBasePath(publicMode: boolean): string {
   const raw = window.location.pathname.replace(/\/+$/, '') || '/vault';
   const stripped = raw
     .replace(/\/item\/[^/]+$/i, '')
-    .replace(/\/(?:search|trash|settings)$/i, '')
+    .replace(/\/(?:search|history|trash|settings)$/i, '')
     .replace(/\/+$/, '');
   return stripped || '/vault';
 }
@@ -96,6 +96,9 @@ export function parseVaultRoute(publicMode: boolean): ParsedVaultRoute {
   if (/^\/search$/i.test(suffix)) {
     return { basePath, tab: 'search', itemId: null };
   }
+  if (/^\/history$/i.test(suffix)) {
+    return { basePath, tab: 'history', itemId: null };
+  }
   if (/^\/trash$/i.test(suffix)) {
     return { basePath, tab: 'trash', itemId: null };
   }
@@ -116,6 +119,7 @@ export function buildVaultRoutePath(
     return `${cleanBase}/item/${encodeURIComponent(itemId)}`;
   }
   if (tab === 'search') return `${cleanBase}/search`;
+  if (tab === 'history') return `${cleanBase}/history`;
   if (tab === 'trash') return `${cleanBase}/trash`;
   if (tab === 'settings') return `${cleanBase}/settings`;
   return cleanBase;
@@ -148,7 +152,10 @@ export function loadVaultUiState(publicMode: boolean): VaultUiSnapshot {
     if (!raw) return { ...DEFAULT_UI_STATE };
     const parsed = JSON.parse(raw) as Partial<VaultUiSnapshot>;
     const validTab: VaultTab =
-      parsed.activeTab === 'search' || parsed.activeTab === 'trash' || parsed.activeTab === 'settings'
+      parsed.activeTab === 'search' ||
+      parsed.activeTab === 'history' ||
+      parsed.activeTab === 'trash' ||
+      parsed.activeTab === 'settings'
         ? parsed.activeTab
         : 'home';
     const validRoom: VaultPlatformRoom =

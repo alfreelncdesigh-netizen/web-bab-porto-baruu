@@ -75,8 +75,9 @@ const VAULT_LOCAL_DIRTY_KEY = '__sl_v1_local_dirty';
 const VAULT_ENCRYPTED_ITEMS_MIRROR_KEY = '__sl_enc_items_v2';
 const VAULT_BACKEND_MAX_ENVELOPE_BYTES = 650_000;
 const VAULT_MEDIA_CACHE_NAME = 'secret-lock-media-v1';
-const MAX_CACHED_MEDIA_ENTRIES = 120;
-const MAX_CACHE_FILE_BYTES = 30 * 1024 * 1024; // 30 MB per media file
+const MAX_CACHED_MEDIA_ENTRIES = 180;
+const MAX_CACHE_FILE_BYTES = 60 * 1024 * 1024; // 60 MB per media file
+const MAX_LIVE_OBJECT_URLS = 60; // Keep mobile RAM low while Cache API keeps the bytes
 export const SECRET_LOCK_TOTP_ACCOUNT = 'alfreelnc.desigh@gmail.com';
 const PBKDF2_ITERATIONS = 120_000;
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -2046,10 +2047,36 @@ export async function compressUploadedImageFile(file: File): Promise<VaultMediaI
 // ---------- Dedicated Browser Media Cache (quota saver) & Direct Downloader ----------
 
 const sessionObjectUrlMap = new Map<string, string>();
+const inflightVideoCacheMap = new Map<string, Promise<string | null>>();
+
+function setBoundedSessionObjectUrl(key: string, objUrl: string): void {
+  if (sessionObjectUrlMap.has(key)) {
+    sessionObjectUrlMap.delete(key);
+  }
+  sessionObjectUrlMap.set(key, objUrl);
+  while (sessionObjectUrlMap.size > MAX_LIVE_OBJECT_URLS) {
+    const oldestKey = sessionObjectUrlMap.keys().next().value;
+    if (!oldestKey) break;
+    const oldestUrl = sessionObjectUrlMap.get(oldestKey);
+    sessionObjectUrlMap.delete(oldestKey);
+    if (oldestUrl && oldestUrl !== objUrl) {
+      try {
+        URL.revokeObjectURL(oldestUrl);
+      } catch {}
+    }
+  }
+}
 
 function getCacheFetchUrl(rawUrl: string): string {
   if (isSocialCdnProxyEligible(rawUrl)) {
     return buildSocialProxyUrl(rawUrl);
+  }
+  return rawUrl;
+}
+
+function getVideoCacheFetchUrl(rawUrl: string): string {
+  if (isSocialCdnNeedingProxy(rawUrl)) {
+    return buildSocialVideoProxyUrl(rawUrl);
   }
   return rawUrl;
 }
@@ -2153,7 +2180,7 @@ export async function getCachedMediaObjectUrl(rawUrl: string): Promise<string | 
     const blob = await hit.blob();
     if (blob.size === 0) return null;
     const objUrl = URL.createObjectURL(blob);
-    sessionObjectUrlMap.set(rawUrl, objUrl);
+    setBoundedSessionObjectUrl(rawUrl, objUrl);
     return objUrl;
   } catch {
     return null;
@@ -2167,8 +2194,116 @@ export async function cacheSingleVaultMediaUrl(rawUrl: string): Promise<string |
   const stored = await getOrStoreMediaBlob(rawUrl);
   if (!stored) return null;
   const objUrl = URL.createObjectURL(stored.blob);
-  sessionObjectUrlMap.set(rawUrl, objUrl);
+  setBoundedSessionObjectUrl(rawUrl, objUrl);
   return objUrl;
+}
+
+/**
+ * Checks browser Cache API for an already-saved video body (0 bytes of internet quota on replay).
+ */
+export async function getCachedVideoObjectUrl(rawUrl: string): Promise<string | null> {
+  if (
+    !rawUrl ||
+    !/^https?:\/\//i.test(rawUrl.trim()) ||
+    isHlsVideoUrl(rawUrl) ||
+    isLocalVideoRefUrl(rawUrl) ||
+    isSafeRasterDataUrl(rawUrl)
+  ) {
+    return null;
+  }
+  const mapKey = `video:${rawUrl}`;
+  const existing = sessionObjectUrlMap.get(mapKey);
+  if (existing) return existing;
+
+  if (typeof window === 'undefined' || !('caches' in window)) return null;
+  try {
+    const cache = await window.caches.open(VAULT_MEDIA_CACHE_NAME);
+    const cacheKeyUrl = getVideoCacheFetchUrl(rawUrl);
+    const hit = await cache.match(cacheKeyUrl);
+    if (!hit || !hit.ok) return null;
+    const blob = await hit.blob();
+    if (blob.size === 0) return null;
+    const objUrl = URL.createObjectURL(blob);
+    setBoundedSessionObjectUrl(mapKey, objUrl);
+    return objUrl;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Downloads & saves an opened MP4 video into the browser Cache API so replaying it
+ * uses 0 bytes of mobile/internet quota. Skips HLS playlists and oversized files (>60 MB).
+ */
+export async function cacheSingleVaultVideoUrl(rawUrl: string): Promise<string | null> {
+  if (
+    !rawUrl ||
+    !/^https?:\/\//i.test(rawUrl.trim()) ||
+    isHlsVideoUrl(rawUrl) ||
+    isLocalVideoRefUrl(rawUrl) ||
+    isSafeRasterDataUrl(rawUrl)
+  ) {
+    return null;
+  }
+  const mapKey = `video:${rawUrl}`;
+  const existing = sessionObjectUrlMap.get(mapKey);
+  if (existing) return existing;
+  if (inflightVideoCacheMap.has(rawUrl)) {
+    return inflightVideoCacheMap.get(rawUrl)!;
+  }
+
+  const work = (async (): Promise<string | null> => {
+    if (typeof window === 'undefined' || !('caches' in window)) return null;
+    try {
+      const cache = await window.caches.open(VAULT_MEDIA_CACHE_NAME);
+      const cacheKeyUrl = getVideoCacheFetchUrl(rawUrl);
+      const cached = await cache.match(cacheKeyUrl);
+      if (cached && cached.ok) {
+        const blob = await cached.blob();
+        if (blob.size > 0) {
+          const objUrl = URL.createObjectURL(blob);
+          setBoundedSessionObjectUrl(mapKey, objUrl);
+          return objUrl;
+        }
+      }
+
+      const resp = await fetch(cacheKeyUrl, {
+        method: 'GET',
+        credentials: 'same-origin',
+      });
+      if (!resp.ok) return null;
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      if (
+        contentType.includes('text/html') ||
+        contentType.includes('application/json') ||
+        contentType.includes('mpegurl')
+      ) {
+        return null;
+      }
+      const contentLen = Number(resp.headers.get('content-length') || 0);
+      if (contentLen > MAX_CACHE_FILE_BYTES) return null;
+
+      const clone = resp.clone();
+      const blob = await resp.blob();
+      if (blob.size === 0 || blob.size > MAX_CACHE_FILE_BYTES) return null;
+
+      try {
+        await cache.put(cacheKeyUrl, clone);
+        await pruneVaultCacheIfNeeded(cache);
+      } catch {}
+
+      const objUrl = URL.createObjectURL(blob);
+      setBoundedSessionObjectUrl(mapKey, objUrl);
+      return objUrl;
+    } catch {
+      return null;
+    } finally {
+      inflightVideoCacheMap.delete(rawUrl);
+    }
+  })();
+
+  inflightVideoCacheMap.set(rawUrl, work);
+  return work;
 }
 
 export async function warmSecretVaultMediaCache(

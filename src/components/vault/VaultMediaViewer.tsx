@@ -42,7 +42,10 @@ import {
   buildSocialHlsProxyUrl,
   buildSocialProxyUrl,
   buildSocialVideoProxyUrl,
+  cacheSingleVaultMediaUrl,
+  cacheSingleVaultVideoUrl,
   getCachedMediaObjectUrl,
+  getCachedVideoObjectUrl,
   getLocalVideoObjectUrl,
   getVaultItemMedia,
   isHlsVideoUrl,
@@ -56,7 +59,7 @@ import {
 } from '../../lib/secretVault';
 import { VaultFeedCard } from './VaultFeedCard';
 
-export type ViewerNavTab = 'home' | 'search' | 'trash' | 'settings';
+export type ViewerNavTab = 'home' | 'search' | 'history' | 'trash' | 'settings';
 
 interface VaultMediaViewerProps {
   item: SecretVaultItem;
@@ -246,9 +249,20 @@ function ViewerVideoSlide({
         else setFailed(true);
       });
     } else if (!isHls) {
-      setSrc(
-        isSocialCdnNeedingProxy(media.url) ? buildSocialVideoProxyUrl(media.url) : media.url
-      );
+      const streamUrl = isSocialCdnNeedingProxy(media.url)
+        ? buildSocialVideoProxyUrl(media.url)
+        : media.url;
+      setSrc('');
+      void getCachedVideoObjectUrl(media.url).then((cachedUrl) => {
+        if (!active) return;
+        if (cachedUrl) {
+          setSrc(cachedUrl);
+        } else {
+          setSrc(streamUrl);
+          // Warm browser cache in background so re-opening uses 0 internet quota
+          void cacheSingleVaultVideoUrl(media.url);
+        }
+      });
     }
 
     if (media.poster && !isSafeRasterDataUrl(media.poster)) {
@@ -794,8 +808,12 @@ function ViewerImageSlide({
     );
     if (media.url && !isSafeRasterDataUrl(media.url)) {
       void getCachedMediaObjectUrl(media.url).then((blobUrl) => {
-        if (!active || !blobUrl) return;
-        setSrc(blobUrl);
+        if (!active) return;
+        if (blobUrl) {
+          setSrc(blobUrl);
+        } else {
+          void cacheSingleVaultMediaUrl(media.url);
+        }
       });
     }
     return () => {
@@ -1628,6 +1646,7 @@ export function VaultMediaViewer({
                       [
                         { id: 'home' as const, label: 'Beranda', Icon: Home },
                         { id: 'search' as const, label: 'Cari', Icon: Search },
+                        { id: 'history' as const, label: 'History', Icon: History },
                         { id: 'trash' as const, label: 'Sampah', Icon: Trash2 },
                         { id: 'settings' as const, label: 'Pengaturan', Icon: Settings },
                       ] as const
@@ -1787,6 +1806,7 @@ export function VaultMediaViewer({
                       [
                         { id: 'home' as const, label: 'Beranda', Icon: Home },
                         { id: 'search' as const, label: 'Cari', Icon: Search },
+                        { id: 'history' as const, label: 'History', Icon: History },
                         { id: 'trash' as const, label: 'Sampah', Icon: Trash2 },
                         { id: 'settings' as const, label: 'Pengaturan', Icon: Settings },
                       ] as const

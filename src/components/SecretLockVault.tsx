@@ -124,7 +124,17 @@ import {
 } from './vault/vaultSessionState';
 import { PlatformBrandIcon, VaultFeedCard, VaultFeedSkeleton } from './vault/VaultFeedCard';
 import { VaultMediaViewer } from './vault/VaultMediaViewer';
-import { AddEditBottomSheet, DeleteConfirmSheet } from './vault/VaultSheets';
+import { AddEditBottomSheet, DeleteConfirmSheet, DuplicateLinkModal } from './vault/VaultSheets';
+import {
+  clearVaultViewHistory,
+  findDuplicateVaultItem,
+  getRankedHistoryItems,
+  loadVaultViewHistory,
+  normalizeCanonicalVaultUrl,
+  recordVaultItemView,
+  shouldAutoSaveLoadedMedia,
+  type VaultViewHistoryMap,
+} from './vault/vaultViewHistory';
 import {
   ChangePasswordModal,
   ImportBackupModal,
@@ -329,6 +339,12 @@ export default function SecretLockVault({
   const [categoryInput, setCategoryInput] = useState<string>(initialUi.draftCategory || '');
   const [noteInput, setNoteInput] = useState<string>('');
   const [formError, setFormError] = useState<string>('');
+  const [viewHistory, setViewHistory] = useState<VaultViewHistoryMap>(() =>
+    loadVaultViewHistory(publicMode)
+  );
+  const [duplicateItem, setDuplicateItem] = useState<SecretVaultItem | null>(null);
+  const [previewMediaReady, setPreviewMediaReady] = useState<boolean>(false);
+  const [autoSaveStatus, setAutoSaveStatus] = useState<string>('');
 
   // Refs
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -339,6 +355,7 @@ export default function SecretLockVault({
   const itemsRef = useRef<SecretVaultItem[]>(items);
   itemsRef.current = items;
   const lastExtractedUrlRef = useRef<string>('');
+  const lastAutoSavedKeyRef = useRef<string>('');
   const extractAbortRef = useRef<AbortController | null>(null);
   const extractDebounceRef = useRef<number | null>(null);
   const extractCacheRef = useRef<Map<string, Awaited<ReturnType<typeof extractSocialPostMedia>>>>(new Map());
@@ -1239,6 +1256,22 @@ export default function SecretLockVault({
 
       if (!force && lastExtractedUrlRef.current === safeUrl) return;
 
+      // Immediate duplicate check before hitting network extractors
+      if (!editingItem) {
+        const directDup = findDuplicateVaultItem(itemsRef.current, safeUrl);
+        if (directDup) {
+          lastExtractedUrlRef.current = safeUrl;
+          extractAbortRef.current?.abort();
+          setIsExtracting(false);
+          setPreviewMediaReady(false);
+          setAutoSaveStatus('');
+          setExtractedMedia([]);
+          setExtractError('');
+          setDuplicateItem(directDup);
+          return;
+        }
+      }
+
       const applyExtractResult = (result: Awaited<ReturnType<typeof extractSocialPostMedia>>) => {
         const parsed = parseSocialSourceUrl(result.sourceUrl || safeUrl);
         setResolvedPlatform(result.platform || parsed?.platform || null);
@@ -1248,11 +1281,31 @@ export default function SecretLockVault({
         }
         if (result.sourceUrl) setResolvedSourceUrl(result.sourceUrl);
         if (result.ok && result.media.length > 0) {
+          // Post-extract duplicate check (catches redirected URLs & shared media CDNs)
+          if (!editingItem) {
+            const mediaDup = findDuplicateVaultItem(
+              itemsRef.current,
+              result.sourceUrl || safeUrl,
+              result.media.map((m) => m.url)
+            );
+            if (mediaDup) {
+              setPreviewMediaReady(false);
+              setAutoSaveStatus('');
+              setExtractedMedia([]);
+              setExtractError('');
+              setDuplicateItem(mediaDup);
+              return;
+            }
+          }
+          setPreviewMediaReady(false);
+          setAutoSaveStatus('');
           setExtractedMedia(result.media);
           setExtractedComments(Array.isArray(result.comments) ? result.comments : []);
           setExtractError('');
         } else {
           setExtractedMedia([]);
+          setPreviewMediaReady(false);
+          setAutoSaveStatus('');
           setExtractError(result.error || 'Media tidak ditemukan. Gunakan unggah manual di bawah.');
           setShowManualOptions(true);
         }
@@ -1316,10 +1369,27 @@ export default function SecretLockVault({
     };
   }, [isAddOpen, primaryUrlInput, runExtractUrl]);
 
+  const handlePrimaryUrlChange = useCallback((nextVal: string) => {
+    setPrimaryUrlInput(nextVal);
+    setPreviewMediaReady(false);
+    setAutoSaveStatus('');
+    lastAutoSavedKeyRef.current = '';
+  }, []);
+
   const handlePrimaryUrlPaste = (e: ClipboardEvent<HTMLInputElement>) => {
     const pasted = e.clipboardData?.getData('text')?.trim();
     if (pasted && /^https?:\/\//i.test(pasted)) {
       if (extractDebounceRef.current) window.clearTimeout(extractDebounceRef.current);
+      setPreviewMediaReady(false);
+      setAutoSaveStatus('');
+      lastAutoSavedKeyRef.current = '';
+      if (!editingItem) {
+        const dup = findDuplicateVaultItem(itemsRef.current, pasted);
+        if (dup) {
+          setDuplicateItem(dup);
+          return;
+        }
+      }
       void runExtractUrl(pasted, true);
     }
   };
@@ -1333,6 +1403,16 @@ export default function SecretLockVault({
       }
       if (extractDebounceRef.current) window.clearTimeout(extractDebounceRef.current);
       setPrimaryUrlInput(text);
+      setPreviewMediaReady(false);
+      setAutoSaveStatus('');
+      lastAutoSavedKeyRef.current = '';
+      if (!editingItem) {
+        const dup = findDuplicateVaultItem(itemsRef.current, text);
+        if (dup) {
+          setDuplicateItem(dup);
+          return;
+        }
+      }
       void runExtractUrl(text, true);
     } catch {
       showToast('Izin clipboard ditolak — tempel manual', 'warn');
@@ -1342,6 +1422,10 @@ export default function SecretLockVault({
   const handlePreviewMediaDimensions = useCallback((url: string, width: number, height: number) => {
     if (!url || width <= 0 || height <= 0) return;
     previewDimensionsRef.current.set(url, { width, height });
+  }, []);
+
+  const handlePreviewMediaReady = useCallback(() => {
+    setPreviewMediaReady(true);
   }, []);
 
   const handleManualFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -1395,7 +1479,11 @@ export default function SecretLockVault({
     if (!canModify) return;
     extractAbortRef.current?.abort();
     lastExtractedUrlRef.current = '';
+    lastAutoSavedKeyRef.current = '';
     setEditingItem(null);
+    setDuplicateItem(null);
+    setPreviewMediaReady(false);
+    setAutoSaveStatus('');
     setManualImageUrlsInput('');
     setShowManualOptions(false);
     setExtractedMedia([]);
@@ -1427,7 +1515,11 @@ export default function SecretLockVault({
       (m) => !isSafeRasterDataUrl(m.url) && !isLocalVideoRefUrl(m.url)
     );
     lastExtractedUrlRef.current = sanitizeExternalUrl(item.sourceUrl) || '';
+    lastAutoSavedKeyRef.current = '';
     setEditingItem(item);
+    setDuplicateItem(null);
+    setPreviewMediaReady(false);
+    setAutoSaveStatus('');
     setPrimaryUrlInput(item.sourceUrl || '');
     setManualImageUrlsInput('');
     setShowManualOptions(uploadedExisting.length > 0);
@@ -1448,8 +1540,7 @@ export default function SecretLockVault({
     setIsAddOpen(true);
   };
 
-  const handleSaveItem = async (e: FormEvent) => {
-    e.preventDefault();
+  const saveCurrentVaultItem = async () => {
     if (!canModify) return;
     setFormError('');
 
@@ -1497,6 +1588,21 @@ export default function SecretLockVault({
       setFormError(msg);
       showToast(msg, 'err');
       return;
+    }
+
+    // Final duplicate guard before writing to Firestore
+    if (!editingItem) {
+      const saveDup = findDuplicateVaultItem(
+        itemsRef.current,
+        safeSource,
+        finalMedia.map((m) => m.url)
+      );
+      if (saveDup) {
+        setAutoSaveStatus('');
+        setPreviewMediaReady(false);
+        setDuplicateItem(saveDup);
+        return;
+      }
     }
 
     if (isSavingItemRef.current) return;
@@ -1623,6 +1729,68 @@ export default function SecretLockVault({
       isSavingItemRef.current = false;
     }
   };
+
+  const handleSaveItem = async (e: FormEvent) => {
+    e.preventDefault();
+    await saveCurrentVaultItem();
+  };
+
+  // Auto-add newly pasted link once its media has finished loading & is playable
+  const saveCurrentVaultItemRef = useRef(saveCurrentVaultItem);
+  saveCurrentVaultItemRef.current = saveCurrentVaultItem;
+
+  useEffect(() => {
+    const candidateUrl = sanitizeExternalUrl(resolvedSourceUrl || primaryUrlInput.trim()) || '';
+    const canonicalKey =
+      normalizeCanonicalVaultUrl(candidateUrl) ||
+      normalizeCanonicalVaultUrl(previewMedia[0]?.url || '');
+
+    const readyToAutoSave = shouldAutoSaveLoadedMedia({
+      isAddOpen: isAddOpen && canModify,
+      isEditing: Boolean(editingItem),
+      isExtracting,
+      hasDuplicate: Boolean(duplicateItem),
+      previewMediaCount: previewMedia.length,
+      mediaReady: previewMediaReady,
+      canonicalKey,
+      lastAutoSavedKey: lastAutoSavedKeyRef.current,
+      isSaving: isSavingItemRef.current,
+    });
+
+    if (!readyToAutoSave) return;
+
+    setAutoSaveStatus('Media siap — menambahkan otomatis...');
+    const timer = window.setTimeout(() => {
+      const dupCheck = findDuplicateVaultItem(
+        itemsRef.current,
+        candidateUrl,
+        previewMedia.map((m) => m.url)
+      );
+      if (dupCheck) {
+        setAutoSaveStatus('');
+        setPreviewMediaReady(false);
+        setDuplicateItem(dupCheck);
+        return;
+      }
+      lastAutoSavedKeyRef.current = canonicalKey;
+      setAutoSaveStatus('');
+      void saveCurrentVaultItemRef.current();
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    isAddOpen,
+    canModify,
+    editingItem,
+    isExtracting,
+    duplicateItem,
+    previewMedia,
+    previewMediaReady,
+    resolvedSourceUrl,
+    primaryUrlInput,
+  ]);
 
   const handleConfirmDeleteItem = async () => {
     if (!deleteTarget || !canModify || isDeleting) return;
@@ -1968,9 +2136,26 @@ export default function SecretLockVault({
   );
   const hasMoreItems = filteredItems.length > visibleCount;
 
+  // Story (top 4 most clicked) & full History list
+  const storyItems = useMemo(
+    () => getRankedHistoryItems(items, viewHistory, 4),
+    [items, viewHistory]
+  );
+  const allHistoryItems = useMemo(
+    () => getRankedHistoryItems(items, viewHistory),
+    [items, viewHistory]
+  );
+
   // Infinite scroll sentinel (+20 per page)
   useEffect(() => {
-    if (!hasMoreItems || activeTab === 'settings' || activeTab === 'trash') return;
+    if (
+      !hasMoreItems ||
+      activeTab === 'settings' ||
+      activeTab === 'trash' ||
+      activeTab === 'history'
+    ) {
+      return;
+    }
     const node = sentinelRef.current;
     if (!node || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
@@ -1985,10 +2170,20 @@ export default function SecretLockVault({
     return () => observer.disconnect();
   }, [hasMoreItems, activeTab, pagedItems.length]);
 
-  const handleOpenCard = useCallback((item: SecretVaultItem, slideIndex: number) => {
-    setActiveSlideIndex(slideIndex);
-    setActiveItem(item);
-  }, []);
+  const handleOpenCard = useCallback(
+    (item: SecretVaultItem, slideIndex: number) => {
+      setActiveSlideIndex(slideIndex);
+      setActiveItem(item);
+      setViewHistory(recordVaultItemView(publicMode, item.id));
+    },
+    [publicMode]
+  );
+
+  const handleClearViewHistory = useCallback(() => {
+    clearVaultViewHistory(publicMode);
+    setViewHistory({});
+    showToast('Riwayat tontonan dibersihkan.', 'ok');
+  }, [publicMode, showToast]);
 
   const handleScroll = () => {
     const el = scrollContainerRef.current;
@@ -2406,7 +2601,7 @@ export default function SecretLockVault({
           open={isAddOpen && canModify}
           isEditing={Boolean(editingItem)}
           primaryUrlInput={primaryUrlInput}
-          onPrimaryUrlChange={setPrimaryUrlInput}
+          onPrimaryUrlChange={handlePrimaryUrlChange}
           onPrimaryUrlPaste={handlePrimaryUrlPaste}
           onPasteFromClipboard={() => void handleClipboardPasteIntoForm()}
           onExtractNow={() => void runExtractUrl(primaryUrlInput.trim(), true)}
@@ -2435,11 +2630,28 @@ export default function SecretLockVault({
           fileInputRef={fileInputRef}
           videoFileInputRef={videoFileInputRef}
           formError={formError}
+          autoSaveStatus={autoSaveStatus}
+          isDuplicate={Boolean(duplicateItem)}
+          onPreviewMediaReady={handlePreviewMediaReady}
           onClose={() => {
             setIsAddOpen(false);
             setEditingItem(null);
+            setAutoSaveStatus('');
+            setPreviewMediaReady(false);
           }}
           onSubmit={(e) => void handleSaveItem(e)}
+        />
+
+        <DuplicateLinkModal
+          item={duplicateItem}
+          onClose={() => setDuplicateItem(null)}
+          onOpenExisting={(existing) => {
+            setDuplicateItem(null);
+            setIsAddOpen(false);
+            setAutoSaveStatus('');
+            setPreviewMediaReady(false);
+            handleOpenCard(existing, 0);
+          }}
         />
 
         <DeleteConfirmSheet
@@ -2962,6 +3174,67 @@ export default function SecretLockVault({
                 </div>
               ) : (
                 <>
+                  {/* Story Section (Top 4 most clicked/watched items on Beranda) */}
+                  {activeTab === 'home' &&
+                    storyItems.length > 0 &&
+                    !searchTerm.trim() &&
+                    categoryFilter === 'all' &&
+                    (publicMode || platformRoom === 'all') && (
+                      <section
+                        aria-label="Story - paling sering dibuka"
+                        className="mb-6 pb-5 border-b border-zinc-200/70 dark:border-white/[0.08]"
+                      >
+                        <div className="flex items-center justify-between gap-3 mb-3">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <div className="w-7 h-7 rounded-lg bg-[#1d9bf0]/12 border border-[#1d9bf0]/25 text-[#1d9bf0] flex items-center justify-center shrink-0">
+                              <History size={15} />
+                            </div>
+                            <div className="min-w-0">
+                              <h2 className="text-[14px] font-bold text-zinc-950 dark:text-white leading-tight truncate">
+                                Story
+                              </h2>
+                              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-tight truncate">
+                                Paling sering dibuka
+                              </p>
+                            </div>
+                          </div>
+                          {!publicMode && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('history')}
+                              className="shrink-0 text-[11.5px] font-semibold text-[#1d9bf0] hover:underline cursor-pointer"
+                            >
+                              Lihat semua ({allHistoryItems.length})
+                            </button>
+                          )}
+                        </div>
+                        <div
+                          className={
+                            publicMode
+                              ? 'grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5'
+                              : 'columns-2 sm:columns-3 lg:columns-4 gap-2.5 sm:gap-3'
+                          }
+                        >
+                          {storyItems.map(({ item: sItem, count }) => (
+                            <VaultFeedCard
+                              key={`story_${sItem.id}`}
+                              item={sItem}
+                              embeddedMode
+                              preserveOriginalRatio={!publicMode}
+                              size={!publicMode ? 'small' : 'default'}
+                              platformTheme={publicMode ? 'all' : platformRoom}
+                              showPlatformBadge={!publicMode}
+                              viewCount={count}
+                              onOpen={handleOpenCard}
+                              onCategoryClick={(cat) =>
+                                setCategoryFilter((prev) => (prev === cat ? 'all' : cat))
+                              }
+                            />
+                          ))}
+                        </div>
+                      </section>
+                    )}
+
                   <div
                     className={
                       publicMode
@@ -3004,6 +3277,71 @@ export default function SecretLockVault({
                 </>
               )}
             </>
+          )}
+
+          {/* TAB: HISTORY (Semua konten yang pernah diklik/dibuka) */}
+          {activeTab === 'history' && (
+            <div className="space-y-4 mt-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-zinc-950 dark:text-white flex items-center gap-2">
+                    <History size={18} className="text-[#1d9bf0]" />
+                    <span>History</span>
+                  </h2>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    Semua konten yang pernah kamu buka, diurutkan dari yang paling sering ditonton.
+                  </p>
+                </div>
+                {allHistoryItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearViewHistory}
+                    className="shrink-0 min-h-[36px] px-3 rounded-xl border border-zinc-200/80 dark:border-white/[0.14] hover:border-rose-500/40 hover:bg-rose-500/10 text-zinc-600 dark:text-zinc-300 hover:text-rose-500 dark:hover:text-rose-300 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Trash2 size={13} />
+                    <span>Hapus Riwayat</span>
+                  </button>
+                )}
+              </div>
+
+              {allHistoryItems.length === 0 ? (
+                <div className="rounded-2xl border border-zinc-200/70 dark:border-zinc-800/70 bg-zinc-50/70 dark:bg-[#111113] py-16 text-center space-y-2">
+                  <History size={24} className="mx-auto text-zinc-400" />
+                  <p className="text-sm font-medium text-zinc-900 dark:text-white">
+                    Belum ada riwayat tontonan
+                  </p>
+                  <p className="text-xs text-zinc-500">
+                    Konten yang kamu buka akan otomatis tercatat di sini.
+                  </p>
+                </div>
+              ) : (
+                <div
+                  className={
+                    publicMode
+                      ? 'grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5'
+                      : 'columns-2 sm:columns-3 lg:columns-4 gap-2.5 sm:gap-3'
+                  }
+                >
+                  {allHistoryItems.map(({ item: hItem, count }) => (
+                    <VaultFeedCard
+                      key={`history_${hItem.id}`}
+                      item={hItem}
+                      embeddedMode
+                      preserveOriginalRatio={!publicMode}
+                      size={!publicMode ? 'small' : 'default'}
+                      platformTheme={publicMode ? 'all' : 'all'}
+                      showPlatformBadge={!publicMode}
+                      viewCount={count}
+                      onOpen={handleOpenCard}
+                      onCategoryClick={(cat) => {
+                        setCategoryFilter(cat);
+                        setActiveTab('home');
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
           )}
 
           {/* TAB 3: TEMPAT SAMPAH (SOFT DELETE) */}
@@ -3292,6 +3630,7 @@ export default function SecretLockVault({
                 [
                   { id: 'home' as const, label: 'Beranda', Icon: Home },
                   { id: 'search' as const, label: 'Cari', Icon: Search },
+                  { id: 'history' as const, label: 'History', Icon: History },
                   { id: 'trash' as const, label: 'Sampah', Icon: Trash2 },
                   { id: 'settings' as const, label: 'Pengaturan', Icon: Settings },
                 ] as const
@@ -3370,6 +3709,7 @@ export default function SecretLockVault({
             [
               { id: 'home' as const, label: 'Beranda', Icon: Home },
               { id: 'search' as const, label: 'Cari', Icon: Search },
+              { id: 'history' as const, label: 'History', Icon: History },
               { id: 'trash' as const, label: 'Sampah', Icon: Trash2 },
               { id: 'settings' as const, label: 'Atur', Icon: Settings },
             ] as const
@@ -3500,7 +3840,7 @@ export default function SecretLockVault({
         isEditing={Boolean(editingItem)}
         floatingOverViewer={Boolean(activeItem && !editingItem)}
         primaryUrlInput={primaryUrlInput}
-        onPrimaryUrlChange={setPrimaryUrlInput}
+        onPrimaryUrlChange={handlePrimaryUrlChange}
         onPrimaryUrlPaste={handlePrimaryUrlPaste}
         onPasteFromClipboard={() => void handleClipboardPasteIntoForm()}
         onExtractNow={() => void runExtractUrl(primaryUrlInput.trim(), true)}
@@ -3529,11 +3869,29 @@ export default function SecretLockVault({
         fileInputRef={fileInputRef}
         videoFileInputRef={videoFileInputRef}
         formError={formError}
+        autoSaveStatus={autoSaveStatus}
+        isDuplicate={Boolean(duplicateItem)}
+        onPreviewMediaReady={handlePreviewMediaReady}
         onClose={() => {
           setIsAddOpen(false);
           setEditingItem(null);
+          setAutoSaveStatus('');
+          setPreviewMediaReady(false);
         }}
         onSubmit={(e) => void handleSaveItem(e)}
+      />
+
+      {/* Duplicate Link Alert Shape */}
+      <DuplicateLinkModal
+        item={duplicateItem}
+        onClose={() => setDuplicateItem(null)}
+        onOpenExisting={(existing) => {
+          setDuplicateItem(null);
+          setIsAddOpen(false);
+          setAutoSaveStatus('');
+          setPreviewMediaReady(false);
+          handleOpenCard(existing, 0);
+        }}
       />
 
       {/* Delete Single Item Confirmation Bottom Sheet (Soft Delete) */}

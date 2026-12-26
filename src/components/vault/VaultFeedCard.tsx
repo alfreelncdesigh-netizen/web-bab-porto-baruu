@@ -58,6 +58,7 @@ interface VaultFeedCardProps {
   size?: 'default' | 'small' | 'xs';
   platformTheme?: 'all' | SocialPlatform;
   showPlatformBadge?: boolean;
+  viewCount?: number;
 }
 
 function getCardImageSrc(rawUrl?: string): { src: string; proxied: boolean } {
@@ -124,6 +125,7 @@ export const VaultFeedCard = memo(function VaultFeedCard({
   size,
   platformTheme = 'all',
   showPlatformBadge = false,
+  viewCount,
 }: VaultFeedCardProps) {
   const mediaList = getVaultItemMedia(item);
   const primary = mediaList[0];
@@ -412,6 +414,18 @@ export const VaultFeedCard = memo(function VaultFeedCard({
           >
             <Layers className="w-2.5 h-2.5" strokeWidth={2} />
             <span>{mediaList.length}</span>
+          </div>
+        )}
+
+        {/* Subtle view count pill for Story & History */}
+        {typeof viewCount === 'number' && viewCount > 0 && (
+          <div
+            className={`pointer-events-none absolute bottom-1.5 left-1.5 inline-flex items-center rounded-full bg-black/65 backdrop-blur-md border border-white/[0.18] font-semibold text-white/95 tabular-nums ${
+              resolvedSize === 'xs' ? 'px-1.5 py-0.5 text-[8.5px]' : 'px-2 py-0.5 text-[9.5px]'
+            }`}
+            title={`Dibuka ${viewCount} kali`}
+          >
+            ×{viewCount}
           </div>
         )}
       </button>
