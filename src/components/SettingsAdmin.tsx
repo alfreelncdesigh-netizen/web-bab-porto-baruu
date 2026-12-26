@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { SiteSettings, defaultSettings, HeroBanner } from '../types/site';
-import { getStoredSettings, saveStoredSettings, fetchSettingsFromBlob } from '../lib/contentStorage';
+import { getStoredSettings, saveStoredSettings, patchSiteSettings, fetchSettingsFromBlob } from '../lib/contentStorage';
+import { hasExplicitAdminSession } from '../lib/sessionPersistence';
 import { compressAndUpload, ensurePersistedAssetUrl, uploadImageToStorage } from '../lib/storageUploader';
 import { renderPdfFirstPageToImage } from '../lib/pdfHelper';
 import { Loader2, Check, Upload, Plus, Trash2, ArrowUp, ArrowDown, Eye, EyeOff, Tag, Image as ImageIcon, Download, AlertCircle, X } from 'lucide-react';
@@ -157,12 +158,7 @@ export default function SettingsAdmin() {
  };
 
  const hasActiveAdminSession = (): boolean => {
-   if (typeof window === 'undefined') return false;
-   try {
-     return Boolean(sessionStorage.getItem('admin_auth_user'));
-   } catch {
-     return false;
-   }
+   return hasExplicitAdminSession();
  };
 
  const clearCropSource = () => {
@@ -308,15 +304,9 @@ export default function SettingsAdmin() {
        throw new Error('Gagal memperoleh URL Cloudinary yang valid untuk Banner Beranda.');
      }
 
-     const latest = getStoredSettings();
-     const updated: SiteSettings = {
-       ...latest,
+     const persisted = await patchSiteSettings({
        heroBackgroundBanner: uploadedUrl,
-       collaboration: latest.collaboration ?? settings.collaboration,
-       savedAt: Date.now(),
-     };
-     await saveStoredSettings(updated);
-     const persisted = getStoredSettings();
+     });
      setSettings(persisted);
      markSaved(persisted);
      showToast(successMessage);
@@ -408,15 +398,9 @@ export default function SettingsAdmin() {
 
    setDeletingHeroBanner(true);
    try {
-     const latest = getStoredSettings();
-     const updated: SiteSettings = {
-       ...latest,
-       collaboration: latest.collaboration ?? settings.collaboration,
+     const persisted = await patchSiteSettings({
        heroBackgroundBanner: '',
-       savedAt: Date.now(),
-     };
-     await saveStoredSettings(updated);
-     const persisted = getStoredSettings();
+     });
      setSettings(persisted);
      markSaved(persisted);
      clearCropSource();

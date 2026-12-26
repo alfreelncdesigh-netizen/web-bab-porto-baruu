@@ -1074,6 +1074,61 @@ export async function saveStoredSettings(
   return nextSave;
 }
 
+/**
+ * Mengirim hanya field tertentu ke PUT /api/site-settings agar pembaruan parsial
+ * (mis. Banner Beranda vs Logo Kolaborator) tidak pernah saling menimpa dengan state lama.
+ */
+export async function patchSiteSettings(patch: Partial<SiteSettings>): Promise<SiteSettings> {
+  const runPatch = async (): Promise<SiteSettings> => {
+    const cleanPatch: Record<string, any> = { ...patch, savedAt: Date.now() };
+    delete cleanPatch.cvRole;
+    delete cleanPatch.cvPdfFile;
+    delete cleanPatch.cvSections;
+    delete cleanPatch.heroImageDataUrl;
+    assertNoBase64Payload(cleanPatch, 'site-settings');
+
+    const res = await fetch('/api/site-settings', {
+      method: 'PUT',
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-token': ADMIN_AUTH_TOKEN,
+      },
+      body: JSON.stringify({ settings: cleanPatch }),
+    });
+    const payload = await parseApiJson<{ settings?: Partial<SiteSettings> }>(
+      res,
+      'Gagal menyimpan pembaruan pengaturan situs'
+    );
+    const serverSettings = (payload?.settings || {}) as Partial<SiteSettings>;
+    const merged: SiteSettings = {
+      ...memorySettings,
+      ...serverSettings,
+      collaboration: {
+        ...(memorySettings.collaboration || defaultSettings.collaboration),
+        ...(serverSettings.collaboration || {}),
+      },
+      savedAt: Date.now(),
+    };
+    setContentBlobError('settings', null);
+    hasHydratedSettings = true;
+    const updated = setLocalSettings(merged);
+    notifySettingsCallbacks(updated);
+    return updated;
+  };
+
+  let result!: SiteSettings;
+  const nextSave = settingsSaveQueue
+    .catch(() => true)
+    .then(async () => {
+      result = await runPatch();
+      return true;
+    });
+  settingsSaveQueue = nextSave;
+  await nextSave;
+  return result;
+}
+
 // 2. PROJECTS (In-memory cache hydrated from Vercel Blob data/portfolio.json)
 export function getStoredProjects(): Project[] {
   return memoryProjects;

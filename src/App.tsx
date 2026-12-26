@@ -1,5 +1,10 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import {
+  getSavedViewScrollY,
+  hasExplicitAdminSession,
+  saveViewScrollY,
+} from './lib/sessionPersistence';
 import Header from './components/Header';
 import Hero from './components/Hero';
 import About from './components/About';
@@ -402,19 +407,69 @@ const isSecretLockLocation = (): boolean => {
   return (window as any).__SECRET_LOCK_VIEW__ === true;
 };
 
+const HASH_RESUME_VIEWS = new Set([
+  'about',
+  'portfolio',
+  'video',
+  'store',
+  'contact',
+  'blog',
+  'insight',
+  'admin',
+  'cv',
+  'stats',
+  'experience',
+  'pantone',
+  'pinterest',
+  'cosmos',
+  'fonts',
+  'creative-hub',
+  'privacy-policy',
+  'setup-otp',
+]);
+
+const getInitialHashView = (): string | null => {
+  if (typeof window === 'undefined') return null;
+  const rawHash = window.location.hash.replace('#', '').trim().toLowerCase();
+  if (HASH_RESUME_VIEWS.has(rawHash)) return rawHash;
+  return null;
+};
+
+const shouldSkipIntroForInitialLocation = (): boolean => {
+  return (
+    isSecretLockLocation() ||
+    isSetupPasswordHashLocation() ||
+    isPrivacyPolicyLocation() ||
+    isSetupOtpLocation() ||
+    isUndanganLocation() ||
+    isKaryaDetailLocation() ||
+    isVideoLocation() ||
+    Boolean(getInitialHashView())
+  );
+};
+
 export default function App() {
   const [activeUndanganId, setActiveUndanganId] = useState<string | null>(() => extractUndanganIdFromPath());
-  const [view, setView] = useState<'home' | 'about' | 'portfolio' | 'undangan-viewer' | 'video' | 'secret-lock' | 'store' | 'contact' | 'blog' | 'insight' | 'admin' | 'cv' | 'stats' | 'experience' | 'pantone' | 'pinterest' | 'cosmos' | 'fonts' | 'creative-hub' | 'privacy-policy' | 'setup-otp' | 'setup-password-hash'>(() =>
-    isSecretLockLocation() ? 'secret-lock' : isSetupPasswordHashLocation() ? 'setup-password-hash' : isSetupOtpLocation() ? 'setup-otp' : isPrivacyPolicyLocation() ? 'privacy-policy' : isUndanganLocation() ? 'undangan-viewer' : isKaryaDetailLocation() ? 'portfolio' : isVideoLocation() ? 'video' : 'home'
-  );
-  const [isAppLoading, setIsAppLoading] = useState<boolean>(() => !isSecretLockLocation() && !isSetupPasswordHashLocation() && !isPrivacyPolicyLocation() && !isSetupOtpLocation() && !isUndanganLocation() && !isKaryaDetailLocation() && !isVideoLocation());
-  const [showIntro, setShowIntro] = useState<boolean>(() => !isSecretLockLocation() && !isSetupPasswordHashLocation() && !isPrivacyPolicyLocation() && !isSetupOtpLocation() && !isUndanganLocation() && !isKaryaDetailLocation() && !isVideoLocation());
-  const [introThreeSecondsElapsed, setIntroThreeSecondsElapsed] = useState<boolean>(() => isSecretLockLocation() || isSetupPasswordHashLocation() || isPrivacyPolicyLocation() || isSetupOtpLocation() || isUndanganLocation() || isKaryaDetailLocation() || isVideoLocation());
+  const [view, setView] = useState<'home' | 'about' | 'portfolio' | 'undangan-viewer' | 'video' | 'secret-lock' | 'store' | 'contact' | 'blog' | 'insight' | 'admin' | 'cv' | 'stats' | 'experience' | 'pantone' | 'pinterest' | 'cosmos' | 'fonts' | 'creative-hub' | 'privacy-policy' | 'setup-otp' | 'setup-password-hash'>(() => {
+    if (isSecretLockLocation()) return 'secret-lock';
+    if (isSetupPasswordHashLocation()) return 'setup-password-hash';
+    if (isSetupOtpLocation()) return 'setup-otp';
+    if (isPrivacyPolicyLocation()) return 'privacy-policy';
+    if (isUndanganLocation()) return 'undangan-viewer';
+    if (isKaryaDetailLocation()) return 'portfolio';
+    if (isVideoLocation()) return 'video';
+    const hashView = getInitialHashView();
+    if (hashView) return hashView as any;
+    return 'home';
+  });
+  const [isAppLoading, setIsAppLoading] = useState<boolean>(() => !shouldSkipIntroForInitialLocation());
+  const [showIntro, setShowIntro] = useState<boolean>(() => !shouldSkipIntroForInitialLocation());
+  const [introThreeSecondsElapsed, setIntroThreeSecondsElapsed] = useState<boolean>(() => shouldSkipIntroForInitialLocation());
   const [awaitingCookieConsent, setAwaitingCookieConsent] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return !getStoredCookieConsent();
   });
-  const [isSecondHalfLoaded, setIsSecondHalfLoaded] = useState<boolean>(() => isKaryaDetailLocation() || isUndanganLocation());
+  const [isSecondHalfLoaded, setIsSecondHalfLoaded] = useState<boolean>(() => isKaryaDetailLocation() || isUndanganLocation() || Boolean(getInitialHashView()));
   const [settingsBlobError, setSettingsBlobError] = useState<string | null>(null);
   const [dismissedSettingsError, setDismissedSettingsError] = useState(false);
 
@@ -442,12 +497,7 @@ export default function App() {
     }
   }, []);
   const [isAdminAuth, setIsAdminAuth] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    try {
-      return Boolean(sessionStorage.getItem('admin_auth_user'));
-    } catch {
-      return false;
-    }
+    return hasExplicitAdminSession();
   });
   const sentinelRef = useRef<HTMLDivElement>(null);
   const navStackRef = useRef<string[]>([]);
@@ -456,6 +506,38 @@ export default function App() {
   useEffect(() => {
     viewRef.current = view;
   }, [view]);
+
+  // Persist scroll position for #store and other resumed views so leaving/reloading stays at same spot
+  useEffect(() => {
+    if (view === 'secret-lock' || view === 'admin') return;
+    let rafId = 0;
+    const onScroll = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        saveViewScrollY(viewRef.current, window.scrollY || 0);
+      });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [view]);
+
+  // Restore scroll position once when landing directly on #store after reload/app switch
+  useEffect(() => {
+    const initialHash = getInitialHashView();
+    if (initialHash !== 'store') return;
+    const savedY = getSavedViewScrollY('store');
+    if (savedY <= 0) return;
+    const raf = requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: savedY, behavior: 'auto' });
+      });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, []);
 
   // Restore scroll smoothly after returning to a previously visited view
   useEffect(() => {
@@ -475,11 +557,7 @@ export default function App() {
       if (e?.detail && typeof e.detail.isAuth === 'boolean') {
         setIsAdminAuth(e.detail.isAuth);
       } else {
-        try {
-          setIsAdminAuth(Boolean(sessionStorage.getItem('admin_auth_user')));
-        } catch {
-          setIsAdminAuth(false);
-        }
+        setIsAdminAuth(hasExplicitAdminSession());
       }
     };
     window.addEventListener('admin_auth_changed', handleAdminAuthChanged);

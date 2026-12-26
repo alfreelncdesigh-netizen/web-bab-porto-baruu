@@ -3,6 +3,7 @@ import { ArrowUp } from 'lucide-react';
 import BrandLogo from './BrandLogo';
 import { SHOW_CREATIVE_HUB_MENU } from './Header';
 import { APP_VERSION_TAG } from '../lib/appVersion';
+import { clearAdminSession } from '../lib/sessionPersistence';
 
 export default function Footer() {
   const { t, translateDynamic } = useLanguage();
@@ -231,10 +232,7 @@ export default function Footer() {
             <button
               type="button"
               onClick={() => {
-                try {
-                  sessionStorage.removeItem('admin_auth_user');
-                  sessionStorage.removeItem('admin_auth_token');
-                } catch {}
+                clearAdminSession();
                 window.dispatchEvent(new CustomEvent('admin_auth_changed', { detail: { isAuth: false } }));
                 window.dispatchEvent(new CustomEvent('changeView', { detail: { view: 'admin' } }));
               }}

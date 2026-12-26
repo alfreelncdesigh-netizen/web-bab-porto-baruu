@@ -118,9 +118,10 @@ import {
   saveVaultUiState,
   syncVaultHistory,
   type VaultMediaFilter,
+  type VaultPlatformRoom,
   type VaultTab,
 } from './vault/vaultSessionState';
-import { VaultFeedCard, VaultFeedSkeleton } from './vault/VaultFeedCard';
+import { PlatformBrandIcon, VaultFeedCard, VaultFeedSkeleton } from './vault/VaultFeedCard';
 import { VaultMediaViewer } from './vault/VaultMediaViewer';
 import { AddEditBottomSheet, DeleteConfirmSheet } from './vault/VaultSheets';
 import {
@@ -278,6 +279,9 @@ export default function SecretLockVault({
     if (initialRoute.tab !== 'home') return initialRoute.tab;
     return initialUi.activeTab || 'home';
   });
+  const [platformRoom, setPlatformRoom] = useState<VaultPlatformRoom>(
+    initialUi.platformRoom || 'all'
+  );
   const [categoryFilter, setCategoryFilter] = useState<string>(initialUi.categoryFilter || 'all');
   const [mediaTypeFilter, setMediaTypeFilter] = useState<VaultMediaFilter>(
     initialUi.mediaTypeFilter || 'all'
@@ -348,6 +352,22 @@ export default function SecretLockVault({
     toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 3000);
   }, []);
 
+  // Lock document body scroll & overscroll while Secret Lock is mounted to stop mobile pull-to-refresh
+  useEffect(() => {
+    if (publicMode) return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevBodyOverscroll = document.body.style.overscrollBehaviorY;
+    const prevDocOverscroll = document.documentElement.style.overscrollBehaviorY;
+    document.body.style.overflow = 'hidden';
+    document.body.style.overscrollBehaviorY = 'none';
+    document.documentElement.style.overscrollBehaviorY = 'none';
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.body.style.overscrollBehaviorY = prevBodyOverscroll;
+      document.documentElement.style.overscrollBehaviorY = prevDocOverscroll;
+    };
+  }, [publicMode]);
+
   // Keep noindex strictly on Secret Lock (never on public Video menu)
   useEffect(() => {
     if (publicMode) return;
@@ -367,6 +387,7 @@ export default function SecretLockVault({
     const currentRoute = buildVaultRoutePath(basePath, activeTab, activeItem?.id || null);
     saveVaultUiState(publicMode, {
       activeTab,
+      platformRoom,
       categoryFilter,
       mediaTypeFilter,
       searchTerm,
@@ -382,6 +403,7 @@ export default function SecretLockVault({
     stage,
     basePath,
     activeTab,
+    platformRoom,
     categoryFilter,
     mediaTypeFilter,
     searchTerm,
@@ -419,7 +441,8 @@ export default function SecretLockVault({
     return () => window.removeEventListener('popstate', onPopState);
   }, [publicMode]);
 
-  // Handle visibilitychange & pageshow (bfcache) without reloading or kicking user out
+  // Handle visibilitychange & pageshow (bfcache) without reloading or kicking user out.
+  // When leaving Secret Lock, lock straight to the OTP input column while preserving room/tab/scroll.
   useEffect(() => {
     const onPageShow = () => {
       // bfcache restore: keep current UI state intact, never call location.reload()
@@ -427,9 +450,46 @@ export default function SecretLockVault({
         void warmSecretVaultMediaCache(itemsRef.current);
       }
     };
+    const onVisibilityChange = () => {
+      if (publicMode) return;
+      if (document.hidden && stage === 'unlocked') {
+        const currentScroll = scrollContainerRef.current?.scrollTop ?? 0;
+        const lastRoute = buildVaultRoutePath(basePath, activeTab, activeItem?.id || null);
+        saveVaultUiState(false, {
+          activeTab,
+          platformRoom,
+          categoryFilter,
+          mediaTypeFilter,
+          searchTerm,
+          scrollY: currentScroll,
+          openItemId: activeItem?.id || null,
+          openSlideIndex: activeSlideIndex,
+          lastRoute,
+        });
+        restoredScrollRef.current = false;
+        setAuthError('');
+        setCodeInput('');
+        setStage('verify_2fa');
+      }
+    };
     window.addEventListener('pageshow', onPageShow);
-    return () => window.removeEventListener('pageshow', onPageShow);
-  }, [stage, publicMode]);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pageshow', onPageShow);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [
+    stage,
+    publicMode,
+    basePath,
+    activeTab,
+    platformRoom,
+    categoryFilter,
+    mediaTypeFilter,
+    searchTerm,
+    activeItem,
+    activeSlideIndex,
+  ]);
 
   // Restore scroll position once items load
   useEffect(() => {
@@ -858,7 +918,7 @@ export default function SecretLockVault({
       setCodeInput('');
       setFailedAttempts(0);
       setAuthError('');
-      setIsLoadingItems(true);
+      setIsLoadingItems(itemsRef.current.length === 0);
       setStage('unlocked');
 
       // Restore last opened vault route after successful OTP
@@ -1753,19 +1813,38 @@ export default function SecretLockVault({
     [downloadingKey, showToast]
   );
 
-  // Derived categories & filtered feed items
+  // Platform room counts (X, Instagram, Threads, Web Browser)
+  const platformCounts = useMemo(() => {
+    const counts = { all: items.length, x: 0, instagram: 0, threads: 0, website: 0 };
+    for (const it of items) {
+      const p: SocialPlatform = it.platform || 'website';
+      if (p === 'x') counts.x += 1;
+      else if (p === 'instagram') counts.instagram += 1;
+      else if (p === 'threads') counts.threads += 1;
+      else counts.website += 1;
+    }
+    return counts;
+  }, [items]);
+
+  // Derived categories & filtered feed items scoped to active platform room
   const availableCategories = useMemo(() => {
     const set = new Set<string>();
     for (const it of items) {
+      const p: SocialPlatform = it.platform || 'website';
+      if (!publicMode && platformRoom !== 'all' && p !== platformRoom) continue;
       const cat = (it.category || '').trim();
       if (cat) set.add(cat);
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [items]);
+  }, [items, publicMode, platformRoom]);
 
   const filteredItems = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return items.filter((it) => {
+      const p: SocialPlatform = it.platform || 'website';
+      if (!publicMode && platformRoom !== 'all' && p !== platformRoom) {
+        return false;
+      }
       if (categoryFilter !== 'all' && (it.category || '').trim() !== categoryFilter) {
         return false;
       }
@@ -1788,7 +1867,7 @@ export default function SecretLockVault({
       }
       return true;
     });
-  }, [items, categoryFilter, mediaTypeFilter, searchTerm]);
+  }, [items, publicMode, platformRoom, categoryFilter, mediaTypeFilter, searchTerm]);
 
   // Same-type vertical viewer queue: clicking a video scrolls ONLY videos, clicking a photo scrolls ONLY photos
   const viewerQueueMeta = useMemo(() => {
@@ -2422,13 +2501,36 @@ export default function SecretLockVault({
         <div className="flex-1 min-w-0 px-3 sm:px-5 pt-[max(0.9rem,env(safe-area-inset-top))] pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-10">
           {/* Compact Left-Aligned Header */}
           <div className="flex items-center justify-between gap-3 pb-3 border-b border-zinc-200/70 dark:border-zinc-800/70">
-            <div className="flex items-baseline gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              {!publicMode && platformRoom !== 'all' && (
+                <span
+                  className={`inline-flex items-center justify-center w-7 h-7 rounded-xl shrink-0 ${
+                    platformRoom === 'instagram'
+                      ? 'bg-gradient-to-tr from-[#f58529] via-[#dd2a7b] to-[#8134af] text-white'
+                      : platformRoom === 'x'
+                      ? 'bg-black text-white border border-white/20'
+                      : platformRoom === 'threads'
+                      ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950'
+                      : 'bg-sky-600 text-white'
+                  }`}
+                >
+                  <PlatformBrandIcon platform={platformRoom} className="w-4 h-4" />
+                </span>
+              )}
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-950 dark:text-white truncate">
-                Secret Lock
+                {publicMode || platformRoom === 'all'
+                  ? 'Secret Lock'
+                  : platformRoom === 'x'
+                  ? 'X'
+                  : platformRoom === 'instagram'
+                  ? 'Instagram'
+                  : platformRoom === 'threads'
+                  ? 'Threads'
+                  : 'Web Browser'}
               </h1>
               {items.length > 0 && (
                 <span className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
-                  · {items.length}
+                  · {publicMode || platformRoom === 'all' ? items.length : filteredItems.length}
                 </span>
               )}
             </div>
@@ -2444,6 +2546,62 @@ export default function SecretLockVault({
               </button>
             )}
           </div>
+
+          {/* Dedicated Platform Rooms Switcher (X, Instagram, Threads, Web Browser) */}
+          {!publicMode && (activeTab === 'home' || activeTab === 'search') && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pt-3 pb-1 -mx-3 px-3 sm:mx-0 sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {(
+                [
+                  { id: 'all' as const, label: 'Semua', count: platformCounts.all },
+                  { id: 'x' as const, label: 'X', count: platformCounts.x },
+                  { id: 'instagram' as const, label: 'Instagram', count: platformCounts.instagram },
+                  { id: 'threads' as const, label: 'Threads', count: platformCounts.threads },
+                  { id: 'website' as const, label: 'Browser', count: platformCounts.website },
+                ] as const
+              ).map(({ id, label, count }) => {
+                const active = platformRoom === id;
+                const activeClass =
+                  id === 'instagram'
+                    ? 'bg-gradient-to-r from-[#f58529] via-[#dd2a7b] to-[#8134af] text-white border-transparent'
+                    : id === 'x'
+                    ? 'bg-black text-white border-[#1d9bf0]/70'
+                    : id === 'threads'
+                    ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 border-transparent'
+                    : id === 'website'
+                    ? 'bg-sky-600 text-white border-transparent'
+                    : 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 border-transparent';
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setPlatformRoom(id);
+                      setCategoryFilter('all');
+                      setVisibleCount(PAGE_SIZE);
+                      scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className={`shrink-0 min-h-[38px] px-3.5 rounded-xl text-xs font-semibold border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                      active
+                        ? activeClass
+                        : 'bg-zinc-50/90 dark:bg-[#121214] text-zinc-700 dark:text-zinc-300 border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
+                    }`}
+                  >
+                    {id !== 'all' && <PlatformBrandIcon platform={id} className="w-3.5 h-3.5 shrink-0" />}
+                    <span>{label}</span>
+                    <span
+                      className={`text-[10px] tabular-nums px-1.5 py-[1px] rounded-full ${
+                        active
+                          ? 'bg-white/20 text-current'
+                          : 'bg-zinc-200/70 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
         {/* Weak-Network Auto-Retry Banner */}
         <AnimatePresence>
@@ -2746,6 +2904,10 @@ export default function SecretLockVault({
                     className={
                       publicMode
                         ? 'grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6'
+                        : platformRoom === 'threads'
+                        ? 'columns-1 sm:columns-2 lg:columns-3 gap-4'
+                        : platformRoom === 'website'
+                        ? 'columns-1 sm:columns-2 lg:columns-3 gap-3.5'
                         : 'columns-2 sm:columns-3 lg:columns-4 gap-2.5 sm:gap-3'
                     }
                   >
@@ -2756,6 +2918,8 @@ export default function SecretLockVault({
                         embeddedMode
                         preserveOriginalRatio={!publicMode}
                         size={!publicMode ? 'small' : 'default'}
+                        platformTheme={publicMode ? 'all' : platformRoom}
+                        showPlatformBadge={!publicMode && platformRoom === 'all'}
                         onOpen={handleOpenCard}
                         onCategoryClick={(cat) =>
                           setCategoryFilter((prev) => (prev === cat ? 'all' : cat))

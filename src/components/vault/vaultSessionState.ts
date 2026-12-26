@@ -3,9 +3,11 @@ import { clearSecretVaultMediaCache } from '../../lib/secretVault';
 
 export type VaultTab = 'home' | 'search' | 'trash' | 'settings';
 export type VaultMediaFilter = 'all' | 'video' | 'image';
+export type VaultPlatformRoom = 'all' | 'x' | 'instagram' | 'threads' | 'website';
 
 export interface VaultUiSnapshot {
   activeTab: VaultTab;
+  platformRoom: VaultPlatformRoom;
   categoryFilter: string;
   mediaTypeFilter: VaultMediaFilter;
   searchTerm: string;
@@ -27,6 +29,7 @@ export interface ParsedVaultRoute {
 
 const DEFAULT_UI_STATE: VaultUiSnapshot = {
   activeTab: 'home',
+  platformRoom: 'all',
   categoryFilter: 'all',
   mediaTypeFilter: 'all',
   searchTerm: '',
@@ -148,12 +151,20 @@ export function loadVaultUiState(publicMode: boolean): VaultUiSnapshot {
       parsed.activeTab === 'search' || parsed.activeTab === 'trash' || parsed.activeTab === 'settings'
         ? parsed.activeTab
         : 'home';
+    const validRoom: VaultPlatformRoom =
+      parsed.platformRoom === 'x' ||
+      parsed.platformRoom === 'instagram' ||
+      parsed.platformRoom === 'threads' ||
+      parsed.platformRoom === 'website'
+        ? parsed.platformRoom
+        : 'all';
     const validMedia: VaultMediaFilter =
       parsed.mediaTypeFilter === 'video' || parsed.mediaTypeFilter === 'image'
         ? parsed.mediaTypeFilter
         : 'all';
     return {
       activeTab: validTab,
+      platformRoom: validRoom,
       categoryFilter:
         typeof parsed.categoryFilter === 'string' && parsed.categoryFilter.trim()
           ? parsed.categoryFilter

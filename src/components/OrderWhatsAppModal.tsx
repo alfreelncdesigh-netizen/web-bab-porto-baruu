@@ -12,6 +12,9 @@ import {
   Image as ImageIcon,
   Copy,
   Check,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
 } from 'lucide-react';
 import { toPng } from 'html-to-image';
 import html2canvas from 'html2canvas';
@@ -110,6 +113,20 @@ export default function OrderWhatsAppModal({
   const [refImgFailed, setRefImgFailed] = useState(false);
   const [codeCopied, setCodeCopied] = useState(false);
 
+  // Full-screen zoomable "Selesai" popup state
+  const [showFinishPopup, setShowFinishPopup] = useState(false);
+  const [isPreparingFinish, setIsPreparingFinish] = useState(false);
+  const [zoomScale, setZoomScale] = useState(1);
+  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+  const pinchRef = useRef<{ dist: number; startScale: number } | null>(null);
+  const panRef = useRef<{ x: number; y: number; origX: number; origY: number } | null>(null);
+  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+
+  const resetFinishZoom = () => {
+    setZoomScale(1);
+    setPanOffset({ x: 0, y: 0 });
+  };
+
   useEffect(() => {
     if (isOpen) {
       setSavedFilename(null);
@@ -117,6 +134,9 @@ export default function OrderWhatsAppModal({
       setPreviewDataUrl(null);
       setRefImgFailed(false);
       setCodeCopied(false);
+      setShowFinishPopup(false);
+      setIsPreparingFinish(false);
+      resetFinishZoom();
     }
   }, [isOpen, referensiUrl]);
 
@@ -125,14 +145,21 @@ export default function OrderWhatsAppModal({
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (showFinishPopup) {
+          setShowFinishPopup(false);
+          resetFinishZoom();
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, showFinishPopup]);
 
   const resolvedRefUrl = referensiUrl ? resolveImageUrl(referensiUrl) : '';
   const isInlineRefUrl =
@@ -273,35 +300,24 @@ export default function OrderWhatsAppModal({
     return restores;
   };
 
-  const handleSaveImage = async () => {
+  const renderSummaryPngDataUrl = async (): Promise<string> => {
     const node = cardRef.current;
-    if (!node || isSavingImage) return;
-
-    setIsSavingImage(true);
-    setExportError(null);
-
-    const filename = buildOrderSummaryFilename(nama, cleanOrderCode);
+    if (!node) throw new Error('Kartu ringkasan belum siap.');
     const backgroundColor = isDark ? '#111113' : '#FFFFFF';
     let restores: Array<() => void> = [];
-
     try {
       restores = await inlineExternalImagesForExport(node);
       let dataUrl = '';
-
-      // Prioritas 1: html-to-image tanpa cacheBust agar data/blob/proxy URL tetap aman
       try {
         dataUrl = await toPng(node, {
           pixelRatio: 2,
           cacheBust: false,
           backgroundColor,
           skipAutoScale: true,
-          style: {
-            margin: '0',
-          },
+          style: { margin: '0' },
         });
       } catch (primaryErr) {
         console.warn('[OrderWhatsAppModal] toPng retry with skipFonts:', primaryErr);
-        // Prioritas 2: retry skipFonts untuk menghindari SecurityError dari stylesheet font eksternal
         try {
           dataUrl = await toPng(node, {
             pixelRatio: 2,
@@ -309,13 +325,10 @@ export default function OrderWhatsAppModal({
             skipFonts: true,
             backgroundColor,
             skipAutoScale: true,
-            style: {
-              margin: '0',
-            },
+            style: { margin: '0' },
           });
         } catch (secondErr) {
           console.warn('[OrderWhatsAppModal] toPng fallback to html2canvas:', secondErr);
-          // Prioritas 3: html2canvas
           const canvas = await html2canvas(node, {
             scale: 2,
             useCORS: true,
@@ -326,11 +339,22 @@ export default function OrderWhatsAppModal({
           dataUrl = canvas.toDataURL('image/png');
         }
       }
-
       if (!dataUrl || !dataUrl.startsWith('data:image/png')) {
         throw new Error('Hasil gambar PNG tidak valid.');
       }
+      return dataUrl;
+    } finally {
+      restores.forEach((fn) => fn());
+    }
+  };
 
+  const handleSaveImage = async () => {
+    if (!cardRef.current || isSavingImage) return;
+    setIsSavingImage(true);
+    setExportError(null);
+    const filename = buildOrderSummaryFilename(nama, cleanOrderCode);
+    try {
+      const dataUrl = previewDataUrl || (await renderSummaryPngDataUrl());
       setPreviewDataUrl(dataUrl);
       triggerDownload(dataUrl, filename);
       setSavedFilename(filename);
@@ -340,9 +364,125 @@ export default function OrderWhatsAppModal({
         'Gambar ringkasan gagal dibuat otomatis di perangkat ini. Silakan ambil tangkapan layar (screenshot) kartu di atas, lalu Anda tetap dapat langsung menekan Lanjutkan ke WhatsApp.'
       );
     } finally {
-      restores.forEach((fn) => fn());
       setIsSavingImage(false);
     }
+  };
+
+  const handleOpenFinishPopup = async () => {
+    if (isPreparingFinish) return;
+    resetFinishZoom();
+    setShowFinishPopup(true);
+    if (previewDataUrl) return;
+    setIsPreparingFinish(true);
+    try {
+      const dataUrl = await renderSummaryPngDataUrl();
+      setPreviewDataUrl(dataUrl);
+    } catch (err) {
+      console.warn('[OrderWhatsAppModal] Preview finish popup fallback:', err);
+    } finally {
+      setIsPreparingFinish(false);
+    }
+  };
+
+  const handleFinishZoomBy = (delta: number) => {
+    setZoomScale((prev) => {
+      const next = Math.max(1, Math.min(4, Number((prev + delta).toFixed(2))));
+      if (next <= 1.02) setPanOffset({ x: 0, y: 0 });
+      return next;
+    });
+  };
+
+  const getTouchDist = (t1: React.Touch, t2: React.Touch) =>
+    Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+  const handleFinishTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2) {
+      pinchRef.current = {
+        dist: getTouchDist(e.touches[0], e.touches[1]),
+        startScale: zoomScale,
+      };
+      panRef.current = null;
+      return;
+    }
+    if (e.touches.length === 1) {
+      const t = e.touches[0];
+      const now = Date.now();
+      if (lastTapRef.current && now - lastTapRef.current.time < 280) {
+        const d = Math.hypot(t.clientX - lastTapRef.current.x, t.clientY - lastTapRef.current.y);
+        if (d < 40) {
+          lastTapRef.current = null;
+          if (zoomScale > 1.05) {
+            resetFinishZoom();
+          } else {
+            setZoomScale(2.2);
+          }
+          return;
+        }
+      }
+      lastTapRef.current = { time: now, x: t.clientX, y: t.clientY };
+      if (zoomScale > 1.05) {
+        panRef.current = {
+          x: t.clientX,
+          y: t.clientY,
+          origX: panOffset.x,
+          origY: panOffset.y,
+        };
+      }
+    }
+  };
+
+  const handleFinishTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2 && pinchRef.current) {
+      const ratio = getTouchDist(e.touches[0], e.touches[1]) / Math.max(1, pinchRef.current.dist);
+      const next = Math.max(1, Math.min(4, pinchRef.current.startScale * ratio));
+      setZoomScale(next);
+      if (next <= 1.02) setPanOffset({ x: 0, y: 0 });
+      return;
+    }
+    if (e.touches.length === 1 && panRef.current && zoomScale > 1.05) {
+      const t = e.touches[0];
+      const maxPan = 420 * (zoomScale - 1);
+      setPanOffset({
+        x: Math.max(-maxPan, Math.min(maxPan, panRef.current.origX + (t.clientX - panRef.current.x))),
+        y: Math.max(-maxPan, Math.min(maxPan, panRef.current.origY + (t.clientY - panRef.current.y))),
+      });
+    }
+  };
+
+  const handleFinishTouchEnd = () => {
+    pinchRef.current = null;
+    panRef.current = null;
+  };
+
+  const handleFinishMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (zoomScale <= 1.05) return;
+    panRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      origX: panOffset.x,
+      origY: panOffset.y,
+    };
+  };
+
+  const handleFinishMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!panRef.current || zoomScale <= 1.05) return;
+    const maxPan = 420 * (zoomScale - 1);
+    setPanOffset({
+      x: Math.max(-maxPan, Math.min(maxPan, panRef.current.origX + (e.clientX - panRef.current.x))),
+      y: Math.max(-maxPan, Math.min(maxPan, panRef.current.origY + (e.clientY - panRef.current.y))),
+    });
+  };
+
+  const handleFinishWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.25 : -0.25;
+    handleFinishZoomBy(delta);
+  };
+
+  const handleConfirmEditBack = () => {
+    setShowFinishPopup(false);
+    resetFinishZoom();
+    onClose();
   };
 
   const surfaceCardBg = isDark ? '#111113' : '#FFFFFF';
@@ -741,16 +881,14 @@ export default function OrderWhatsAppModal({
                   <span>{isSavingImage ? 'Membuat Gambar...' : 'Simpan Gambar'}</span>
                 </button>
 
-                <a
-                  href={waUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => onProceedWhatsApp()}
+                <button
+                  type="button"
+                  onClick={() => void handleOpenFinishPopup()}
                   className="min-h-[48px] px-4 rounded-2xl bg-[#25D366] hover:bg-[#20bd5a] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-lg shadow-[#25D366]/20 transition-colors cursor-pointer"
                 >
                   <ExternalLink className="w-4 h-4 shrink-0" />
                   <span>Lanjutkan ke WhatsApp</span>
-                </a>
+                </button>
               </div>
 
               <button
@@ -763,6 +901,166 @@ export default function OrderWhatsAppModal({
               </button>
             </div>
           </motion.div>
+
+          {/* Full-Screen Zoomable "Selesai" Popup before entering WhatsApp */}
+          <AnimatePresence>
+            {showFinishPopup && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                className="fixed inset-0 z-[220] bg-zinc-950/96 backdrop-blur-md flex flex-col"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Selesai"
+              >
+                {/* Minimal Top Bar */}
+                <div className="shrink-0 flex items-center justify-between gap-2 px-4 sm:px-6 pt-[max(0.85rem,env(safe-area-inset-top))] pb-3 border-b border-white/10 text-white">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CheckCircle2 className="w-5 h-5 text-[#25D366] shrink-0" />
+                    <h2 className="text-base sm:text-lg font-bold tracking-tight truncate">
+                      Selesai
+                    </h2>
+                  </div>
+
+                  <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleFinishZoomBy(-0.4)}
+                      disabled={zoomScale <= 1.01}
+                      aria-label="Perkecil"
+                      className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-35 text-white flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <ZoomOut className="w-4 h-4" />
+                    </button>
+                    <span className="min-w-[46px] text-center text-[11px] font-mono tabular-nums text-zinc-200 select-none">
+                      {Math.round(zoomScale * 100)}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleFinishZoomBy(0.4)}
+                      disabled={zoomScale >= 4}
+                      aria-label="Perbesar"
+                      className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-35 text-white flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <ZoomIn className="w-4 h-4" />
+                    </button>
+                    {zoomScale > 1.02 && (
+                      <button
+                        type="button"
+                        onClick={resetFinishZoom}
+                        aria-label="Reset zoom"
+                        className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <RotateCcw className="w-4 h-4" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveImage()}
+                      disabled={isSavingImage}
+                      aria-label="Simpan gambar"
+                      title="Unduh gambar"
+                      className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      {isSavingImage ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Download className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Full-Screen Smooth Zoom & Pan Image Viewport */}
+                <div
+                  onWheel={handleFinishWheel}
+                  onTouchStart={handleFinishTouchStart}
+                  onTouchMove={handleFinishTouchMove}
+                  onTouchEnd={handleFinishTouchEnd}
+                  onTouchCancel={handleFinishTouchEnd}
+                  onMouseDown={handleFinishMouseDown}
+                  onMouseMove={handleFinishMouseMove}
+                  onMouseUp={handleFinishTouchEnd}
+                  onMouseLeave={handleFinishTouchEnd}
+                  onDoubleClick={() => (zoomScale > 1.05 ? resetFinishZoom() : setZoomScale(2.2))}
+                  className={`flex-1 min-h-0 overflow-hidden flex items-center justify-center p-3 sm:p-6 select-none touch-none ${
+                    zoomScale > 1.05 ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in'
+                  }`}
+                >
+                  {isPreparingFinish && !previewDataUrl ? (
+                    <div className="flex flex-col items-center gap-3 text-white/80">
+                      <Loader2 className="w-8 h-8 animate-spin text-[#25D366]" />
+                      <p className="text-xs sm:text-sm font-medium">
+                        Menyiapkan gambar informasi pemesanan...
+                      </p>
+                    </div>
+                  ) : previewDataUrl ? (
+                    <img
+                      src={previewDataUrl}
+                      alt="Ringkasan Informasi Pemesanan"
+                      draggable={false}
+                      style={{
+                        transform: `translate3d(${panOffset.x}px, ${panOffset.y}px, 0) scale(${zoomScale})`,
+                        transition: pinchRef.current || panRef.current ? 'none' : 'transform 180ms ease-out',
+                      }}
+                      className="max-h-full max-w-full w-auto h-auto object-contain rounded-2xl shadow-2xl"
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        transform: `translate3d(${panOffset.x}px, ${panOffset.y}px, 0) scale(${zoomScale})`,
+                        transition: pinchRef.current || panRef.current ? 'none' : 'transform 180ms ease-out',
+                      }}
+                      className="max-h-full max-w-lg w-full overflow-y-auto rounded-2xl bg-white dark:bg-[#111113] border border-zinc-200 dark:border-zinc-800 p-5 text-zinc-900 dark:text-zinc-100 shadow-2xl"
+                    >
+                      <p className="text-xs font-mono uppercase tracking-widest text-zinc-500">
+                        Kode Pesanan #{cleanOrderCode}
+                      </p>
+                      <p className="text-lg font-bold mt-1">{nama || '-'}</p>
+                      <p className="text-sm text-zinc-500 mt-0.5">{layanan} · {deadlineFormatted}</p>
+                      <p className="text-base font-bold text-[#25D366] mt-3">
+                        {formatIDR(totalEstimasi)}
+                      </p>
+                      <p className="text-xs text-zinc-500 mt-3">
+                        Cubitan dua jari atau klik ganda untuk memperbesar / memperkecil.
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Bottom Action Buttons: Edit Kembali & Selesai */}
+                <div className="shrink-0 px-4 sm:px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-white/10 bg-zinc-950/95">
+                  <div className="max-w-xl mx-auto grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={handleConfirmEditBack}
+                      className="min-h-[48px] px-4 rounded-2xl border border-white/20 bg-white/5 hover:bg-white/15 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <ArrowLeft className="w-4 h-4 shrink-0" />
+                      <span>Edit Kembali</span>
+                    </button>
+
+                    <a
+                      href={waUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        setShowFinishPopup(false);
+                        resetFinishZoom();
+                        onProceedWhatsApp();
+                      }}
+                      className="min-h-[48px] px-4 rounded-2xl bg-[#25D366] hover:bg-[#20bd5a] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-lg shadow-[#25D366]/25 transition-colors cursor-pointer"
+                    >
+                      <Check className="w-4 h-4 shrink-0" />
+                      <span>Selesai</span>
+                    </a>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </motion.div>
       )}
     </AnimatePresence>

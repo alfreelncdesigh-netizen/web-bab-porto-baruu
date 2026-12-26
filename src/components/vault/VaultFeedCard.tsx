@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from 'react';
-import { Film, Layers, Play } from 'lucide-react';
+import { Film, Globe, Layers, Play } from 'lucide-react';
 import {
   buildSocialProxyUrl,
   getCachedMediaObjectUrl,
@@ -9,7 +9,44 @@ import {
   isSocialCdnNeedingProxy,
   isSocialCdnProxyEligible,
   type SecretVaultItem,
+  type SocialPlatform,
 } from '../../lib/secretVault';
+
+export function PlatformBrandIcon({
+  platform,
+  className = 'w-3.5 h-3.5',
+}: {
+  platform: SocialPlatform;
+  className?: string;
+}) {
+  if (platform === 'x') {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true" className={className} fill="currentColor">
+        <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+      </svg>
+    );
+  }
+  if (platform === 'instagram') {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" />
+        <circle cx="12" cy="12" r="4.2" />
+        <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
+      </svg>
+    );
+  }
+  if (platform === 'threads') {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M19.25 12c0-4.4-3.1-7.5-7.25-7.5S4.75 7.6 4.75 12s3.1 7.5 7.25 7.5c2.25 0 4.3-.78 5.6-2.05" />
+        <path d="M15.1 12.2c0 2.15-1.2 3.35-3.05 3.35-1.7 0-2.8-1-2.8-2.4 0-1.45 1.15-2.35 3.1-2.35.95 0 1.85.15 2.75.45" />
+        <path d="M15.1 12.2V9.8c0-1.55-.95-2.55-2.65-2.55-1.1 0-2.1.38-2.85 1.05" />
+        <path d="M15.1 12.2c0 2.05 1.05 3.15 2.55 3.15 1 0 1.6-.72 1.6-2.15V12" />
+      </svg>
+    );
+  }
+  return <Globe className={className} strokeWidth={2} />;
+}
 
 interface VaultFeedCardProps {
   item: SecretVaultItem;
@@ -19,6 +56,8 @@ interface VaultFeedCardProps {
   preserveOriginalRatio?: boolean;
   compact?: boolean;
   size?: 'default' | 'small' | 'xs';
+  platformTheme?: 'all' | SocialPlatform;
+  showPlatformBadge?: boolean;
 }
 
 function getCardImageSrc(rawUrl?: string): { src: string; proxied: boolean } {
@@ -83,6 +122,8 @@ export const VaultFeedCard = memo(function VaultFeedCard({
   preserveOriginalRatio = false,
   compact = false,
   size,
+  platformTheme = 'all',
+  showPlatformBadge = false,
 }: VaultFeedCardProps) {
   const mediaList = getVaultItemMedia(item);
   const primary = mediaList[0];
@@ -181,20 +222,63 @@ export const VaultFeedCard = memo(function VaultFeedCard({
       ? 'w-5 h-5 sm:w-6 sm:h-6'
       : 'w-4 h-4 sm:w-5 sm:h-5';
 
+  const itemPlatform: SocialPlatform = item.platform || 'website';
+  const activeTheme = platformTheme === 'all' ? (showPlatformBadge ? itemPlatform : 'all') : platformTheme;
+
+  const platformCardBorder =
+    activeTheme === 'instagram'
+      ? 'border-pink-400/35 dark:border-pink-500/30 hover:border-pink-500/70'
+      : activeTheme === 'x'
+      ? 'border-zinc-300/80 dark:border-white/[0.16] hover:border-[#1d9bf0]/75'
+      : activeTheme === 'threads'
+      ? 'border-zinc-300/90 dark:border-zinc-700/80 hover:border-zinc-900 dark:hover:border-white/70'
+      : activeTheme === 'website'
+      ? 'border-sky-300/60 dark:border-sky-500/25 hover:border-sky-500/70'
+      : compact
+      ? 'border-white/[0.12] hover:border-[#1d9bf0]/65'
+      : isLightSurface
+      ? 'border-zinc-200/80 dark:border-zinc-800/80 hover:border-zinc-400 dark:hover:border-zinc-600'
+      : 'border-white/[0.1]';
+
+  const platformBadgeClass =
+    itemPlatform === 'instagram'
+      ? 'bg-gradient-to-tr from-[#f58529] via-[#dd2a7b] to-[#8134af] text-white'
+      : itemPlatform === 'x'
+      ? 'bg-black text-white border border-white/25'
+      : itemPlatform === 'threads'
+      ? 'bg-zinc-950 text-white border border-white/20 dark:bg-white dark:text-zinc-950'
+      : 'bg-sky-600 text-white';
+
+  const browserHost = (item.hostname || 'web').replace(/^www\./i, '');
+
   return (
-    <article className={`flex flex-col min-w-0 ${articleMarginClass}`}>
+    <article
+      className={`flex flex-col min-w-0 ${articleMarginClass} ${
+        platformTheme === 'threads' && !compact
+          ? 'pb-2.5 border-b border-zinc-200/70 dark:border-zinc-800/70'
+          : ''
+      }`}
+    >
+      {/* Mini browser address strip when inside Web Browser room */}
+      {platformTheme === 'website' && !compact && (
+        <div className="flex items-center gap-1.5 px-2 py-1 rounded-t-xl bg-zinc-100 dark:bg-zinc-900 border border-b-0 border-sky-300/60 dark:border-sky-500/25 text-[10px] text-zinc-500 dark:text-zinc-400">
+          <span className="flex items-center gap-0.5 shrink-0">
+            <span className="w-1.5 h-1.5 rounded-full bg-rose-400/80" />
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-400/80" />
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400/80" />
+          </span>
+          <span className="truncate font-mono text-[9.5px]">{browserHost}</span>
+        </div>
+      )}
+
       {/* Media Thumbnail */}
       <button
         type="button"
         onClick={() => onOpen(item, 0)}
         aria-label={displayCaption || displayAccount || 'Buka media'}
-        className={`group relative block w-full overflow-hidden text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1d9bf0] cursor-pointer active:scale-[0.985] transition-all duration-150 ${thumbRadiusClass} ${
-          compact
-            ? 'border border-white/[0.12] hover:border-[#1d9bf0]/65 bg-zinc-950'
-            : isLightSurface
-            ? 'border border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-100 dark:bg-zinc-950 hover:border-zinc-400 dark:hover:border-zinc-600'
-            : 'border border-white/[0.1] bg-zinc-950'
-        }`}
+        className={`group relative block w-full overflow-hidden text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1d9bf0] cursor-pointer active:scale-[0.985] transition-all duration-150 border ${
+          platformTheme === 'website' && !compact ? 'rounded-b-xl rounded-t-none' : thumbRadiusClass
+        } ${platformCardBorder} ${isLightSurface ? 'bg-zinc-100 dark:bg-zinc-950' : 'bg-zinc-950'}`}
         style={{ aspectRatio: String(effectiveAspect) }}
       >
         {/* Skeleton shimmer while loading */}
@@ -263,6 +347,29 @@ export const VaultFeedCard = memo(function VaultFeedCard({
             >
               <Play className={`${playIconClass} translate-x-[1px] fill-white`} strokeWidth={1.75} />
             </div>
+          </div>
+        )}
+
+        {/* Subtle platform glyph badge */}
+        {showPlatformBadge && (
+          <div
+            className={`pointer-events-none absolute top-1.5 left-1.5 inline-flex items-center justify-center rounded-full shadow-sm ${platformBadgeClass} ${
+              resolvedSize === 'xs' ? 'w-4 h-4' : 'w-5 h-5'
+            }`}
+            title={
+              itemPlatform === 'x'
+                ? 'X'
+                : itemPlatform === 'instagram'
+                ? 'Instagram'
+                : itemPlatform === 'threads'
+                ? 'Threads'
+                : 'Browser'
+            }
+          >
+            <PlatformBrandIcon
+              platform={itemPlatform}
+              className={resolvedSize === 'xs' ? 'w-2.5 h-2.5' : 'w-3 h-3'}
+            />
           </div>
         )}
 

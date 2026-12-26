@@ -58,10 +58,39 @@ interface StoredOrderIdentity {
   orderCode: string;
 }
 
+function readDurable(key: string): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(key) ?? window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeDurable(key: string, value: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, value);
+    window.sessionStorage.setItem(key, value);
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function removeDurable(key: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(key);
+    window.sessionStorage.removeItem(key);
+  } catch {
+    // ignore
+  }
+}
+
 function readOrderIdentityFromSession(): StoredOrderIdentity | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = window.sessionStorage.getItem(ORDER_IDENTITY_SESSION_KEY);
+    const raw = readDurable(ORDER_IDENTITY_SESSION_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (
@@ -82,9 +111,9 @@ function saveOrderIdentityToSession(identity: StoredOrderIdentity | null) {
   if (typeof window === 'undefined') return;
   try {
     if (identity && identity.id && isValidOrderCode(identity.orderCode)) {
-      window.sessionStorage.setItem(ORDER_IDENTITY_SESSION_KEY, JSON.stringify(identity));
+      writeDurable(ORDER_IDENTITY_SESSION_KEY, JSON.stringify(identity));
     } else {
-      window.sessionStorage.removeItem(ORDER_IDENTITY_SESSION_KEY);
+      removeDurable(ORDER_IDENTITY_SESSION_KEY);
     }
   } catch {
     // Ignore storage quota error
@@ -171,7 +200,7 @@ function readDraftFromSession(): { data: OrderFormData; hasDraft: boolean } {
     return { data: { ...EMPTY_FORM }, hasDraft: false };
   }
   try {
-    const raw = window.sessionStorage.getItem(ORDER_DRAFT_SESSION_KEY);
+    const raw = readDurable(ORDER_DRAFT_SESSION_KEY);
     if (!raw) return { data: { ...EMPTY_FORM }, hasDraft: false };
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object') {
@@ -196,7 +225,7 @@ function getMinDate(daysToAdd: number): string {
 function readStepFromSession(): 1 | 2 | 3 | 4 {
   if (typeof window === 'undefined') return 1;
   try {
-    const raw = Number(window.sessionStorage.getItem(ORDER_STEP_SESSION_KEY));
+    const raw = Number(readDurable(ORDER_STEP_SESSION_KEY));
     if (raw === 1 || raw === 2 || raw === 3 || raw === 4) return raw;
   } catch {
     // Ignore storage read error
@@ -376,16 +405,12 @@ export default function Store({ isOrderView = false }: StoreProps) {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    try {
-      if (hasAnyContent) {
-        window.sessionStorage.setItem(ORDER_DRAFT_SESSION_KEY, JSON.stringify(formData));
-        window.sessionStorage.setItem(ORDER_STEP_SESSION_KEY, String(currentStep));
-      } else {
-        window.sessionStorage.removeItem(ORDER_DRAFT_SESSION_KEY);
-        window.sessionStorage.removeItem(ORDER_STEP_SESSION_KEY);
-      }
-    } catch {
-      // Ignore storage quota errors
+    if (hasAnyContent) {
+      writeDurable(ORDER_DRAFT_SESSION_KEY, JSON.stringify(formData));
+      writeDurable(ORDER_STEP_SESSION_KEY, String(currentStep));
+    } else {
+      removeDurable(ORDER_DRAFT_SESSION_KEY);
+      removeDurable(ORDER_STEP_SESSION_KEY);
     }
   }, [formData, currentStep, hasAnyContent]);
 
@@ -436,11 +461,9 @@ export default function Store({ isOrderView = false }: StoreProps) {
     shouldResetIdentityOnCloseRef.current = false;
     setActiveOrderCode('');
     setOrderSyncNotice(null);
-    try {
-      window.sessionStorage.removeItem(ORDER_DRAFT_SESSION_KEY);
-      window.sessionStorage.removeItem(ORDER_STEP_SESSION_KEY);
-      window.sessionStorage.removeItem(ORDER_IDENTITY_SESSION_KEY);
-    } catch {}
+    removeDurable(ORDER_DRAFT_SESSION_KEY);
+    removeDurable(ORDER_STEP_SESSION_KEY);
+    removeDurable(ORDER_IDENTITY_SESSION_KEY);
     deleteCookie('order_draft');
   };
 
@@ -461,9 +484,8 @@ export default function Store({ isOrderView = false }: StoreProps) {
   };
 
   const navKeepDraft = () => {
-    try {
-      window.sessionStorage.setItem(ORDER_DRAFT_SESSION_KEY, JSON.stringify(formData));
-    } catch {}
+    writeDurable(ORDER_DRAFT_SESSION_KEY, JSON.stringify(formData));
+    writeDurable(ORDER_STEP_SESSION_KEY, String(currentStep));
     setIsDraftLoaded(true);
     setShowNavPopup(false);
     if (pendingNavView) {
@@ -904,13 +926,9 @@ export default function Store({ isOrderView = false }: StoreProps) {
       // Idempotent upsert dengan id & kode pemesanan yang sama (tanpa duplikasi)
       void syncOrderToBackend(identity);
 
-      try {
-        window.sessionStorage.removeItem(ORDER_DRAFT_SESSION_KEY);
-        window.sessionStorage.removeItem(ORDER_STEP_SESSION_KEY);
-        window.sessionStorage.removeItem(ORDER_IDENTITY_SESSION_KEY);
-      } catch {}
-      deleteCookie('order_draft');
-      setIsDraftLoaded(false);
+      // Bersihkan seluruh informasi pemesanan di menu Order saat klien menekan Selesai masuk ke WhatsApp
+      clearForm();
+      setShowWaConfirmModal(false);
     } finally {
       setTimeout(() => setIsSubmitting(false), 400);
     }

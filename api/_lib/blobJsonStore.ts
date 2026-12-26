@@ -21,6 +21,12 @@ import {
   readJsonFromServerCache,
   syncJsonToServerCache,
 } from './serverCache.js';
+import {
+  isCloudinaryConfigured,
+  pathnameToCloudinaryJsonSlug,
+  readJsonFromCloudinary,
+  uploadJsonToCloudinary,
+} from './cloudinaryUpload.js';
 
 export const BLOB_PATHS = {
   STATS: 'data/stats.json',
@@ -465,6 +471,17 @@ function writeLocalJsonAtomic(targetPath: string, data: unknown): { etag: string
   return { etag: computeLocalEtag(serialized) };
 }
 
+function writeLocalJsonDirect(pathname: string, data: unknown): void {
+  try {
+    const candidates = getLocalCandidatePaths(pathname);
+    if (candidates.length > 0) {
+      writeLocalJsonAtomic(candidates[0], data);
+    }
+  } catch {
+    // Expected on read-only serverless environments
+  }
+}
+
 async function readJsonFromLocal<T>(
   pathname: string,
   seedFactory: () => T
@@ -771,6 +788,19 @@ export async function readJsonFromBlob<T>(
   pathname: string,
   seedFactory: () => T
 ): Promise<{ data: T; etag: string }> {
+  // Primary durable cloud store: Cloudinary raw JSON (persists across Vercel cold starts)
+  if (isCloudinaryConfigured()) {
+    const slug = pathnameToCloudinaryJsonSlug(pathname);
+    const cld = await readJsonFromCloudinary<T>(slug);
+    if (cld && cld.data !== undefined && cld.data !== null) {
+      void syncJsonToServerCache(pathname, cld.data, cld.etag, { skipFirestore: true });
+      if (!isVercelProduction()) {
+        writeLocalJsonDirect(pathname, cld.data);
+      }
+      return { data: cld.data, etag: cld.etag };
+    }
+  }
+
   const authOpts = getBlobSdkAuthOptions();
   if (!authOpts) {
     if (!isVercelProduction()) {
@@ -992,6 +1022,45 @@ export async function mutateJsonInBlob<T>(
   seedFactory: () => T,
   maxRetries = 3
 ): Promise<{ data: T; etag: string }> {
+  // Primary durable cloud store: Cloudinary raw JSON (survives Vercel cold starts & deploys)
+  if (isCloudinaryConfigured()) {
+    return await withPathLock(pathname, async () => {
+      const slug = pathnameToCloudinaryJsonSlug(pathname);
+      const cldLatest = await readJsonFromCloudinary<T>(slug);
+      let currentData: T | null = cldLatest?.data ?? null;
+
+      if (!currentData && !isVercelProduction()) {
+        const localRes = readLocalJsonDirect<T>(pathname);
+        if (localRes) currentData = localRes.data;
+      }
+      if (!currentData) {
+        const cached = await readJsonFromServerCache<T>(pathname);
+        if (cached) currentData = cached.data;
+      }
+      if (!currentData) {
+        currentData = stripTransientFields(seedFactory());
+      }
+
+      const mutatedRaw = await mutator(structuredClone(currentData), {
+        attempt: 0,
+        conflictRetry: false,
+        etag: cldLatest?.etag,
+      });
+      const nextData = stripTransientFields(mutatedRaw);
+      assertNoBase64InJson(nextData, pathname);
+
+      const cldPut = await uploadJsonToCloudinary(slug, nextData);
+      const finalEtag = cldPut?.etag || computeLocalEtag(JSON.stringify(nextData));
+
+      if (!isVercelProduction()) {
+        writeLocalJsonDirect(pathname, nextData);
+      }
+      await syncJsonToServerCache(pathname, nextData, finalEtag, { awaitFirestore: Boolean(!cldPut) });
+
+      return { data: nextData, etag: finalEtag };
+    });
+  }
+
   const authOpts =
     getBlobSdkAuthOptions() ||
     (isVercelProduction() ? { storeId: getBlobStoreId() } : null);

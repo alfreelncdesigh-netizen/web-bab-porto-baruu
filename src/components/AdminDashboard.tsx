@@ -47,6 +47,15 @@ import {
   destroyStoredVault,
   clearSecretVaultMediaCache,
 } from '../lib/secretVault';
+import {
+  clearAdminSession,
+  getAdminAuthUser,
+  getSavedAdminScrollY,
+  getSavedAdminTab,
+  saveAdminScrollY,
+  saveAdminSession,
+  saveAdminTab,
+} from '../lib/sessionPersistence';
 
 type AdminUploadFolder = 'works' | 'experiences' | 'blogs' | 'promos' | 'about' | 'cv' | 'settings';
 
@@ -60,7 +69,11 @@ export const MASTER_ADMINS = [
 export default function AdminDashboard() {
   const [isAuth, setIsAuth] = useState(false);
   const [adminRole, setAdminRole] = useState<'master' | 'admin' | 'collaborator'>('master');
-  const [activeTab, setActiveTab] = useState<'portfolio' | 'quickSearch' | 'blog' | 'experience' | 'about' | 'cv' | 'stats' | 'settings' | 'store' | 'messages' | 'archive' | 'promo' | 'access' | 'collaboration'>('portfolio');
+  const [activeTab, setActiveTab] = useState<'portfolio' | 'quickSearch' | 'blog' | 'experience' | 'about' | 'cv' | 'stats' | 'settings' | 'store' | 'messages' | 'archive' | 'promo' | 'access' | 'collaboration'>(() => {
+    const saved = getSavedAdminTab('portfolio');
+    const valid = ['portfolio', 'quickSearch', 'blog', 'experience', 'about', 'cv', 'stats', 'settings', 'store', 'messages', 'archive', 'promo', 'access', 'collaboration'];
+    return (valid.includes(saved) ? saved : 'portfolio') as any;
+  });
   const [isChecking, setIsChecking] = useState(true);
   const [error, setError] = useState('');
   
@@ -115,7 +128,7 @@ export default function AdminDashboard() {
   useEffect(() => {
     const checkExistingSession = async () => {
       try {
-        const saved = sessionStorage.getItem('admin_auth_user');
+        const saved = getAdminAuthUser();
         if (saved) {
           const parsed = JSON.parse(saved);
           if (parsed?.username) {
@@ -126,8 +139,7 @@ export default function AdminDashboard() {
               const accs = Array.isArray(cfg?.collaboratorAccounts) ? cfg.collaboratorAccounts : [];
               const acc = accs.find((a: any) => a.username?.toLowerCase().trim() === String(parsed.username).toLowerCase().trim());
               if (cfg?.enabled === false || cfg?.collaboratorLoginEnabled === false || (acc && acc.active === false)) {
-                sessionStorage.removeItem('admin_auth_user');
-                sessionStorage.removeItem('admin_auth_token');
+                clearAdminSession();
                 setIsAuth(false);
                 setError('Menu kolaborasi atau akses login kolaborator sedang dinonaktifkan.');
                 setIsChecking(false);
@@ -151,6 +163,38 @@ export default function AdminDashboard() {
 
     checkExistingSession();
   }, []);
+
+  // Restore scroll position when returning to Mode Admin after reload/app switch
+  useEffect(() => {
+    if (!isAuth || isChecking) return;
+    const targetY = getSavedAdminScrollY();
+    if (targetY > 0) {
+      const raf = requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          window.scrollTo({ top: targetY, behavior: 'auto' });
+        });
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+  }, [isAuth, isChecking]);
+
+  // Continuously save admin scroll position
+  useEffect(() => {
+    if (!isAuth) return;
+    let rafId = 0;
+    const onScroll = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        saveAdminScrollY(window.scrollY || 0);
+      });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [isAuth]);
 
   useEffect(() => {
     window.dispatchEvent(new CustomEvent('admin_auth_changed', { detail: { isAuth } }));
@@ -240,8 +284,7 @@ export default function AdminDashboard() {
       ) {
         setActiveAdminName(cleanUser);
         setAdminRole('master');
-        sessionStorage.setItem('admin_auth_user', JSON.stringify({ username: cleanUser, role: 'master' }));
-        sessionStorage.setItem('admin_auth_token', 'alfreelnc_admin_auth_verified');
+        saveAdminSession(JSON.stringify({ username: cleanUser, role: 'master' }), 'alfreelnc_admin_auth_verified');
         setIsAuth(true);
         setWebPassword('');
         setIsLoggingIn(false);
@@ -311,13 +354,16 @@ export default function AdminDashboard() {
         setActiveAdminName(cleanUser);
         setAdminRole('collaborator');
         setActiveTab('portfolio');
-        sessionStorage.setItem('admin_auth_user', JSON.stringify({
-          username: cleanUser,
-          role: 'collaborator',
-          partnerName,
-          partnerLogo
-        }));
-        sessionStorage.setItem('admin_auth_token', 'alfreelnc_admin_auth_verified');
+        saveAdminSession(
+          JSON.stringify({
+            username: cleanUser,
+            role: 'collaborator',
+            partnerName,
+            partnerLogo
+          }),
+          'alfreelnc_admin_auth_verified'
+        );
+        saveAdminTab('portfolio');
         setIsAuth(true);
         setWebPassword('');
         setIsLoggingIn(false);
@@ -385,11 +431,10 @@ export default function AdminDashboard() {
           const role = foundData.role || 'admin';
           setActiveAdminName(cleanUser);
           setAdminRole(role);
-          sessionStorage.setItem('admin_auth_user', JSON.stringify({ 
-            username: cleanUser, 
-            role
-          }));
-          sessionStorage.setItem('admin_auth_token', 'alfreelnc_admin_auth_verified');
+          saveAdminSession(
+            JSON.stringify({ username: cleanUser, role }),
+            'alfreelnc_admin_auth_verified'
+          );
           setIsAuth(true);
           setWebPassword('');
           setIsLoggingIn(false);
@@ -461,8 +506,10 @@ export default function AdminDashboard() {
       const role = isMaster ? 'master' : 'admin';
       setActiveAdminName(email);
       setAdminRole(role);
-      sessionStorage.setItem('admin_auth_user', JSON.stringify({ username: email, role }));
-      sessionStorage.setItem('admin_auth_token', 'alfreelnc_admin_auth_verified');
+      saveAdminSession(
+        JSON.stringify({ username: email, role }),
+        'alfreelnc_admin_auth_verified'
+      );
       setIsAuth(true);
     } catch (err: any) {
       const msg = err?.message || String(err || '');
@@ -483,6 +530,7 @@ export default function AdminDashboard() {
 
   const handleSelectTab = (tabId: any) => {
     setActiveTab(tabId);
+    saveAdminTab(String(tabId));
     setIsMobileMenuOpen(false);
     if (adminRole === 'collaborator') {
       const tabLabels: Record<string, string> = {
@@ -509,10 +557,7 @@ export default function AdminDashboard() {
         { username: activeAdminName, role: 'collaborator' }
       );
     }
-    try {
-      sessionStorage.removeItem('admin_auth_user');
-      sessionStorage.removeItem('admin_auth_token');
-    } catch {}
+    clearAdminSession();
     setIsAuth(false);
     setUsernameInput('');
     setWebPassword('');

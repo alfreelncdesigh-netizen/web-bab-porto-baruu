@@ -225,3 +225,182 @@ export async function uploadBufferToCloudinary(options: {
     format: typeof payload?.format === 'string' ? payload.format : undefined,
   };
 }
+
+export function pathnameToCloudinaryJsonSlug(pathname: string): string {
+  const clean = String(pathname || '')
+    .replace(/^\/+/, '')
+    .replace(/^data\//i, '')
+    .replace(/\.json$/i, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9/_-]+/g, '-')
+    .replace(/\/+/g, '__')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+  return clean || 'store';
+}
+
+function getCloudinaryRawPublicId(slug: string): string {
+  const safeSlug = pathnameToCloudinaryJsonSlug(slug);
+  return `alfreelnc/data/${safeSlug}.json`;
+}
+
+export async function uploadJsonToCloudinary(
+  slug: string,
+  data: unknown,
+  options?: { timeoutMs?: number }
+): Promise<{ url: string; publicId: string; version: number; etag: string } | null> {
+  const cfg = getCloudinaryConfig();
+  if (cfg.mode === 'none') return null;
+
+  const publicId = getCloudinaryRawPublicId(slug);
+  const jsonString = JSON.stringify(data, null, 2);
+  const base64 = Buffer.from(jsonString, 'utf-8').toString('base64');
+  const dataUri = `data:application/json;base64,${base64}`;
+
+  const form = new FormData();
+  form.append('file', dataUri);
+  form.append('public_id', publicId);
+
+  if (cfg.mode === 'signed') {
+    const timestamp = Math.floor(Date.now() / 1000);
+    const paramsToSign = {
+      invalidate: 'true',
+      overwrite: 'true',
+      public_id: publicId,
+      timestamp,
+    };
+    const signature = buildSignedSignature(paramsToSign, cfg.apiSecret);
+    form.append('invalidate', 'true');
+    form.append('overwrite', 'true');
+    form.append('api_key', cfg.apiKey);
+    form.append('timestamp', String(timestamp));
+    form.append('signature', signature);
+  } else {
+    form.append('upload_preset', cfg.uploadPreset);
+  }
+
+  const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/raw/upload`;
+  const controller = new AbortController();
+  const timeoutMs = Math.max(5000, Math.min(30000, options?.timeoutMs ?? 15000));
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      body: form,
+      signal: controller.signal,
+    });
+  } catch (err: any) {
+    console.warn('[CloudinaryJsonStore] Upload network error:', err?.message || err);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const payload = (await response.json().catch(() => null)) as any;
+  if (!response.ok) {
+    const remoteMsg = String(payload?.error?.message || '').trim();
+    console.warn('[CloudinaryJsonStore] Upload failed:', response.status, remoteMsg || 'unknown');
+    return null;
+  }
+
+  const secureUrl = String(payload?.secure_url || '').trim();
+  if (!secureUrl) return null;
+
+  const hash = crypto.createHash('sha1').update(jsonString).digest('hex').slice(0, 16);
+  const version = Number(payload?.version || Math.floor(Date.now() / 1000));
+  return {
+    url: secureUrl,
+    publicId: String(payload?.public_id || publicId),
+    version,
+    etag: `"cld-${version}-${hash}"`,
+  };
+}
+
+export async function readJsonFromCloudinary<T>(
+  slug: string,
+  options?: { timeoutMs?: number }
+): Promise<{ data: T; etag: string; url: string; version?: number } | null> {
+  const cfg = getCloudinaryConfig();
+  if (cfg.mode === 'none') return null;
+
+  const publicId = getCloudinaryRawPublicId(slug);
+  const timeoutMs = Math.max(4000, Math.min(20000, options?.timeoutMs ?? 10000));
+
+  let targetUrl = '';
+  let resourceVersion: number | undefined;
+
+  if (cfg.mode === 'signed') {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const authHeader = `Basic ${Buffer.from(`${cfg.apiKey}:${cfg.apiSecret}`).toString('base64')}`;
+      const lookupUrl = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/resources/raw/upload/${publicId}`;
+      const res = await fetch(lookupUrl, {
+        method: 'GET',
+        headers: {
+          Authorization: authHeader,
+          Accept: 'application/json',
+        },
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+
+      if (res.status === 404) return null;
+      if (res.ok) {
+        const meta = (await res.json().catch(() => null)) as any;
+        if (meta?.secure_url) {
+          targetUrl = String(meta.secure_url);
+          if (typeof meta.version === 'number') resourceVersion = meta.version;
+        }
+      } else {
+        // Admin API might be rate-limited or blocked; fall back to direct public CDN URL
+        console.warn('[CloudinaryJsonStore] Admin lookup HTTP', res.status, 'falling back to CDN for', slug);
+      }
+    } catch {
+      // Fall back to direct CDN URL below
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  if (!targetUrl) {
+    targetUrl = `https://res.cloudinary.com/${encodeURIComponent(cfg.cloudName)}/raw/upload/${publicId}?_t=${Date.now()}`;
+  } else if (!targetUrl.includes('?')) {
+    targetUrl = `${targetUrl}?_t=${Date.now()}`;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(targetUrl, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        Pragma: 'no-cache',
+      },
+      signal: controller.signal,
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) return null;
+    const rawText = await res.text();
+    if (!rawText.trim()) return null;
+    const parsed = JSON.parse(rawText) as T;
+    const hash = crypto.createHash('sha1').update(rawText).digest('hex').slice(0, 16);
+    const etag = `"cld-${resourceVersion || 0}-${hash}"`;
+    return {
+      data: parsed,
+      etag,
+      url: targetUrl,
+      version: resourceVersion,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+

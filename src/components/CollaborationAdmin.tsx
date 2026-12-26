@@ -7,7 +7,7 @@ import {
   Filter, Smartphone, Laptop, Calendar, History, Shield, Globe, LogOut
 } from 'lucide-react';
 import { SiteSettings, CollaborationConfig, CollaboratorAccount } from '../types/site';
-import { getStoredSettings, saveStoredSettings, fetchSettingsFromBlob } from '../lib/contentStorage';
+import { getStoredSettings, patchSiteSettings, fetchSettingsFromBlob } from '../lib/contentStorage';
 import { uploadCollaborationLogoToVercelBlob } from '../lib/storageUploader';
 import { resolveImageUrl, handleImageError } from '../lib/imageResolver';
 import {
@@ -303,16 +303,10 @@ export default function CollaborationAdmin() {
       cleanPartnerName
     );
 
-    const updatedSettings: SiteSettings = {
-      ...latestSettings,
+    const syncedSettings = await patchSiteSettings({
       heroBadge: nextHeroBadge,
       collaboration: nextCollaboration,
-      savedAt: Date.now(),
-    };
-
-    // Simpan 100% langsung ke Vercel Blob (data/site-settings.json), tanpa Firebase
-    await saveStoredSettings(updatedSettings);
-    const syncedSettings = getStoredSettings();
+    });
     const savedCollab = (syncedSettings.collaboration || nextCollaboration) as CollaborationConfig;
     latestCollabRef.current = savedCollab;
     setSettings(syncedSettings);

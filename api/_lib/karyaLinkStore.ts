@@ -4,17 +4,24 @@ import {
   readJsonFromServerCache,
   syncJsonToServerCacheWithStatus,
 } from './serverCache.js';
+import {
+  isCloudinaryConfigured,
+  readJsonFromCloudinary,
+  uploadJsonToCloudinary,
+} from './cloudinaryUpload.js';
 
 /**
  * Isolated durable backend storage for Portfolio ("Karya") link items
  * (e.g., Undangan Digital / external link works).
  *
  * Stored in multiple resilient layers without consuming Vercel Blob storage/bandwidth:
- * 1. Cloud Firestore (via serverCache L3 REST) — survives Vercel cold starts & deploys
- * 2. Local JSON file (`karya-links-storage.json`) — survives restarts on writable Node hosts
- * 3. L1 memory + L2 /tmp serverCache + last-known-good in-memory mirror
+ * 1. Cloudinary raw JSON (`alfreelnc/data/karya-links.json`) — primary durable cloud store
+ * 2. Cloud Firestore (via serverCache L3 REST) — secondary cloud store
+ * 3. Local JSON file (`karya-links-storage.json`) — survives restarts on writable Node hosts
+ * 4. L1 memory + L2 /tmp serverCache + last-known-good in-memory mirror
  */
 export const KARYA_LINKS_CACHE_PATH = 'karya-links/items-v1.json';
+const KARYA_LINKS_CLOUDINARY_SLUG = 'karya-links';
 const LOCAL_FILE_PATH = path.resolve(process.cwd(), 'karya-links-storage.json');
 const LAST_GOOD_KEY = '__alfreelncKaryaLinksLastGood_v1';
 
@@ -132,8 +139,23 @@ export function isLinkKaryaItem(item: any): boolean {
 }
 
 export async function readKaryaLinksFromBackend(): Promise<KaryaLinksEnvelope> {
+  let cloudinaryEnvelope: KaryaLinksEnvelope | null = null;
+  if (isCloudinaryConfigured()) {
+    const cld = await readJsonFromCloudinary<KaryaLinksEnvelope>(KARYA_LINKS_CLOUDINARY_SLUG);
+    if (cld?.data && Array.isArray(cld.data.items)) {
+      cloudinaryEnvelope = {
+        items: cld.data.items,
+        updatedAt: String(cld.data.updatedAt || new Date().toISOString()),
+        version:
+          typeof cld.data.version === 'number' && Number.isFinite(cld.data.version)
+            ? cld.data.version
+            : 1,
+      };
+    }
+  }
+
   const cached = await readJsonFromServerCache<KaryaLinksEnvelope>(KARYA_LINKS_CACHE_PATH, {
-    preferFirestore: true,
+    preferFirestore: !cloudinaryEnvelope,
   });
 
   const serverEnvelope: KaryaLinksEnvelope | null =
@@ -150,7 +172,7 @@ export async function readKaryaLinksFromBackend(): Promise<KaryaLinksEnvelope> {
 
   const localEnvelope = readLocalFileEnvelope();
   const lastGood = getLastGoodEnvelope();
-  const best = pickBestEnvelope([serverEnvelope, localEnvelope, lastGood]);
+  const best = pickBestEnvelope([cloudinaryEnvelope, serverEnvelope, localEnvelope, lastGood]);
 
   if (best) {
     setLastGoodEnvelope(best);
@@ -176,6 +198,7 @@ export async function saveKaryaLinksToBackend(
   previousVersion = 0
 ): Promise<{
   envelope: KaryaLinksEnvelope;
+  cloudinarySynced: boolean;
   firestoreSynced: boolean;
   localSaved: boolean;
   ok: boolean;
@@ -190,9 +213,18 @@ export async function saveKaryaLinksToBackend(
   setLastGoodEnvelope(envelope);
   const localSaved = writeLocalFileEnvelope(envelope);
 
-  const etag = `"karya-links-v${envelope.version}-${Date.now()}"`;
+  let cloudinarySynced = false;
+  let etag = `"karya-links-v${envelope.version}-${Date.now()}"`;
+  if (isCloudinaryConfigured()) {
+    const cldPut = await uploadJsonToCloudinary(KARYA_LINKS_CLOUDINARY_SLUG, envelope);
+    if (cldPut) {
+      cloudinarySynced = true;
+      etag = cldPut.etag;
+    }
+  }
+
   const status = await syncJsonToServerCacheWithStatus(KARYA_LINKS_CACHE_PATH, envelope, etag, {
-    awaitFirestore: true,
+    awaitFirestore: !cloudinarySynced,
   });
 
   const isVercelRuntime = Boolean(
@@ -200,12 +232,14 @@ export async function saveKaryaLinksToBackend(
       process.env.VERCEL_ENV === 'production' ||
       process.env.VERCEL_ENV === 'preview'
   );
-  // On Vercel serverless, Firestore MUST confirm persistence so links never vanish after cold start.
-  // On local/container Node servers, either Firestore or durable local JSON file must succeed.
-  const ok = !status.skippedTooLarge && (status.firestoreSynced || (!isVercelRuntime && localSaved));
+  // On Vercel serverless, Cloudinary or Firestore MUST confirm persistence so links never vanish after cold start.
+  const ok =
+    cloudinarySynced ||
+    (!status.skippedTooLarge && (status.firestoreSynced || (!isVercelRuntime && localSaved)));
 
-  if (!status.firestoreSynced) {
-    console.warn('[KaryaLinkStore] Firestore sync failed or skipped:', {
+  if (!cloudinarySynced && !status.firestoreSynced) {
+    console.warn('[KaryaLinkStore] Cloud sync failed or skipped:', {
+      cloudinarySynced,
       skippedTooLarge: status.skippedTooLarge,
       localSaved,
       isVercelRuntime,
@@ -215,6 +249,7 @@ export async function saveKaryaLinksToBackend(
 
   return {
     envelope,
+    cloudinarySynced,
     firestoreSynced: status.firestoreSynced,
     localSaved,
     ok,
