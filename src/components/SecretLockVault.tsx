@@ -441,55 +441,19 @@ export default function SecretLockVault({
     return () => window.removeEventListener('popstate', onPopState);
   }, [publicMode]);
 
-  // Handle visibilitychange & pageshow (bfcache) without reloading or kicking user out.
-  // When leaving Secret Lock, lock straight to the OTP input column while preserving room/tab/scroll.
+  // Handle pageshow (bfcache) without reloading or forcing OTP when simply switching apps.
+  // OTP is only requested again when the web page is actually refreshed / loaded fresh.
   useEffect(() => {
     const onPageShow = () => {
-      // bfcache restore: keep current UI state intact, never call location.reload()
       if (stage === 'unlocked' && itemsRef.current.length > 0 && !publicMode) {
         void warmSecretVaultMediaCache(itemsRef.current);
       }
     };
-    const onVisibilityChange = () => {
-      if (publicMode) return;
-      if (document.hidden && stage === 'unlocked') {
-        const currentScroll = scrollContainerRef.current?.scrollTop ?? 0;
-        const lastRoute = buildVaultRoutePath(basePath, activeTab, activeItem?.id || null);
-        saveVaultUiState(false, {
-          activeTab,
-          platformRoom,
-          categoryFilter,
-          mediaTypeFilter,
-          searchTerm,
-          scrollY: currentScroll,
-          openItemId: activeItem?.id || null,
-          openSlideIndex: activeSlideIndex,
-          lastRoute,
-        });
-        restoredScrollRef.current = false;
-        setAuthError('');
-        setCodeInput('');
-        setStage('verify_2fa');
-      }
-    };
     window.addEventListener('pageshow', onPageShow);
-    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener('pageshow', onPageShow);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [
-    stage,
-    publicMode,
-    basePath,
-    activeTab,
-    platformRoom,
-    categoryFilter,
-    mediaTypeFilter,
-    searchTerm,
-    activeItem,
-    activeSlideIndex,
-  ]);
+  }, [stage, publicMode]);
 
   // Restore scroll position once items load
   useEffect(() => {
@@ -3216,7 +3180,7 @@ export default function SecretLockVault({
         {/* Sticky Right Navigation Rail (Desktop: stays completely fixed while content scrolls) */}
         <aside
           aria-label="Navigasi Secret Lock"
-          className="hidden lg:flex lg:flex-col justify-between sticky top-0 h-[100dvh] w-[190px] xl:w-[214px] shrink-0 border-l border-zinc-200/70 dark:border-zinc-800/70 bg-white/95 dark:bg-[#0C0C0F]/95 backdrop-blur-sm px-3 py-5"
+          className="hidden lg:flex lg:flex-col justify-between sticky top-0 h-[100dvh] w-[190px] xl:w-[214px] shrink-0 border-l border-zinc-200/60 dark:border-white/[0.08] bg-white/75 dark:bg-[#0A0A0E]/65 backdrop-blur-2xl px-3 py-5"
         >
           <div className="space-y-4">
             <div className="px-2">
@@ -3301,7 +3265,7 @@ export default function SecretLockVault({
       {/* Fixed Bottom Navigation Bar (Mobile & Tablet) */}
       <nav
         aria-label="Navigasi mobile Secret Lock"
-        className="lg:hidden fixed inset-x-0 bottom-0 z-[200005] border-t border-zinc-200/80 dark:border-zinc-800/80 bg-white/95 dark:bg-[#0C0C0F]/95 backdrop-blur-md px-1.5 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+        className="lg:hidden fixed inset-x-0 bottom-0 z-[200005] border-t border-zinc-200/60 dark:border-white/[0.10] bg-white/78 dark:bg-[#0A0A0E]/68 backdrop-blur-2xl px-1.5 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
       >
         <div className="flex items-center justify-around gap-0.5">
           {(
@@ -3385,7 +3349,6 @@ export default function SecretLockVault({
             onAddLink={
               !publicMode && canModify
                 ? () => {
-                    setActiveItem(null);
                     openAddSheet();
                   }
                 : undefined
@@ -3437,6 +3400,7 @@ export default function SecretLockVault({
       <AddEditBottomSheet
         open={isAddOpen && canModify}
         isEditing={Boolean(editingItem)}
+        floatingOverViewer={Boolean(activeItem && !editingItem)}
         primaryUrlInput={primaryUrlInput}
         onPrimaryUrlChange={setPrimaryUrlInput}
         onPrimaryUrlPaste={handlePrimaryUrlPaste}

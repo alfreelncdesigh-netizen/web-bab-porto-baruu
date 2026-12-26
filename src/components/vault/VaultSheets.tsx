@@ -39,7 +39,7 @@ export function DeleteConfirmSheet({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
           onClick={onCancel}
-          className="fixed inset-0 z-[200030] bg-black/80 flex items-end sm:items-center justify-center"
+          className="fixed inset-0 z-[200030] bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
         >
           <motion.div
             initial={{ y: 40, opacity: 0 }}
@@ -47,7 +47,7 @@ export function DeleteConfirmSheet({
             exit={{ y: 40, opacity: 0 }}
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[460px] bg-zinc-950 border-t sm:border border-white/[0.12] rounded-t-2xl sm:rounded-2xl px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-5"
+            className="w-full max-w-[460px] bg-zinc-950/80 backdrop-blur-2xl border-t sm:border border-white/[0.14] rounded-t-2xl sm:rounded-2xl shadow-2xl px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-5"
           >
             <div className="sm:hidden w-10 h-1 rounded-full bg-white/25 mx-auto" />
             <div className="flex items-start gap-3">
@@ -88,6 +88,7 @@ export function DeleteConfirmSheet({
 interface AddEditBottomSheetProps {
   open: boolean;
   isEditing: boolean;
+  floatingOverViewer?: boolean;
   primaryUrlInput: string;
   onPrimaryUrlChange: (v: string) => void;
   onPrimaryUrlPaste: (e: ClipboardEvent<HTMLInputElement>) => void;
@@ -124,6 +125,7 @@ interface AddEditBottomSheetProps {
 export function AddEditBottomSheet({
   open,
   isEditing,
+  floatingOverViewer = false,
   primaryUrlInput,
   onPrimaryUrlChange,
   onPrimaryUrlPaste,
@@ -165,34 +167,58 @@ export function AddEditBottomSheet({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
           onClick={onClose}
-          className="fixed inset-0 z-[200020] bg-black/80 flex items-end sm:items-center justify-center"
+          className={`fixed inset-0 z-[200020] flex justify-center ${
+            floatingOverViewer
+              ? 'items-start bg-black/30 backdrop-blur-[2px] pt-[max(0.6rem,env(safe-area-inset-top))] sm:pt-4 px-2.5 sm:px-5'
+              : 'items-end sm:items-center bg-black/65 backdrop-blur-sm sm:p-4'
+          }`}
         >
           <motion.div
-            initial={{ y: 48, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={{ y: 48, opacity: 0 }}
+            initial={floatingOverViewer ? { y: -28, opacity: 0, scale: 0.98 } : { y: 40, opacity: 0 }}
+            animate={{ y: 0, opacity: 1, scale: 1 }}
+            exit={floatingOverViewer ? { y: -24, opacity: 0, scale: 0.98 } : { y: 40, opacity: 0 }}
             transition={{ duration: 0.19, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[540px] max-h-[90dvh] overflow-y-auto bg-zinc-950 border-t sm:border border-white/[0.12] rounded-t-2xl sm:rounded-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+            className={`w-full overflow-y-auto bg-zinc-950/78 backdrop-blur-2xl border border-white/[0.14] shadow-[0_24px_64px_rgba(0,0,0,0.6)] ${
+              floatingOverViewer
+                ? 'max-w-[460px] lg:max-w-[920px] max-h-[56dvh] sm:max-h-[48dvh] rounded-2xl'
+                : 'max-w-[540px] max-h-[90dvh] border-b-0 sm:border-b rounded-t-2xl sm:rounded-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))]'
+            }`}
           >
-            <div className="sticky top-0 z-10 bg-zinc-950/95 backdrop-blur-md border-b border-white/[0.08] px-4 pt-2.5 pb-3 flex items-center justify-between">
+            <div
+              className={`sticky top-0 z-10 bg-zinc-950/70 backdrop-blur-xl border-b border-white/[0.08] flex items-center justify-between ${
+                floatingOverViewer ? 'px-3.5 py-2' : 'px-4 pt-2.5 pb-3'
+              }`}
+            >
               <div>
-                <div className="sm:hidden w-10 h-1 rounded-full bg-white/25 mx-auto mb-2.5 -mt-1" />
-                <h2 className="text-[17px] font-bold text-white">
-                  {isEditing ? 'Edit Media' : 'Tambah Link'}
+                {!floatingOverViewer && (
+                  <div className="sm:hidden w-10 h-1 rounded-full bg-white/25 mx-auto mb-2.5 -mt-1" />
+                )}
+                <h2 className={`${floatingOverViewer ? 'text-[14px] sm:text-[15px]' : 'text-[17px]'} font-semibold text-white`}>
+                  {isEditing ? 'Edit Media' : 'Tambah Link Baru'}
                 </h2>
               </div>
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Tutup"
-                className="w-11 h-11 -mr-1.5 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer"
+                className={`${
+                  floatingOverViewer ? 'w-8 h-8' : 'w-10 h-10 -mr-1.5'
+                } rounded-full hover:bg-white/[0.12] text-white/65 hover:text-white flex items-center justify-center transition-colors cursor-pointer`}
               >
-                <X size={21} />
+                <X size={floatingOverViewer ? 17 : 20} />
               </button>
             </div>
 
-            <form onSubmit={onSubmit} className="p-4 space-y-4">
+            <form
+              onSubmit={onSubmit}
+              className={
+                floatingOverViewer
+                  ? 'p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-4 items-start'
+                  : 'p-4 space-y-4'
+              }
+            >
+              <div className={floatingOverViewer ? 'lg:col-span-6 space-y-2.5' : 'space-y-4'}>
               {/* Paste Link Input */}
               <div className="space-y-1.5">
                 <label className="block text-[13px] font-medium text-zinc-400">
@@ -207,7 +233,7 @@ export function AddEditBottomSheet({
                     onChange={(e) => onPrimaryUrlChange(e.target.value)}
                     onPaste={onPrimaryUrlPaste}
                     placeholder="https://..."
-                    className="flex-1 min-w-0 min-h-[48px] rounded-2xl border border-white/[0.14] focus:border-[#1d9bf0] bg-black px-4 text-[15px] text-white placeholder:text-zinc-600 outline-none transition-colors"
+                    className="flex-1 min-w-0 min-h-[48px] rounded-2xl border border-white/[0.12] focus:border-[#1d9bf0] bg-white/[0.06] px-4 text-[15px] text-white placeholder:text-zinc-600 outline-none transition-colors"
                   />
                   <button
                     type="button"
@@ -287,9 +313,12 @@ export function AddEditBottomSheet({
                 </div>
               )}
 
+              </div>
+
+              <div className={floatingOverViewer ? 'lg:col-span-6 space-y-2.5' : 'space-y-4'}>
               {/* Category Picker */}
-              <div className="space-y-2">
-                <label className="block text-[13px] font-medium text-zinc-400">
+              <div className="space-y-1.5">
+                <label className="block text-[12px] font-medium text-white/60">
                   Kategori
                 </label>
                 <input
@@ -298,7 +327,7 @@ export function AddEditBottomSheet({
                   value={categoryInput}
                   onChange={(e) => onCategoryChange(e.target.value)}
                   placeholder="Contoh: Desain, Referensi, Inspirasi"
-                  className="w-full min-h-[48px] rounded-2xl border border-white/[0.14] focus:border-[#1d9bf0] bg-black px-4 text-[15px] text-white placeholder:text-zinc-600 outline-none transition-colors"
+                  className="w-full min-h-[48px] rounded-2xl border border-white/[0.12] focus:border-[#1d9bf0] bg-white/[0.06] px-4 text-[15px] text-white placeholder:text-zinc-600 outline-none transition-colors"
                 />
                 <datalist id="vault-category-list">
                   {availableCategories.map((cat) => (
@@ -338,7 +367,7 @@ export function AddEditBottomSheet({
                   value={titleInput}
                   onChange={(e) => onTitleChange(e.target.value)}
                   placeholder="Tambahkan judul singkat..."
-                  className="w-full min-h-[48px] rounded-2xl border border-white/[0.14] focus:border-[#1d9bf0] bg-black px-4 text-[15px] text-white placeholder:text-zinc-600 outline-none transition-colors"
+                  className="w-full min-h-[48px] rounded-2xl border border-white/[0.12] focus:border-[#1d9bf0] bg-white/[0.06] px-4 text-[15px] text-white placeholder:text-zinc-600 outline-none transition-colors"
                 />
               </div>
 
@@ -353,7 +382,7 @@ export function AddEditBottomSheet({
                     value={accountNameInput}
                     onChange={(e) => onAccountNameChange(e.target.value)}
                     placeholder="Contoh: @namaakun atau nama kreator"
-                    className="w-full min-h-[48px] rounded-2xl border border-white/[0.14] focus:border-[#1d9bf0] bg-black px-4 text-[15px] text-white placeholder:text-zinc-600 outline-none transition-colors"
+                    className="w-full min-h-[48px] rounded-2xl border border-white/[0.12] focus:border-[#1d9bf0] bg-white/[0.06] px-4 text-[15px] text-white placeholder:text-zinc-600 outline-none transition-colors"
                   />
                 </div>
               )}
@@ -369,7 +398,7 @@ export function AddEditBottomSheet({
                     value={captionInput}
                     onChange={(e) => onCaptionChange(e.target.value)}
                     placeholder="Teks caption konten..."
-                    className="w-full rounded-2xl border border-white/[0.14] focus:border-[#1d9bf0] bg-black px-4 py-3 text-[15px] text-white placeholder:text-zinc-600 outline-none transition-colors resize-none"
+                    className="w-full rounded-2xl border border-white/[0.12] focus:border-[#1d9bf0] bg-white/[0.06] px-4 py-3 text-[15px] text-white placeholder:text-zinc-600 outline-none transition-colors resize-none"
                   />
                 </div>
               )}
@@ -450,11 +479,14 @@ export function AddEditBottomSheet({
               <button
                 type="submit"
                 disabled={isExtracting || isUploadingManual || isUploadingVideo}
-                className="w-full min-h-[50px] rounded-full bg-[#1d9bf0] hover:bg-[#1a8cd8] disabled:opacity-50 text-white text-[15px] font-bold active:scale-[0.99] transition-all cursor-pointer inline-flex items-center justify-center gap-2"
+                className={`w-full ${
+                  floatingOverViewer ? 'min-h-[42px] text-[13.5px]' : 'min-h-[48px] text-[15px]'
+                } rounded-2xl bg-[#1d9bf0] hover:bg-[#1a8cd8] disabled:opacity-50 text-white font-semibold active:scale-[0.985] transition-all duration-150 cursor-pointer inline-flex items-center justify-center gap-2`}
               >
-                {isExtracting && <Loader2 size={18} className="animate-spin" />}
+                {isExtracting && <Loader2 size={17} className="animate-spin" />}
                 <span>Simpan</span>
               </button>
+              </div>
             </form>
           </motion.div>
         </motion.div>

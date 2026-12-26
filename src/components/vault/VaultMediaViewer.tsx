@@ -1279,20 +1279,20 @@ export function VaultMediaViewer({
               }
             }}
             aria-label={isExpanded ? 'Keluar layar penuh' : 'Tutup'}
-            className="w-11 h-11 rounded-full bg-black/55 hover:bg-white/15 active:scale-95 flex items-center justify-center text-white transition-colors cursor-pointer"
+            className="w-10 h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.16] backdrop-blur-xl border border-white/[0.12] active:scale-95 flex items-center justify-center text-white/90 hover:text-white transition-all duration-150 cursor-pointer"
           >
-            {isExpanded ? <Minimize2 size={20} strokeWidth={2} /> : <X size={23} strokeWidth={2} />}
+            {isExpanded ? <Minimize2 size={18} strokeWidth={1.9} /> : <X size={20} strokeWidth={1.9} />}
           </button>
 
           {!isExpanded && (
             <div className="flex items-center gap-2 min-w-0">
               {total > 1 && (
-                <div className="rounded-full bg-black/65 border border-white/15 px-3 py-1 text-[12px] font-semibold tabular-nums text-white">
+                <div className="rounded-full bg-white/[0.08] backdrop-blur-xl border border-white/[0.12] px-3 py-1 text-[11.5px] font-medium tabular-nums text-white/95">
                   {slideIndex + 1}/{total}
                 </div>
               )}
               {queueInfo && queueInfo.total > 1 && (
-                <div className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium tabular-nums text-zinc-200">
+                <div className="rounded-full bg-white/[0.06] backdrop-blur-xl border border-white/[0.08] px-2.5 py-1 text-[11px] font-medium tabular-nums text-white/75">
                   {queueInfo.mediaType === 'video' ? 'Video' : 'Foto'} {queueInfo.index + 1}/{queueInfo.total}
                 </div>
               )}
@@ -1305,9 +1305,9 @@ export function VaultMediaViewer({
                 type="button"
                 onClick={() => setShowMobileOthers(true)}
                 aria-label="Lihat konten lainnya"
-                className="lg:hidden h-10 px-3 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                className="lg:hidden h-10 px-3 rounded-full bg-white/[0.08] hover:bg-white/[0.16] backdrop-blur-xl border border-white/[0.12] text-[11px] font-medium text-white inline-flex items-center gap-1.5 active:scale-95 transition-all duration-150 cursor-pointer"
               >
-                <LayoutGrid size={14} />
+                <LayoutGrid size={13.5} />
                 <span>Lainnya ({otherItems.length})</span>
               </button>
             )}
@@ -1316,12 +1316,12 @@ export function VaultMediaViewer({
                 type="button"
                 onClick={toggleExpand}
                 aria-label="Perlebar layar"
-                className="w-11 h-11 rounded-full bg-black/55 hover:bg-white/15 active:scale-95 flex items-center justify-center text-white transition-colors cursor-pointer"
+                className="w-10 h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.16] backdrop-blur-xl border border-white/[0.12] active:scale-95 flex items-center justify-center text-white/90 hover:text-white transition-all duration-150 cursor-pointer"
               >
-                <Maximize2 size={19} strokeWidth={2} />
+                <Maximize2 size={17} strokeWidth={1.9} />
               </button>
             ) : (
-              <div className="w-11 h-11 shrink-0 hidden lg:block" aria-hidden="true" />
+              <div className="w-10 h-10 shrink-0 hidden lg:block" aria-hidden="true" />
             )}
           </div>
         </div>
@@ -1439,30 +1439,33 @@ export function VaultMediaViewer({
           </div>
         )}
 
-        {/* Account Name, Category & Caption at Bottom Front of Content */}
+        {/* Account Name, Category & Caption — Minimal Translucent Glass Strip */}
         {!isExpanded && (displayAccount || displayCaption || item.category) && (
           <div
-            className="relative z-20 px-4 py-2 bg-black/85 border-t border-white/[0.06]"
+            className="relative z-20 px-4 pt-2.5 pb-1.5 bg-black/35 backdrop-blur-xl border-t border-white/[0.06]"
             onClick={() => {
               if (displayCaption.length > 90) setCaptionExpanded((v) => !v);
             }}
           >
-            <div className="max-w-[600px] mx-auto space-y-1">
-              <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="max-w-[600px] mx-auto space-y-0.5">
+              <div className="flex items-center gap-2 min-w-0 text-[12.5px]">
                 {displayAccount && (
-                  <p className="text-[13px] font-semibold text-white truncate">
+                  <p className="font-semibold text-white/95 truncate">
                     {displayAccount}
                   </p>
                 )}
+                {displayAccount && item.category && (
+                  <span className="text-white/35 shrink-0" aria-hidden="true">·</span>
+                )}
                 {item.category && (
-                  <span className="shrink-0 max-w-[160px] truncate rounded-full border border-white/[0.16] bg-white/[0.07] px-2.5 py-0.5 text-[10px] font-medium text-zinc-200">
+                  <span className="shrink-0 max-w-[160px] truncate text-[11.5px] font-medium text-white/65">
                     {item.category}
                   </span>
                 )}
               </div>
               {displayCaption && (
                 <p
-                  className={`text-[12px] leading-relaxed text-zinc-300 ${
+                  className={`text-[12px] leading-relaxed text-white/75 ${
                     captionExpanded ? 'max-h-36 overflow-y-auto whitespace-pre-line' : 'line-clamp-2'
                   }`}
                 >
@@ -1473,10 +1476,10 @@ export function VaultMediaViewer({
           </div>
         )}
 
-        {/* Bottom Action Bar */}
+        {/* Minimal Floating Frosted-Glass Action Dock */}
         {!isExpanded && (
-          <div className="relative z-20 border-t border-white/[0.1] bg-black/95 px-2 pt-1 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-            <div className="max-w-[600px] mx-auto flex items-center justify-around">
+          <div className="relative z-20 px-3 pt-1.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/75 via-black/35 to-transparent">
+            <div className="max-w-[440px] mx-auto flex items-center justify-around gap-0.5 px-2 py-1 rounded-2xl bg-white/[0.07] backdrop-blur-2xl border border-white/[0.12] shadow-[0_8px_32px_rgba(0,0,0,0.45)]">
               {safeSource ? (
                 <a
                   href={safeSource}
@@ -1484,18 +1487,23 @@ export function VaultMediaViewer({
                   rel="noopener noreferrer nofollow"
                   referrerPolicy="no-referrer"
                   aria-label="Buka sumber asli"
-                  className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors"
+                  title="Buka sumber asli"
+                  className="group flex-1 h-11 rounded-xl hover:bg-white/[0.12] active:scale-[0.94] flex flex-col items-center justify-center gap-0.5 text-white/80 hover:text-white transition-all duration-150"
                 >
-                  <ExternalLink size={21} strokeWidth={1.85} />
+                  <ExternalLink size={17} strokeWidth={1.75} className="transition-transform duration-150 group-hover:-translate-y-px" />
+                  <span className="text-[9.5px] font-medium leading-none tracking-wide text-white/60 group-hover:text-white/95 hidden sm:block">
+                    Sumber
+                  </span>
                 </a>
               ) : (
                 <button
                   type="button"
                   disabled
                   aria-label="Sumber tidak tersedia"
-                  className="w-12 h-12 rounded-full flex items-center justify-center text-zinc-700"
+                  className="flex-1 h-11 rounded-xl flex flex-col items-center justify-center gap-0.5 text-white/25"
                 >
-                  <ExternalLink size={21} strokeWidth={1.85} />
+                  <ExternalLink size={17} strokeWidth={1.75} />
+                  <span className="text-[9.5px] font-medium leading-none hidden sm:block">Sumber</span>
                 </button>
               )}
 
@@ -1503,13 +1511,17 @@ export function VaultMediaViewer({
                 type="button"
                 onClick={() => onCopy(item.id, safeSource || activeMedia?.url || '')}
                 aria-label="Salin link"
-                className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
+                title="Salin link"
+                className="group flex-1 h-11 rounded-xl hover:bg-white/[0.12] active:scale-[0.94] flex flex-col items-center justify-center gap-0.5 text-white/80 hover:text-white transition-all duration-150 cursor-pointer"
               >
                 {isCopied ? (
-                  <Check size={21} strokeWidth={2.2} className="text-[#1d9bf0]" />
+                  <Check size={17} strokeWidth={2.2} className="text-[#38bdf8]" />
                 ) : (
-                  <Copy size={21} strokeWidth={1.85} />
+                  <Copy size={17} strokeWidth={1.75} className="transition-transform duration-150 group-hover:-translate-y-px" />
                 )}
+                <span className={`text-[9.5px] font-medium leading-none tracking-wide hidden sm:block ${isCopied ? 'text-[#38bdf8]' : 'text-white/60 group-hover:text-white/95'}`}>
+                  {isCopied ? 'Disalin' : 'Salin'}
+                </span>
               </button>
 
               <button
@@ -1520,16 +1532,24 @@ export function VaultMediaViewer({
                   onDownload(activeMedia, displayCaption || displayAccount || 'media', slideIndex, downloadKey);
                 }}
                 aria-label="Unduh"
-                className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 disabled:opacity-40 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
+                title="Unduh media"
+                className="group flex-1 h-11 rounded-xl hover:bg-white/[0.12] active:scale-[0.94] disabled:opacity-35 flex flex-col items-center justify-center gap-0.5 text-white/80 hover:text-white transition-all duration-150 cursor-pointer"
               >
                 {isDownloading ? (
-                  <Loader2 size={21} className="animate-spin text-[#1d9bf0]" />
+                  <Loader2 size={17} className="animate-spin text-[#38bdf8]" />
                 ) : isDownloaded ? (
-                  <Check size={21} strokeWidth={2.2} className="text-emerald-400" />
+                  <Check size={17} strokeWidth={2.2} className="text-emerald-400" />
                 ) : (
-                  <Download size={21} strokeWidth={1.85} />
+                  <Download size={17} strokeWidth={1.75} className="transition-transform duration-150 group-hover:-translate-y-px" />
                 )}
+                <span className={`text-[9.5px] font-medium leading-none tracking-wide hidden sm:block ${isDownloaded ? 'text-emerald-400' : 'text-white/60 group-hover:text-white/95'}`}>
+                  {isDownloaded ? 'Selesai' : 'Unduh'}
+                </span>
               </button>
+
+              {(onOpenHistory || canModify) && (
+                <span className="h-6 w-px bg-white/[0.12] shrink-0 mx-0.5" aria-hidden="true" />
+              )}
 
               {onOpenHistory && (
                 <button
@@ -1537,9 +1557,12 @@ export function VaultMediaViewer({
                   onClick={() => onOpenHistory(item)}
                   aria-label="Riwayat"
                   title="Riwayat versi"
-                  className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
+                  className="group flex-1 h-11 rounded-xl hover:bg-white/[0.12] active:scale-[0.94] flex flex-col items-center justify-center gap-0.5 text-white/80 hover:text-white transition-all duration-150 cursor-pointer"
                 >
-                  <History size={20} strokeWidth={1.85} />
+                  <History size={16.5} strokeWidth={1.75} className="transition-transform duration-150 group-hover:-translate-y-px" />
+                  <span className="text-[9.5px] font-medium leading-none tracking-wide text-white/60 group-hover:text-white/95 hidden sm:block">
+                    Riwayat
+                  </span>
                 </button>
               )}
 
@@ -1549,18 +1572,26 @@ export function VaultMediaViewer({
                     type="button"
                     onClick={() => onEdit(item)}
                     aria-label="Edit"
-                    className="w-12 h-12 rounded-full hover:bg-white/10 active:scale-95 flex items-center justify-center text-zinc-200 hover:text-white transition-colors cursor-pointer"
+                    title="Edit media"
+                    className="group flex-1 h-11 rounded-xl hover:bg-white/[0.12] active:scale-[0.94] flex flex-col items-center justify-center gap-0.5 text-white/80 hover:text-white transition-all duration-150 cursor-pointer"
                   >
-                    <Pencil size={20} strokeWidth={1.85} />
+                    <Pencil size={16.5} strokeWidth={1.75} className="transition-transform duration-150 group-hover:-translate-y-px" />
+                    <span className="text-[9.5px] font-medium leading-none tracking-wide text-white/60 group-hover:text-white/95 hidden sm:block">
+                      Edit
+                    </span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => onRequestDelete(item)}
                     aria-label="Hapus"
-                    className="w-12 h-12 rounded-full hover:bg-rose-500/15 active:scale-95 flex items-center justify-center text-rose-400 hover:text-rose-300 transition-colors cursor-pointer"
+                    title="Hapus media"
+                    className="group flex-1 h-11 rounded-xl hover:bg-rose-500/20 active:scale-[0.94] flex flex-col items-center justify-center gap-0.5 text-rose-300/90 hover:text-rose-200 transition-all duration-150 cursor-pointer"
                   >
-                    <Trash2 size={20} strokeWidth={1.85} />
+                    <Trash2 size={16.5} strokeWidth={1.75} className="transition-transform duration-150 group-hover:-translate-y-px" />
+                    <span className="text-[9.5px] font-medium leading-none tracking-wide text-rose-300/75 group-hover:text-rose-200 hidden sm:block">
+                      Hapus
+                    </span>
                   </button>
                 </>
               )}
@@ -1590,7 +1621,7 @@ export function VaultMediaViewer({
               {(onNavigateTab || onAddLink || onLogout) && (
                 <nav
                   aria-label="Navigasi Secret Lock"
-                  className="flex-1 flex items-center justify-center flex-wrap gap-1 min-w-0"
+                  className="flex-1 flex items-center justify-center flex-wrap gap-1 min-w-0 px-1.5 py-1 rounded-2xl bg-white/[0.05] backdrop-blur-xl border border-white/[0.10]"
                 >
                   {onNavigateTab &&
                     (
@@ -1609,16 +1640,16 @@ export function VaultMediaViewer({
                           onClick={() => onNavigateTab(id)}
                           title={label}
                           aria-label={label}
-                          className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1 text-[11px] font-medium border transition-colors cursor-pointer ${
+                          className={`h-8 px-2.5 rounded-xl inline-flex items-center gap-1.5 text-[11px] font-medium transition-all duration-150 cursor-pointer active:scale-95 whitespace-nowrap ${
                             active
-                              ? 'bg-white text-zinc-950 border-transparent'
-                              : 'bg-white/[0.04] hover:bg-white/[0.12] text-zinc-200 border-white/[0.1]'
+                              ? 'bg-white text-zinc-950 shadow-sm'
+                              : 'text-white/75 hover:text-white hover:bg-white/[0.10]'
                           }`}
                         >
-                          <Icon size={13} />
+                          <Icon size={13} strokeWidth={1.85} />
                           <span className="hidden xl:inline">{label}</span>
                           {id === 'trash' && trashCount > 0 && (
-                            <span className="text-[9px] font-bold px-1 rounded-full bg-rose-500/20 text-rose-300 tabular-nums">
+                            <span className="text-[9.5px] font-semibold px-1 rounded-md bg-rose-500/20 text-rose-300 tabular-nums">
                               {trashCount}
                             </span>
                           )}
@@ -1632,9 +1663,9 @@ export function VaultMediaViewer({
                       onClick={onAddLink}
                       title="Tambahkan Link"
                       aria-label="Tambahkan Link"
-                      className="h-8 px-2.5 rounded-lg bg-[#1d9bf0] hover:bg-[#1a8cd8] text-white inline-flex items-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer"
+                      className="h-8 px-2.5 rounded-xl bg-[#1d9bf0]/90 hover:bg-[#1d9bf0] text-white inline-flex items-center gap-1 text-[11px] font-semibold transition-all duration-150 active:scale-95 cursor-pointer whitespace-nowrap"
                     >
-                      <Plus size={13} strokeWidth={2.4} />
+                      <Plus size={13} strokeWidth={2.3} />
                       <span className="hidden xl:inline">Tambah Link</span>
                     </button>
                   )}
@@ -1645,9 +1676,9 @@ export function VaultMediaViewer({
                       onClick={onLogout}
                       title="Keluar"
                       aria-label="Keluar"
-                      className="h-8 px-2.5 rounded-lg border border-white/[0.12] hover:bg-rose-500/15 hover:border-rose-500/35 text-zinc-300 hover:text-rose-200 inline-flex items-center gap-1 text-[11px] font-medium transition-colors cursor-pointer"
+                      className="h-8 px-2.5 rounded-xl hover:bg-rose-500/18 text-white/70 hover:text-rose-200 inline-flex items-center gap-1 text-[11px] font-medium transition-all duration-150 active:scale-95 cursor-pointer whitespace-nowrap"
                     >
-                      <LogOut size={13} />
+                      <LogOut size={13} strokeWidth={1.85} />
                       <span className="hidden xl:inline">Keluar</span>
                     </button>
                   )}
@@ -1724,12 +1755,12 @@ export function VaultMediaViewer({
       {/* Mobile Drawer: All other contents in original aspect ratio + quick nav */}
       {hasSidebar && !isExpanded && showMobileOthers && (
         <div
-          className="lg:hidden fixed inset-0 z-40 bg-black/85 flex flex-col justify-end"
+          className="lg:hidden fixed inset-0 z-40 bg-black/55 backdrop-blur-sm flex flex-col justify-end"
           onClick={() => setShowMobileOthers(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-h-[85dvh] bg-zinc-950 border-t border-white/[0.14] rounded-t-2xl flex flex-col overflow-hidden"
+            className="w-full max-h-[85dvh] bg-zinc-950/82 backdrop-blur-2xl border-t border-white/[0.14] rounded-t-2xl flex flex-col overflow-hidden"
           >
             <div className="shrink-0 px-3.5 py-2.5 border-b border-white/[0.08] space-y-2">
               <div className="flex items-center justify-between gap-2">

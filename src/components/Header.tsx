@@ -392,10 +392,10 @@ export default function Header({ setView, currentView }: HeaderProps) {
            bannerAccent ? 'header-shell--accent-scrolled' : 'shadow-xs border-zinc-200/70 dark:border-zinc-800/80'
           }` 
         : hasHeroBanner
-        ? `bg-white/75 dark:bg-[#0A0A0C]/65 backdrop-blur-xl ${
-           bannerAccent ? 'header-shell--accent' : 'shadow-xs border-white/45 dark:border-white/15'
+        ? `bg-white/68 dark:bg-[#0A0A0C]/58 backdrop-blur-2xl ${
+           bannerAccent ? 'header-shell--accent' : 'shadow-xs border-white/45 dark:border-white/[0.12]'
           }`
-        : 'bg-white/92 dark:bg-[#0A0A0C]/92 backdrop-blur-md border-zinc-200/70 dark:border-zinc-800/80'
+        : 'bg-white/78 dark:bg-[#0A0A0C]/72 backdrop-blur-2xl border-zinc-200/60 dark:border-white/[0.08]'
       }`}
      >
      {/* Logo ALFREELNC & Logo Kolaborasi (jika aktif) */}
