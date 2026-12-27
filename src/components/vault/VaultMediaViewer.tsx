@@ -44,21 +44,21 @@ import {
   buildSocialProxyUrl,
   buildSocialVideoProxyUrl,
   cacheSingleVaultMediaUrl,
-  cacheSingleVaultVideoUrl,
   getCachedMediaObjectUrl,
-  getCachedVideoObjectUrl,
   getLocalVideoObjectUrl,
   getVaultItemMedia,
+  getYoutubeEmbedUrl,
   isHlsVideoUrl,
   isLocalVideoRefUrl,
   isSafeRasterDataUrl,
-  isSocialCdnNeedingProxy,
   isSocialCdnProxyEligible,
   sanitizeExternalUrl,
   type SecretVaultItem,
   type VaultMediaItem,
 } from '../../lib/secretVault';
 import { VaultFeedCard } from './VaultFeedCard';
+
+const MEDIA_LOAD_TIMEOUT_MS = 10_000;
 
 export type ViewerNavTab = 'home' | 'search' | 'history' | 'trash' | 'settings';
 
@@ -91,6 +91,8 @@ interface VaultMediaViewerProps {
   onOpenHistory?: (item: SecretVaultItem) => void;
   onSlideChange?: (idx: number) => void;
   onPlaybackFailed?: (itemId: string, mediaUrl: string) => void;
+  decryptTimeMs?: number | null;
+  onMediaLoadTime?: (ms: number, kind: 'video' | 'image' | 'embed') => void;
 }
 
 function formatViewerAccount(item: SecretVaultItem): string {
@@ -127,6 +129,7 @@ function formatVideoTime(seconds: number): string {
 function ViewerVideoSlide({
   media,
   alt,
+  sourceUrl,
   isActive,
   isMuted,
   isExpanded,
@@ -139,9 +142,11 @@ function ViewerVideoSlide({
   onControlsVisibilityChange,
   onPlaybackFailed,
   onAspectRatio,
+  onLoadTime,
 }: {
   media: VaultMediaItem;
   alt: string;
+  sourceUrl?: string;
   isActive: boolean;
   isMuted: boolean;
   isExpanded: boolean;
@@ -154,25 +159,29 @@ function ViewerVideoSlide({
   onControlsVisibilityChange?: (visible: boolean) => void;
   onPlaybackFailed?: (mediaUrl: string) => void;
   onAspectRatio?: (ratio: number) => void;
+  onLoadTime?: (ms: number) => void;
 }) {
   const isLocal = isLocalVideoRefUrl(media.url);
   const isHls = !isLocal && (media.format === 'hls' || isHlsVideoUrl(media.url));
+  const proxyEligible = !isLocal && isSocialCdnProxyEligible(media.url);
+  const externalOpenUrl = sanitizeExternalUrl(sourceUrl || media.url) || '';
 
+  // Direct-first loading: never force serverless proxy on initial playback
   const [src, setSrc] = useState<string>(() => {
     if (isLocal || isHls) return '';
-    if (isSocialCdnNeedingProxy(media.url)) return buildSocialVideoProxyUrl(media.url);
     return media.url;
   });
   const [posterSrc, setPosterSrc] = useState<string | undefined>(() => {
     if (!media.poster) return undefined;
     if (isSafeRasterDataUrl(media.poster)) return media.poster;
-    if (isSocialCdnNeedingProxy(media.poster)) return buildSocialProxyUrl(media.poster);
     return media.poster;
   });
-  const [useHlsProxy, setUseHlsProxy] = useState<boolean>(isSocialCdnNeedingProxy(media.url));
-  const [usedVideoProxy, setUsedVideoProxy] = useState<boolean>(isSocialCdnNeedingProxy(media.url));
+  const [useHlsProxy, setUseHlsProxy] = useState<boolean>(false);
+  const [usedVideoProxy, setUsedVideoProxy] = useState<boolean>(false);
+  const [retryTick, setRetryTick] = useState<number>(0);
   const [ready, setReady] = useState<boolean>(false);
   const [failed, setFailed] = useState<boolean>(false);
+  const [errorReason, setErrorReason] = useState<'timeout' | 'error' | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [isBuffering, setIsBuffering] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
@@ -182,6 +191,9 @@ function ViewerVideoSlide({
   const [centerFlash, setCenterFlash] = useState<'play' | 'pause' | null>(null);
   const [controlsVisible, setControlsVisible] = useState<boolean>(true);
   const [autoplayMuted, setAutoplayMuted] = useState<boolean>(false);
+  const loadStartRef = useRef<number>(typeof performance !== 'undefined' ? performance.now() : Date.now());
+  const reportedLoadRef = useRef<boolean>(false);
+  const loadTimeoutRef = useRef<number | null>(null);
 
   const effectiveMuted = isMuted || autoplayMuted;
 
@@ -251,44 +263,77 @@ function ViewerVideoSlide({
     flashTimerRef.current = window.setTimeout(() => setCenterFlash(null), 550);
   }, []);
 
+  const clearLoadTimeout = useCallback(() => {
+    if (loadTimeoutRef.current) {
+      window.clearTimeout(loadTimeoutRef.current);
+      loadTimeoutRef.current = null;
+    }
+  }, []);
+
+  const markMediaReady = useCallback(() => {
+    clearLoadTimeout();
+    setReady(true);
+    setErrorReason(null);
+    if (!reportedLoadRef.current) {
+      reportedLoadRef.current = true;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const elapsed = Math.max(0, Math.round(now - loadStartRef.current));
+      onLoadTime?.(elapsed);
+    }
+  }, [clearLoadTimeout, onLoadTime]);
+
+  useEffect(() => {
+    return () => clearLoadTimeout();
+  }, [clearLoadTimeout]);
+
+  useEffect(() => {
+    if (ready || failed) {
+      clearLoadTimeout();
+      return;
+    }
+    clearLoadTimeout();
+    loadTimeoutRef.current = window.setTimeout(() => {
+      setErrorReason('timeout');
+      setFailed(true);
+      setIsBuffering(false);
+    }, MEDIA_LOAD_TIMEOUT_MS);
+    return () => clearLoadTimeout();
+  }, [ready, failed, src, useHlsProxy, retryTick, clearLoadTimeout]);
+
   useEffect(() => {
     let active = true;
+    loadStartRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    reportedLoadRef.current = false;
     setReady(false);
     setFailed(false);
+    setErrorReason(null);
     setIsPlaying(false);
     setIsBuffering(false);
     setCurrentTime(0);
     setDuration(0);
     setBufferedEnd(0);
     setAutoplayMuted(false);
-    setUseHlsProxy(isSocialCdnNeedingProxy(media.url));
-    setUsedVideoProxy(isSocialCdnNeedingProxy(media.url));
+    setUseHlsProxy(false);
+    setUsedVideoProxy(false);
 
     if (isLocal) {
       setSrc('');
       void getLocalVideoObjectUrl(media.url).then((objectUrl) => {
         if (!active) return;
         if (objectUrl) setSrc(objectUrl);
-        else setFailed(true);
-      });
-    } else if (!isHls) {
-      const streamUrl = isSocialCdnNeedingProxy(media.url)
-        ? buildSocialVideoProxyUrl(media.url)
-        : media.url;
-      setSrc('');
-      void getCachedVideoObjectUrl(media.url).then((cachedUrl) => {
-        if (!active) return;
-        if (cachedUrl) {
-          setSrc(cachedUrl);
-        } else {
-          setSrc(streamUrl);
-          // Warm browser cache in background so re-opening uses 0 internet quota
-          void cacheSingleVaultVideoUrl(media.url);
+        else {
+          setErrorReason('error');
+          setFailed(true);
         }
       });
+    } else if (!isHls) {
+      // Direct stream from original source URL (no competing background download, no forced proxy)
+      const bustSep = media.url.includes('?') ? '&' : '?';
+      setSrc(retryTick > 0 ? `${media.url}${bustSep}_rt=${retryTick}` : media.url);
     }
 
     if (media.poster && !isSafeRasterDataUrl(media.poster)) {
+      setPosterSrc(media.poster);
       void getCachedMediaObjectUrl(media.poster).then((blobUrl) => {
         if (!active || !blobUrl) return;
         setPosterSrc(blobUrl);
@@ -298,7 +343,7 @@ function ViewerVideoSlide({
     return () => {
       active = false;
     };
-  }, [media.url, media.poster, isLocal, isHls]);
+  }, [media.url, media.poster, isLocal, isHls, retryTick]);
 
   useEffect(() => {
     if (!isHls || failed) return;
@@ -331,10 +376,13 @@ function ViewerVideoSlide({
       hls.on(Hls.Events.ERROR, (_ev, data) => {
         if (!data.fatal) return;
         hls.destroy();
-        if (!useHlsProxy) {
+        if (!useHlsProxy && isSocialCdnProxyEligible(media.url)) {
+          loadStartRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
           setUseHlsProxy(true);
           return;
         }
+        clearLoadTimeout();
+        setErrorReason('error');
         setFailed(true);
         onPlaybackFailed?.(media.url);
       });
@@ -344,10 +392,12 @@ function ViewerVideoSlide({
     } else if (vid.canPlayType('application/vnd.apple.mpegurl')) {
       vid.src = hlsUrl;
     } else {
+      clearLoadTimeout();
+      setErrorReason('error');
       setFailed(true);
       onPlaybackFailed?.(media.url);
     }
-  }, [isHls, media.url, useHlsProxy, failed, onPlaybackFailed]);
+  }, [isHls, media.url, useHlsProxy, failed, onPlaybackFailed, clearLoadTimeout]);
 
   useEffect(() => {
     const vid = videoRef.current;
@@ -505,17 +555,39 @@ function ViewerVideoSlide({
   };
 
   const handleVideoError = () => {
-    if (isHls && !useHlsProxy) {
+    if (isHls && !useHlsProxy && proxyEligible) {
+      loadStartRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
       setUseHlsProxy(true);
       return;
     }
-    if (!isLocal && !isHls && !usedVideoProxy) {
+    if (!isLocal && !isHls && !usedVideoProxy && proxyEligible) {
+      loadStartRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
       setUsedVideoProxy(true);
       setSrc(buildSocialVideoProxyUrl(media.url));
       return;
     }
+    clearLoadTimeout();
+    setErrorReason('error');
     setFailed(true);
     onPlaybackFailed?.(media.url);
+  };
+
+  const handleRetryDirect = () => {
+    setRetryTick((t) => t + 1);
+  };
+
+  const handleRetryViaProxy = () => {
+    loadStartRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    reportedLoadRef.current = false;
+    setFailed(false);
+    setReady(false);
+    setErrorReason(null);
+    if (isHls) {
+      setUseHlsProxy(true);
+    } else {
+      setUsedVideoProxy(true);
+      setSrc(buildSocialVideoProxyUrl(media.url));
+    }
   };
 
   const stopGesturePropagation = (e: React.SyntheticEvent) => {
@@ -527,16 +599,60 @@ function ViewerVideoSlide({
 
   if (failed) {
     return (
-      <div className="flex flex-col items-center justify-center w-full h-full px-6 text-center gap-3">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex flex-col items-center justify-center w-full h-full px-6 text-center gap-3.5"
+      >
         {posterSrc && (
           <img
             src={posterSrc}
             alt={alt}
+            loading="lazy"
             referrerPolicy="no-referrer"
-            className="max-h-[60vh] max-w-full rounded-2xl object-contain opacity-80"
+            className="max-h-[45vh] max-w-full rounded-2xl object-contain opacity-75 border border-white/10"
           />
         )}
-        <p className="text-sm text-zinc-400">Video tidak dapat diputar langsung di sini.</p>
+        <div className="space-y-1 max-w-sm">
+          <p className="text-sm font-semibold text-white">
+            {errorReason === 'timeout'
+              ? 'Video melebihi batas waktu 10 detik.'
+              : 'Video tidak dapat diputar langsung di sini.'}
+          </p>
+          <p className="text-xs text-zinc-400">
+            Coba muat ulang atau buka langsung di tab baru agar memakai pemutar asli penyedia.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={handleRetryDirect}
+            className="min-h-[40px] px-4 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <RotateCcw size={14} />
+            <span>Coba lagi</span>
+          </button>
+          {proxyEligible && !usedVideoProxy && !useHlsProxy && (
+            <button
+              type="button"
+              onClick={handleRetryViaProxy}
+              className="min-h-[40px] px-4 rounded-full bg-white/12 hover:bg-white/20 border border-white/20 text-white text-xs font-semibold cursor-pointer transition-colors"
+            >
+              Coba via proxy
+            </button>
+          )}
+          {externalOpenUrl && (
+            <a
+              href={externalOpenUrl}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              referrerPolicy="no-referrer"
+              className="min-h-[40px] px-4 rounded-full bg-[#1d9bf0] hover:bg-[#1a8cd8] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+            >
+              <ExternalLink size={14} />
+              <span>Buka di tab baru</span>
+            </a>
+          )}
+        </div>
       </div>
     );
   }
@@ -612,7 +728,7 @@ function ViewerVideoSlide({
           }}
           onLoadedMetadata={(e) => {
             const vid = e.currentTarget;
-            setReady(true);
+            markMediaReady();
             syncDuration(vid);
             syncBuffered(vid);
             if (vid.videoWidth > 0 && vid.videoHeight > 0) {
@@ -621,7 +737,7 @@ function ViewerVideoSlide({
           }}
           onDurationChange={(e) => syncDuration(e.currentTarget)}
           onCanPlay={(e) => {
-            setReady(true);
+            markMediaReady();
             setIsBuffering(false);
             syncDuration(e.currentTarget);
           }}
@@ -644,7 +760,7 @@ function ViewerVideoSlide({
           }}
           onWaiting={() => setIsBuffering(true)}
           onPlaying={() => {
-            setReady(true);
+            markMediaReady();
             setIsBuffering(false);
             setIsPlaying(true);
             scheduleHideControls();
@@ -828,36 +944,137 @@ function ViewerVideoSlide({
   );
 }
 
+function ViewerYoutubeSlide({
+  embedUrl,
+  sourceUrl,
+  alt,
+  onLoadTime,
+}: {
+  embedUrl: string;
+  sourceUrl?: string;
+  alt: string;
+  onLoadTime?: (ms: number) => void;
+}) {
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
+  const loadStartRef = useRef<number>(typeof performance !== 'undefined' ? performance.now() : Date.now());
+  const externalOpenUrl = sanitizeExternalUrl(sourceUrl || embedUrl) || '';
+
+  useEffect(() => {
+    loadStartRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    setReady(false);
+    setFailed(false);
+    const timer = window.setTimeout(() => {
+      setFailed(true);
+    }, MEDIA_LOAD_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [embedUrl, retryTick]);
+
+  if (failed) {
+    return (
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex flex-col items-center justify-center w-full h-full px-6 text-center gap-3.5"
+      >
+        <p className="text-sm font-semibold text-white">
+          Pemutar YouTube melebihi batas waktu 10 detik.
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => setRetryTick((t) => t + 1)}
+            className="min-h-[40px] px-4 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <RotateCcw size={14} />
+            <span>Coba lagi</span>
+          </button>
+          {externalOpenUrl && (
+            <a
+              href={externalOpenUrl}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              referrerPolicy="no-referrer"
+              className="min-h-[40px] px-4 rounded-full bg-[#1d9bf0] hover:bg-[#1a8cd8] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <ExternalLink size={14} />
+              <span>Buka di tab baru</span>
+            </a>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative flex items-center justify-center w-full h-full bg-black">
+      {!ready && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+          <Loader2 className="w-7 h-7 text-[#1d9bf0] animate-spin" />
+        </div>
+      )}
+      <iframe
+        key={`${embedUrl}_${retryTick}`}
+        src={embedUrl}
+        title={alt}
+        loading="lazy"
+        referrerPolicy="strict-origin-when-cross-origin"
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+        allowFullScreen
+        onLoad={() => {
+          setReady(true);
+          const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          onLoadTime?.(Math.max(0, Math.round(now - loadStartRef.current)));
+        }}
+        className="w-full max-w-4xl aspect-video max-h-full border-0 rounded-lg bg-black"
+      />
+    </div>
+  );
+}
+
 function ViewerImageSlide({
   media,
   alt,
+  sourceUrl,
   scale,
   translate,
   onAspectRatio,
+  onLoadTime,
 }: {
   media: VaultMediaItem;
   alt: string;
+  sourceUrl?: string;
   scale: number;
   translate: { x: number; y: number };
   onAspectRatio?: (ratio: number) => void;
+  onLoadTime?: (ms: number) => void;
 }) {
-  const [src, setSrc] = useState<string>(() => {
-    if (isSafeRasterDataUrl(media.url)) return media.url;
-    if (isSocialCdnNeedingProxy(media.url)) return buildSocialProxyUrl(media.url);
-    return media.url;
-  });
-  const [usedProxy, setUsedProxy] = useState<boolean>(isSocialCdnNeedingProxy(media.url));
-  const [loaded, setLoaded] = useState<boolean>(false);
+  // Direct-first loading: never force serverless proxy on initial image load
+  const [src, setSrc] = useState<string>(() => media.url);
+  const [usedProxy, setUsedProxy] = useState<boolean>(false);
+  const [loaded, setLoaded] = useState<boolean>(() => isSafeRasterDataUrl(media.url));
+  const [failed, setFailed] = useState<boolean>(false);
+  const [errorReason, setErrorReason] = useState<'timeout' | 'error' | null>(null);
+  const [retryTick, setRetryTick] = useState<number>(0);
+  const loadStartRef = useRef<number>(typeof performance !== 'undefined' ? performance.now() : Date.now());
+  const reportedRef = useRef<boolean>(false);
+  const proxyEligible = isSocialCdnProxyEligible(media.url);
+  const externalOpenUrl = sanitizeExternalUrl(sourceUrl || media.url) || '';
 
   useEffect(() => {
     let active = true;
-    setLoaded(false);
-    setUsedProxy(isSocialCdnNeedingProxy(media.url));
+    loadStartRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    reportedRef.current = false;
+    setLoaded(isSafeRasterDataUrl(media.url));
+    setFailed(false);
+    setErrorReason(null);
+    setUsedProxy(false);
+    const bustSep = media.url.includes('?') ? '&' : '?';
     setSrc(
       isSafeRasterDataUrl(media.url)
         ? media.url
-        : isSocialCdnNeedingProxy(media.url)
-        ? buildSocialProxyUrl(media.url)
+        : retryTick > 0
+        ? `${media.url}${bustSep}_rt=${retryTick}`
         : media.url
     );
     if (media.url && !isSafeRasterDataUrl(media.url)) {
@@ -873,7 +1090,69 @@ function ViewerImageSlide({
     return () => {
       active = false;
     };
-  }, [media.url]);
+  }, [media.url, retryTick]);
+
+  useEffect(() => {
+    if (loaded || failed) return;
+    const timer = window.setTimeout(() => {
+      setErrorReason('timeout');
+      setFailed(true);
+    }, MEDIA_LOAD_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [loaded, failed, src, retryTick]);
+
+  if (failed) {
+    return (
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex flex-col items-center justify-center w-full h-full px-6 text-center gap-3.5"
+      >
+        <p className="text-sm font-semibold text-white">
+          {errorReason === 'timeout'
+            ? 'Gambar melebihi batas waktu 10 detik.'
+            : 'Gambar tidak dapat dimuat langsung.'}
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => setRetryTick((t) => t + 1)}
+            className="min-h-[40px] px-4 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <RotateCcw size={14} />
+            <span>Coba lagi</span>
+          </button>
+          {proxyEligible && !usedProxy && (
+            <button
+              type="button"
+              onClick={() => {
+                loadStartRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+                reportedRef.current = false;
+                setFailed(false);
+                setLoaded(false);
+                setUsedProxy(true);
+                setSrc(buildSocialProxyUrl(media.url));
+              }}
+              className="min-h-[40px] px-4 rounded-full bg-white/12 hover:bg-white/20 border border-white/20 text-white text-xs font-semibold cursor-pointer"
+            >
+              Coba via proxy
+            </button>
+          )}
+          {externalOpenUrl && (
+            <a
+              href={externalOpenUrl}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              referrerPolicy="no-referrer"
+              className="min-h-[40px] px-4 rounded-full bg-[#1d9bf0] hover:bg-[#1a8cd8] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <ExternalLink size={14} />
+              <span>Buka di tab baru</span>
+            </a>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="relative flex items-center justify-center w-full h-full overflow-hidden select-none">
@@ -883,6 +1162,8 @@ function ViewerImageSlide({
       <img
         src={src}
         alt={alt}
+        loading="lazy"
+        decoding="async"
         draggable={false}
         referrerPolicy="no-referrer"
         onLoad={(e) => {
@@ -891,13 +1172,20 @@ function ViewerImageSlide({
             onAspectRatio?.(el.naturalWidth / el.naturalHeight);
           }
           setLoaded(true);
+          if (!reportedRef.current) {
+            reportedRef.current = true;
+            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            onLoadTime?.(Math.max(0, Math.round(now - loadStartRef.current)));
+          }
         }}
         onError={() => {
-          if (!usedProxy && isSocialCdnProxyEligible(media.url)) {
+          if (!usedProxy && proxyEligible) {
+            loadStartRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
             setUsedProxy(true);
             setSrc(buildSocialProxyUrl(media.url));
           } else {
-            setLoaded(true);
+            setErrorReason('error');
+            setFailed(true);
           }
         }}
         style={{
@@ -951,6 +1239,8 @@ export function VaultMediaViewer({
   onOpenHistory,
   onSlideChange,
   onPlaybackFailed,
+  decryptTimeMs = null,
+  onMediaLoadTime,
 }: VaultMediaViewerProps) {
   const mediaList = getVaultItemMedia(item);
   const total = Math.max(1, mediaList.length);
@@ -959,6 +1249,11 @@ export function VaultMediaViewer({
   );
   const [sidebarCategory, setSidebarCategory] = useState<string>('all');
   const [showMobileOthers, setShowMobileOthers] = useState<boolean>(false);
+  const [currentMediaLoadMs, setCurrentMediaLoadMs] = useState<number | null>(null);
+  const youtubeEmbedUrl = useMemo(
+    () => getYoutubeEmbedUrl(item.sourceUrl) || getYoutubeEmbedUrl(mediaList[slideIndex]?.url),
+    [item.sourceUrl, mediaList, slideIndex]
+  );
 
   const initialMediaObj = mediaList[Math.min(Math.max(0, initialSlideIndex), total - 1)] || mediaList[0];
   const [activeAspectRatio, setActiveAspectRatio] = useState<number | null>(() => {
@@ -1488,6 +1783,13 @@ export function VaultMediaViewer({
                   {queueInfo.mediaType === 'video' ? 'Video' : 'Foto'} {queueInfo.index + 1}/{queueInfo.total}
                 </div>
               )}
+              {(decryptTimeMs !== null || currentMediaLoadMs !== null) && (
+                <div className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-black/45 backdrop-blur-xl border border-white/[0.12] px-2.5 py-0.5 text-[10px] font-mono tabular-nums text-white/75">
+                  {decryptTimeMs !== null && <span>Dekripsi {decryptTimeMs} ms</span>}
+                  {decryptTimeMs !== null && currentMediaLoadMs !== null && <span aria-hidden="true">·</span>}
+                  {currentMediaLoadMs !== null && <span>Muat {currentMediaLoadMs} ms</span>}
+                </div>
+              )}
             </div>
           )}
 
@@ -1562,10 +1864,22 @@ export function VaultMediaViewer({
                 transition: isDragging ? 'none' : 'transform 160ms ease-out',
               }}
             >
-              {activeMedia && activeMedia.type === 'video' ? (
+              {youtubeEmbedUrl && (!activeMedia || activeMedia.type !== 'video' || isLocalVideoRefUrl(activeMedia.url) === false && !/\.(mp4|webm|mov|m4v|m3u8)(\?|$)/i.test(activeMedia.url)) ? (
+                <ViewerYoutubeSlide
+                  key={`${item.id}-yt-${slideIndex}`}
+                  embedUrl={youtubeEmbedUrl}
+                  sourceUrl={safeSource || item.sourceUrl}
+                  alt={displayCaption || displayAccount || 'YouTube Video'}
+                  onLoadTime={(ms) => {
+                    setCurrentMediaLoadMs(ms);
+                    onMediaLoadTime?.(ms, 'embed');
+                  }}
+                />
+              ) : activeMedia && activeMedia.type === 'video' ? (
                 <ViewerVideoSlide
                   key={`${item.id}-${slideIndex}`}
                   media={activeMedia}
+                  sourceUrl={safeSource || item.sourceUrl}
                   alt={displayCaption || displayAccount || 'Video'}
                   isActive
                   isMuted={isMuted}
@@ -1579,15 +1893,24 @@ export function VaultMediaViewer({
                   onControlsVisibilityChange={setLandscapeControlsVisible}
                   onPlaybackFailed={(u) => onPlaybackFailed?.(item.id, u)}
                   onAspectRatio={(r) => setActiveAspectRatio(r)}
+                  onLoadTime={(ms) => {
+                    setCurrentMediaLoadMs(ms);
+                    onMediaLoadTime?.(ms, 'video');
+                  }}
                 />
               ) : activeMedia ? (
                 <ViewerImageSlide
                   key={`${item.id}-${slideIndex}`}
                   media={activeMedia}
+                  sourceUrl={safeSource || item.sourceUrl}
                   alt={displayCaption || displayAccount || 'Gambar'}
                   scale={scale}
                   translate={translate}
                   onAspectRatio={(r) => setActiveAspectRatio(r)}
+                  onLoadTime={(ms) => {
+                    setCurrentMediaLoadMs(ms);
+                    onMediaLoadTime?.(ms, 'image');
+                  }}
                 />
               ) : null}
             </div>

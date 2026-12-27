@@ -72,13 +72,14 @@ import {
 import {
   changeVaultPassword,
   createVaultItem,
+  decryptSecretItemBatch,
   exportEncryptedVaultBackup,
+  fetchEncryptedSecretItemDocs,
   fetchItemHistoryAndVersions,
   fetchKeyringHistory,
   fetchVaultKeyring,
   generateStableSecretItemId,
   importEncryptedVaultBackup,
-  loadVaultItemsFromFirestore,
   migrateLegacyItemToEnvelope,
   permanentlyDeleteTrashItem,
   recoverVaultPasswordWithKey,
@@ -225,6 +226,30 @@ export default function SecretLockVault({
   const [keyringError, setKeyringError] = useState<string | null>(null);
   const [dekUnlocked, setDekUnlocked] = useState<boolean>(false);
   const rawDekRef = useRef<Uint8Array | null>(null);
+  // Lazy decryption queue (raw encrypted snapshots stay in memory until visible/requested)
+  const pendingActiveDocsRef = useRef<
+    Awaited<ReturnType<typeof fetchEncryptedSecretItemDocs>>['activeDocs']
+  >([]);
+  const pendingTrashDocsRef = useRef<
+    Awaited<ReturnType<typeof fetchEncryptedSecretItemDocs>>['trashDocs']
+  >([]);
+  const isDecryptingMoreRef = useRef<boolean>(false);
+  const [remainingEncryptedCount, setRemainingEncryptedCount] = useState<number>(0);
+  const [totalEncryptedCount, setTotalEncryptedCount] = useState<number>(0);
+  const [isDecryptingMore, setIsDecryptingMore] = useState<boolean>(false);
+  const [perfMetrics, setPerfMetrics] = useState<{
+    pbkdf2Ms: number | null;
+    firestoreMs: number | null;
+    decryptMs: number | null;
+    mediaMs: number | null;
+    mediaKind: 'video' | 'image' | 'embed' | null;
+  }>({
+    pbkdf2Ms: null,
+    firestoreMs: null,
+    decryptMs: null,
+    mediaMs: null,
+    mediaKind: null,
+  });
 
   // Envelope modals & history viewer state
   const [showChangePassword, setShowChangePassword] = useState<boolean>(false);
@@ -502,6 +527,10 @@ export default function SecretLockVault({
   const handleLogout = useCallback(async () => {
     if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
     rawDekRef.current = null;
+    pendingActiveDocsRef.current = [];
+    pendingTrashDocsRef.current = [];
+    setRemainingEncryptedCount(0);
+    setTotalEncryptedCount(0);
     setDekUnlocked(false);
     setKeyring(null);
     setKeyringStatus('idle');
@@ -519,6 +548,13 @@ export default function SecretLockVault({
     setActiveItem(null);
     setFreshBackupCodes(null);
     setFreshRecoveryKey(null);
+    setPerfMetrics({
+      pbkdf2Ms: null,
+      firestoreMs: null,
+      decryptMs: null,
+      mediaMs: null,
+      mediaKind: null,
+    });
     revokeAllVaultObjectUrls();
     onExit();
   }, [publicMode, onExit]);
@@ -533,6 +569,10 @@ export default function SecretLockVault({
         saveVaultUiState(false, { lastRoute });
         await clearSecretVaultSessionState(true);
         rawDekRef.current = null;
+        pendingActiveDocsRef.current = [];
+        pendingTrashDocsRef.current = [];
+        setRemainingEncryptedCount(0);
+        setTotalEncryptedCount(0);
         setDekUnlocked(false);
         setItems([]);
         setTrashItems([]);
@@ -628,12 +668,26 @@ export default function SecretLockVault({
       }
 
       try {
-        const res = await loadVaultItemsFromFirestore(rawDekRef.current);
-        const activeList = res.activeItems.map((entry) => entry.item as SecretVaultItem);
+        // 1) Fetch encrypted index metadata without decrypting every item at once
+        const index = await fetchEncryptedSecretItemDocs();
+        const firstBatchDocs = index.activeDocs.slice(0, PAGE_SIZE);
+        pendingActiveDocsRef.current = index.activeDocs.slice(PAGE_SIZE);
+        pendingTrashDocsRef.current = index.trashDocs;
+        setRemainingEncryptedCount(pendingActiveDocsRef.current.length);
+        setTotalEncryptedCount(index.activeDocs.length);
+
+        // 2) Decrypt ONLY the visible first page using already-unlocked in-memory DEK
+        const firstBatch = await decryptSecretItemBatch(rawDekRef.current, firstBatchDocs);
+        const activeList = firstBatch.activeItems.map((entry) => entry.item as SecretVaultItem);
         setItems(activeList);
-        setTrashItems(res.trashItems);
-        setUndecryptableDocs(res.undecryptableDocs);
-        setLegacyDocs(res.legacyDocs);
+        setTrashItems([]);
+        setUndecryptableDocs(firstBatch.undecryptableDocs);
+        setLegacyDocs(firstBatch.legacyDocs);
+        setPerfMetrics((prev) => ({
+          ...prev,
+          firestoreMs: index.firestoreMs,
+          decryptMs: firstBatch.decryptMs,
+        }));
         setLoadError(null);
         setSyncWarning(null);
         setIsWeakNetwork(false);
@@ -1883,8 +1937,14 @@ export default function SecretLockVault({
 
   const handleUnlockWithPassword = async (password: string) => {
     if (!keyring) throw new Error('Keyring belum dimuat.');
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const { rawDek, usedPreviousWrap } = await verifyAndUnlockWithPassword(keyring, password);
+    const pbkdf2Ms = Math.max(
+      0,
+      Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)
+    );
     rawDekRef.current = rawDek;
+    setPerfMetrics((prev) => ({ ...prev, pbkdf2Ms }));
     setDekUnlocked(true);
     if (usedPreviousWrap) {
       showToast('Terbuka dengan pembungkus password lama. Segera perbarui password.', 'warn');
@@ -2146,10 +2206,87 @@ export default function SecretLockVault({
     [items, viewHistory]
   );
 
-  // Infinite scroll sentinel (+20 per page)
+  const decryptNextActiveBatch = useCallback(
+    async (decryptAll = false) => {
+      if (publicMode || !rawDekRef.current || isDecryptingMoreRef.current) return;
+      const pending = pendingActiveDocsRef.current;
+      if (pending.length === 0) return;
+      isDecryptingMoreRef.current = true;
+      setIsDecryptingMore(true);
+      try {
+        const takeCount = decryptAll ? pending.length : PAGE_SIZE;
+        const batchDocs = pending.slice(0, takeCount);
+        pendingActiveDocsRef.current = pending.slice(takeCount);
+        setRemainingEncryptedCount(pendingActiveDocsRef.current.length);
+
+        const batch = await decryptSecretItemBatch(rawDekRef.current, batchDocs);
+        const newItems = batch.activeItems.map((entry) => entry.item as SecretVaultItem);
+        if (newItems.length > 0) {
+          setItems((prev) => {
+            const seen = new Set(prev.map((x) => x.id));
+            const merged = [...prev];
+            for (const it of newItems) {
+              if (!seen.has(it.id)) {
+                seen.add(it.id);
+                merged.push(it);
+              }
+            }
+            return merged;
+          });
+          setVisibleCount((prev) => (decryptAll ? prev : prev + newItems.length));
+          void warmSecretVaultMediaCache(newItems);
+        }
+        if (batch.undecryptableDocs.length > 0) {
+          setUndecryptableDocs((prev) => [...prev, ...batch.undecryptableDocs]);
+        }
+        if (batch.legacyDocs.length > 0) {
+          setLegacyDocs((prev) => [...prev, ...batch.legacyDocs]);
+        }
+        setPerfMetrics((prev) => ({ ...prev, decryptMs: batch.decryptMs }));
+      } finally {
+        isDecryptingMoreRef.current = false;
+        setIsDecryptingMore(false);
+      }
+    },
+    [publicMode]
+  );
+
+  // Lazy-decrypt remaining active docs on demand when user searches or filters
   useEffect(() => {
+    if (publicMode || !dekUnlocked || remainingEncryptedCount === 0) return;
+    if (searchTerm.trim() || categoryFilter !== 'all' || platformRoom !== 'all') {
+      void decryptNextActiveBatch(true);
+    }
+  }, [publicMode, dekUnlocked, remainingEncryptedCount, searchTerm, categoryFilter, platformRoom, decryptNextActiveBatch]);
+
+  // Lazy-decrypt trash docs ONLY when the user opens the Trash tab
+  useEffect(() => {
+    if (publicMode || !dekUnlocked || activeTab !== 'trash') return;
+    if (!rawDekRef.current || pendingTrashDocsRef.current.length === 0) return;
+    const docs = pendingTrashDocsRef.current;
+    pendingTrashDocsRef.current = [];
+    void decryptSecretItemBatch(rawDekRef.current, docs).then((res) => {
+      if (res.trashItems.length > 0) {
+        setTrashItems((prev) => {
+          const seen = new Set(prev.map((x) => x.item.id));
+          return [...prev, ...res.trashItems.filter((x) => !seen.has(x.item.id))];
+        });
+      }
+      if (res.undecryptableDocs.length > 0) {
+        setUndecryptableDocs((prev) => [...prev, ...res.undecryptableDocs]);
+      }
+      if (res.legacyDocs.length > 0) {
+        setLegacyDocs((prev) => [...prev, ...res.legacyDocs]);
+      }
+      setPerfMetrics((prev) => ({ ...prev, decryptMs: res.decryptMs }));
+    });
+  }, [publicMode, dekUnlocked, activeTab]);
+
+  // Infinite scroll sentinel (+20 decrypted per page)
+  useEffect(() => {
+    const canLoadMore = hasMoreItems || (!publicMode && remainingEncryptedCount > 0);
     if (
-      !hasMoreItems ||
+      !canLoadMore ||
       activeTab === 'settings' ||
       activeTab === 'trash' ||
       activeTab === 'history'
@@ -2161,14 +2298,18 @@ export default function SecretLockVault({
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
-          setVisibleCount((prev) => prev + PAGE_SIZE);
+          if (hasMoreItems) {
+            setVisibleCount((prev) => prev + PAGE_SIZE);
+          } else if (!publicMode && remainingEncryptedCount > 0) {
+            void decryptNextActiveBatch(false);
+          }
         }
       },
       { rootMargin: '360px 0px' }
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [hasMoreItems, activeTab, pagedItems.length]);
+  }, [hasMoreItems, remainingEncryptedCount, publicMode, activeTab, pagedItems.length, decryptNextActiveBatch]);
 
   const handleOpenCard = useCallback(
     (item: SecretVaultItem, slideIndex: number) => {
@@ -2866,6 +3007,37 @@ export default function SecretLockVault({
             </div>
           )}
 
+          {/* Compact Performance Timing Readout (PBKDF2 / Firestore / Decrypt / Media) */}
+          {!publicMode &&
+            (perfMetrics.pbkdf2Ms !== null ||
+              perfMetrics.firestoreMs !== null ||
+              perfMetrics.decryptMs !== null ||
+              perfMetrics.mediaMs !== null) && (
+              <div
+                aria-label="Statistik waktu muat Secret Lock"
+                className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 px-2.5 py-1.5 rounded-xl bg-zinc-100/70 dark:bg-white/[0.04] border border-zinc-200/70 dark:border-white/[0.08] text-[10.5px] font-mono tabular-nums text-zinc-600 dark:text-zinc-400"
+              >
+                {perfMetrics.pbkdf2Ms !== null && (
+                  <span>PBKDF2: <strong className="text-zinc-900 dark:text-zinc-200">{perfMetrics.pbkdf2Ms} ms</strong></span>
+                )}
+                {perfMetrics.firestoreMs !== null && (
+                  <span>Firestore: <strong className="text-zinc-900 dark:text-zinc-200">{perfMetrics.firestoreMs} ms</strong></span>
+                )}
+                {perfMetrics.decryptMs !== null && (
+                  <span>
+                    Dekripsi: <strong className="text-zinc-900 dark:text-zinc-200">{perfMetrics.decryptMs} ms</strong>
+                    {totalEncryptedCount > 0 ? ` (${items.length}/${totalEncryptedCount})` : ''}
+                  </span>
+                )}
+                {perfMetrics.mediaMs !== null && (
+                  <span>
+                    Media{perfMetrics.mediaKind ? ` (${perfMetrics.mediaKind})` : ''}:{' '}
+                    <strong className="text-zinc-900 dark:text-zinc-200">{perfMetrics.mediaMs} ms</strong>
+                  </span>
+                )}
+              </div>
+            )}
+
         {/* Weak-Network Auto-Retry Banner */}
         <AnimatePresence>
           {isWeakNetwork && (
@@ -3265,14 +3437,27 @@ export default function SecretLockVault({
                     ))}
                   </div>
 
-                  {hasMoreItems && (
+                  {(hasMoreItems || (!publicMode && remainingEncryptedCount > 0)) && (
                     <div ref={sentinelRef} className="pt-8 flex justify-center">
                       <button
                         type="button"
-                        onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
-                        className="min-h-[44px] px-6 rounded-xl border border-zinc-200/80 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 text-xs font-semibold text-zinc-700 dark:text-zinc-200 cursor-pointer transition-colors"
+                        disabled={isDecryptingMore}
+                        onClick={() => {
+                          if (hasMoreItems) {
+                            setVisibleCount((prev) => prev + PAGE_SIZE);
+                          } else if (!publicMode && remainingEncryptedCount > 0) {
+                            void decryptNextActiveBatch(false);
+                          }
+                        }}
+                        className="min-h-[44px] px-6 rounded-xl border border-zinc-200/80 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-900 disabled:opacity-60 text-xs font-semibold text-zinc-700 dark:text-zinc-200 cursor-pointer transition-colors inline-flex items-center gap-2"
                       >
-                        Muat lebih banyak ({filteredItems.length - visibleCount} lagi)
+                        {isDecryptingMore && <Loader2 size={14} className="animate-spin" />}
+                        <span>
+                          Muat lebih banyak (
+                          {Math.max(0, filteredItems.length - visibleCount) +
+                            (!publicMode ? remainingEncryptedCount : 0)}{' '}
+                          lagi)
+                        </span>
                       </button>
                     </div>
                   )}
@@ -3832,6 +4017,10 @@ export default function SecretLockVault({
             onRequestDelete={(it) => setDeleteTarget(it)}
             onOpenHistory={(it) => void handleOpenItemHistory(it)}
             onSlideChange={(idx) => setActiveSlideIndex(idx)}
+            decryptTimeMs={perfMetrics.decryptMs}
+            onMediaLoadTime={(ms, kind) =>
+              setPerfMetrics((prev) => ({ ...prev, mediaMs: ms, mediaKind: kind }))
+            }
           />
         )}
       </AnimatePresence>

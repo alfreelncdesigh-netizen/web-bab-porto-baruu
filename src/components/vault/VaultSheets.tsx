@@ -21,7 +21,6 @@ import {
   getVaultItemMedia,
   isLocalVideoRefUrl,
   isSafeRasterDataUrl,
-  isSocialCdnNeedingProxy,
   isSocialCdnProxyEligible,
   type SecretVaultItem,
   type SocialPlatform,
@@ -107,9 +106,7 @@ function resolvePreviewImageSrc(rawUrl?: string): { src: string; proxied: boolea
   if (!rawUrl) return { src: '', proxied: false };
   if (isLocalVideoRefUrl(rawUrl)) return { src: '', proxied: false };
   if (isSafeRasterDataUrl(rawUrl)) return { src: rawUrl, proxied: false };
-  if (isSocialCdnNeedingProxy(rawUrl)) {
-    return { src: buildSocialProxyUrl(rawUrl), proxied: true };
-  }
+  // Load directly from original source first (avoid Vercel serverless proxy delay)
   return { src: rawUrl, proxied: false };
 }
 
@@ -272,9 +269,7 @@ export function AddEditBottomSheet({
   const activeMedia = previewMedia[activeSlideIdx] || null;
   const activeVideoSrc =
     activeMedia?.type === 'video' && !isLocalVideoRefUrl(activeMedia.url)
-      ? isSocialCdnNeedingProxy(activeMedia.url)
-        ? buildSocialProxyUrl(activeMedia.url)
-        : activeMedia.url
+      ? activeMedia.url
       : '';
   const activeVideoPosterSrc =
     activeMedia?.type === 'video' && activeMedia.poster ? activeMedia.poster : '';

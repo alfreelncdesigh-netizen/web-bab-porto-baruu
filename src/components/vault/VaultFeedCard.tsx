@@ -7,7 +7,6 @@ import {
   getVaultItemMedia,
   isLocalVideoRefUrl,
   isSafeRasterDataUrl,
-  isSocialCdnNeedingProxy,
   isSocialCdnProxyEligible,
   type SecretVaultItem,
   type SocialPlatform,
@@ -67,9 +66,7 @@ function getCardImageSrc(rawUrl?: string): { src: string; proxied: boolean } {
   if (!rawUrl) return { src: '', proxied: false };
   if (isLocalVideoRefUrl(rawUrl)) return { src: '', proxied: false };
   if (isSafeRasterDataUrl(rawUrl)) return { src: rawUrl, proxied: false };
-  if (isSocialCdnNeedingProxy(rawUrl)) {
-    return { src: buildSocialProxyUrl(rawUrl), proxied: true };
-  }
+  // Load directly from original CDN source first (avoid Vercel serverless proxy latency)
   return { src: rawUrl, proxied: false };
 }
 
@@ -335,7 +332,7 @@ export const VaultFeedCard = memo(function VaultFeedCard({
             ref={imgRef}
             src={src}
             alt={displayCaption || displayAccount || displayCategory || 'Media tersimpan'}
-            loading={priority || isRecentItem || compact ? 'eager' : 'lazy'}
+            loading="lazy"
             fetchPriority={priority || isRecentItem ? 'high' : 'auto'}
             decoding="async"
             draggable={false}

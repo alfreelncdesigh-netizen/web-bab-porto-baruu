@@ -1900,6 +1900,34 @@ export function buildSocialVideoDownloadUrl(rawUrl: string, filename: string): s
   return `/api/video?url=${encodeURIComponent(rawUrl)}&download=1&filename=${encodeURIComponent(filename)}`;
 }
 
+/**
+ * Extracts a safe YouTube video ID and returns the official privacy-enhanced embed URL.
+ */
+export function getYoutubeEmbedUrl(rawUrl?: string | null): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
+    let videoId = '';
+
+    if (host === 'youtu.be') {
+      videoId = parsed.pathname.split('/').filter(Boolean)[0] || '';
+    } else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+      if (parsed.pathname === '/watch') {
+        videoId = parsed.searchParams.get('v') || '';
+      } else {
+        const match = parsed.pathname.match(/^\/(?:embed|shorts|live|v)\/([^/?#]+)/i);
+        if (match?.[1]) videoId = match[1];
+      }
+    }
+
+    if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return null;
+    return `https://www.youtube-nocookie.com/embed/${videoId}?rel=0&modestbranding=1&playsinline=1`;
+  } catch {
+    return null;
+  }
+}
+
 export async function extractSocialPostMedia(
   rawUrl: string,
   signal?: AbortSignal
@@ -2068,15 +2096,15 @@ function setBoundedSessionObjectUrl(key: string, objUrl: string): void {
   }
 }
 
-function getCacheFetchUrl(rawUrl: string): string {
-  if (isSocialCdnProxyEligible(rawUrl)) {
+function getCacheFetchUrl(rawUrl: string, useProxyFallback = false): string {
+  if (useProxyFallback && isSocialCdnProxyEligible(rawUrl)) {
     return buildSocialProxyUrl(rawUrl);
   }
   return rawUrl;
 }
 
-function getVideoCacheFetchUrl(rawUrl: string): string {
-  if (isSocialCdnNeedingProxy(rawUrl)) {
+function getVideoCacheFetchUrl(rawUrl: string, useProxyFallback = false): string {
+  if (useProxyFallback && isSocialCdnNeedingProxy(rawUrl)) {
     return buildSocialVideoProxyUrl(rawUrl);
   }
   return rawUrl;
@@ -2334,7 +2362,7 @@ export async function warmSecretVaultMediaCache(
   const seen = new Set<string>();
   for (const item of items) {
     for (const m of getVaultItemMedia(item)) {
-      // Cache images & video posters automatically with bounded parallel workers
+      // Cache thumbnails/posters only directly from source (never force proxy, never bulk-cache videos)
       if (m.type === 'image' && m.url && !isSafeRasterDataUrl(m.url) && !seen.has(m.url)) {
         seen.add(m.url);
         urls.push(m.url);
@@ -2357,14 +2385,14 @@ export async function warmSecretVaultMediaCache(
   }
 
   let cursor = 0;
-  const workerCount = Math.min(4, queue.length);
+  const workerCount = Math.min(3, queue.length);
   const workers = Array.from({ length: workerCount }, async () => {
     while (cursor < queue.length) {
       if (signal?.aborted) return;
       const url = queue[cursor++];
       if (!url) continue;
       try {
-        const hit = await cache!.match(getCacheFetchUrl(url));
+        const hit = await cache!.match(getCacheFetchUrl(url, false));
         if (hit && hit.ok) continue;
         await getOrStoreMediaBlob(url);
       } catch {}

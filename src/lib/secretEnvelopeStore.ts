@@ -143,6 +143,23 @@ export interface VaultLoadResult {
   undecryptableDocs: UndecryptableVaultDoc[];
   legacyDocs: LegacyVaultItemDoc[];
   totalDocsRead: number;
+  firestoreMs?: number;
+  decryptMs?: number;
+}
+
+export interface EncryptedDocsIndex {
+  activeDocs: QueryDocumentSnapshot<DocumentData>[];
+  trashDocs: QueryDocumentSnapshot<DocumentData>[];
+  totalDocsRead: number;
+  firestoreMs: number;
+}
+
+export interface DecryptedBatchResult {
+  activeItems: DecryptedVaultItemEntry[];
+  trashItems: DecryptedVaultItemEntry[];
+  undecryptableDocs: UndecryptableVaultDoc[];
+  legacyDocs: LegacyVaultItemDoc[];
+  decryptMs: number;
 }
 
 export interface BackupImportResult {
@@ -642,11 +659,13 @@ export async function fetchKeyringHistory(): Promise<KeyringHistoryEntry[]> {
 }
 
 /**
- * Loads ALL Secret Lock documents directly from Firestore (single source of truth).
- * Never deletes or overwrites any document if decryption fails.
+ * Reads encrypted Secret Lock document metadata from Firestore WITHOUT decrypting payloads.
+ * Active and trash docs are partitioned and sorted newest-first using unencrypted timestamps
+ * so only visible batches need to be decrypted on unlock.
  */
-export async function loadVaultItemsFromFirestore(rawDek: Uint8Array): Promise<VaultLoadResult> {
+export async function fetchEncryptedSecretItemDocs(): Promise<EncryptedDocsIndex> {
   await requireVerifiedAdminEmail();
+  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   let docs: QueryDocumentSnapshot<DocumentData>[];
   try {
     docs = await fetchAllSecretItemDocs();
@@ -655,73 +674,129 @@ export async function loadVaultItemsFromFirestore(rawDek: Uint8Array): Promise<V
     const info = classifySecretFirestoreError(err);
     throw new Error(info.message);
   }
+  const firestoreMs = Math.max(
+    0,
+    Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)
+  );
 
+  const activeDocs: QueryDocumentSnapshot<DocumentData>[] = [];
+  const trashDocs: QueryDocumentSnapshot<DocumentData>[] = [];
+
+  for (const docSnap of docs) {
+    const data = docSnap.data() as Record<string, any>;
+    const deletedAtIso = timestampToIso(data?.deletedAt);
+    if (deletedAtIso) {
+      trashDocs.push(docSnap);
+    } else {
+      activeDocs.push(docSnap);
+    }
+  }
+
+  activeDocs.sort((a, b) => {
+    const ta = timestampToIso((a.data() as Record<string, any>)?.createdAt) || a.id;
+    const tb = timestampToIso((b.data() as Record<string, any>)?.createdAt) || b.id;
+    return tb.localeCompare(ta);
+  });
+  trashDocs.sort((a, b) => {
+    const ta = timestampToIso((a.data() as Record<string, any>)?.deletedAt) || a.id;
+    const tb = timestampToIso((b.data() as Record<string, any>)?.deletedAt) || b.id;
+    return tb.localeCompare(ta);
+  });
+
+  return {
+    activeDocs,
+    trashDocs,
+    totalDocsRead: docs.length,
+    firestoreMs,
+  };
+}
+
+/**
+ * Decrypts ONLY the provided batch of encrypted Firestore document snapshots using the
+ * already-unlocked in-memory DEK (no PBKDF2 re-derivation per item).
+ * Never deletes or overwrites any document if decryption fails.
+ */
+export async function decryptSecretItemBatch(
+  rawDek: Uint8Array,
+  docs: QueryDocumentSnapshot<DocumentData>[]
+): Promise<DecryptedBatchResult> {
+  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const activeItems: DecryptedVaultItemEntry[] = [];
   const trashItems: DecryptedVaultItemEntry[] = [];
   const undecryptableDocs: UndecryptableVaultDoc[] = [];
   const legacyDocs: LegacyVaultItemDoc[] = [];
 
-  for (const docSnap of docs) {
-    const id = docSnap.id;
-    const data = docSnap.data() as Record<string, any>;
-    const encV = Number(data?.encV || 0);
-    const deletedAtIso = timestampToIso(data?.deletedAt);
-    const createdAtIso = timestampToIso(data?.createdAt);
-    const updatedAtIso = timestampToIso(data?.updatedAt);
+  const results = await Promise.all(
+    docs.map(async (docSnap) => {
+      const id = docSnap.id;
+      const data = docSnap.data() as Record<string, any>;
+      const encV = Number(data?.encV || 0);
+      const deletedAtIso = timestampToIso(data?.deletedAt);
+      const createdAtIso = timestampToIso(data?.createdAt);
+      const updatedAtIso = timestampToIso(data?.updatedAt);
 
-    if (encV === 1 || encV === 2) {
-      legacyDocs.push({ id, data });
-      continue;
-    }
-
-    if (encV !== ENVELOPE_ITEM_VERSION) {
-      undecryptableDocs.push({
-        id,
-        encV: encV || undefined,
-        deletedAt: deletedAtIso,
-        reason: `Format dokumen tidak dikenali (encV=${String(data?.encV)}). Data tetap dipertahankan.`,
-      });
-      continue;
-    }
-
-    try {
-      const decrypted = await decryptItemWithDek<EnvelopeSecretItemRecord>(rawDek, {
-        encV: 3,
-        iv: String(data.iv || ''),
-        ct: String(data.ct || ''),
-      });
-      const entry: DecryptedVaultItemEntry = {
-        item: {
-          ...decrypted,
-          id,
-          createdAt: decrypted.createdAt || createdAtIso || new Date().toISOString(),
-          updatedAt: updatedAtIso || decrypted.updatedAt || createdAtIso || new Date().toISOString(),
-        },
-        meta: {
-          revision: Number(data.revision || 1),
-          keyVersion: Number(data.keyVersion || 1),
-          deletedAt: deletedAtIso,
-          createdAt: createdAtIso,
-          updatedAt: updatedAtIso,
-        },
-      };
-      if (deletedAtIso) {
-        trashItems.push(entry);
-      } else {
-        activeItems.push(entry);
+      if (encV === 1 || encV === 2) {
+        return { kind: 'legacy' as const, legacy: { id, data } };
       }
-    } catch (decErr) {
-      // CRITICAL: never delete or overwrite failed documents
-      undecryptableDocs.push({
-        id,
-        encV: 3,
-        deletedAt: deletedAtIso,
-        reason:
-          decErr instanceof Error
-            ? decErr.message
-            : 'Gagal mendekripsi dokumen. Data tetap aman di Firestore.',
-      });
-    }
+
+      if (encV !== ENVELOPE_ITEM_VERSION) {
+        return {
+          kind: 'error' as const,
+          error: {
+            id,
+            encV: encV || undefined,
+            deletedAt: deletedAtIso,
+            reason: `Format dokumen tidak dikenali (encV=${String(data?.encV)}). Data tetap dipertahankan.`,
+          },
+        };
+      }
+
+      try {
+        const decrypted = await decryptItemWithDek<EnvelopeSecretItemRecord>(rawDek, {
+          encV: 3,
+          iv: String(data.iv || ''),
+          ct: String(data.ct || ''),
+        });
+        const entry: DecryptedVaultItemEntry = {
+          item: {
+            ...decrypted,
+            id,
+            createdAt: decrypted.createdAt || createdAtIso || new Date().toISOString(),
+            updatedAt:
+              updatedAtIso || decrypted.updatedAt || createdAtIso || new Date().toISOString(),
+          },
+          meta: {
+            revision: Number(data.revision || 1),
+            keyVersion: Number(data.keyVersion || 1),
+            deletedAt: deletedAtIso,
+            createdAt: createdAtIso,
+            updatedAt: updatedAtIso,
+          },
+        };
+        return { kind: deletedAtIso ? ('trash' as const) : ('active' as const), entry };
+      } catch (decErr) {
+        // CRITICAL: never delete or overwrite failed documents
+        return {
+          kind: 'error' as const,
+          error: {
+            id,
+            encV: 3,
+            deletedAt: deletedAtIso,
+            reason:
+              decErr instanceof Error
+                ? decErr.message
+                : 'Gagal mendekripsi dokumen. Data tetap aman di Firestore.',
+          },
+        };
+      }
+    })
+  );
+
+  for (const res of results) {
+    if (res.kind === 'active') activeItems.push(res.entry);
+    else if (res.kind === 'trash') trashItems.push(res.entry);
+    else if (res.kind === 'legacy') legacyDocs.push(res.legacy);
+    else undecryptableDocs.push(res.error);
   }
 
   activeItems.sort((a, b) =>
@@ -733,12 +808,36 @@ export async function loadVaultItemsFromFirestore(rawDek: Uint8Array): Promise<V
     String(b.meta.deletedAt || '').localeCompare(String(a.meta.deletedAt || ''))
   );
 
+  const decryptMs = Math.max(
+    0,
+    Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)
+  );
+
   return {
     activeItems,
     trashItems,
     undecryptableDocs,
     legacyDocs,
-    totalDocsRead: docs.length,
+    decryptMs,
+  };
+}
+
+/**
+ * Loads ALL Secret Lock documents directly from Firestore (single source of truth).
+ * Never deletes or overwrites any document if decryption fails.
+ */
+export async function loadVaultItemsFromFirestore(rawDek: Uint8Array): Promise<VaultLoadResult> {
+  const index = await fetchEncryptedSecretItemDocs();
+  const batch = await decryptSecretItemBatch(rawDek, [...index.activeDocs, ...index.trashDocs]);
+
+  return {
+    activeItems: batch.activeItems,
+    trashItems: batch.trashItems,
+    undecryptableDocs: batch.undecryptableDocs,
+    legacyDocs: batch.legacyDocs,
+    totalDocsRead: index.totalDocsRead,
+    firestoreMs: index.firestoreMs,
+    decryptMs: batch.decryptMs,
   };
 }
 

@@ -228,7 +228,8 @@ export function getSavedLastRoute(publicMode: boolean): string | null {
  * Secret Lock cache is ALWAYS wiped on logout and never stored in localStorage / SW Cache.
  */
 export function saveSessionItemsCache(publicMode: boolean, items: SecretVaultItem[]): void {
-  if (typeof window === 'undefined') return;
+  // Never persist sensitive Secret Lock decrypted items in sessionStorage/localStorage
+  if (!publicMode || typeof window === 'undefined') return;
   try {
     // Keep only compact metadata to avoid sessionStorage quota overflow on large data-URL images
     const trimmed = items.slice(0, 200).map((it) => {
@@ -241,7 +242,7 @@ export function saveSessionItemsCache(publicMode: boolean, items: SecretVaultIte
       return it;
     });
     window.sessionStorage.setItem(
-      itemsCacheKey(publicMode),
+      itemsCacheKey(true),
       JSON.stringify({ items: trimmed, savedAt: Date.now() })
     );
   } catch {
@@ -250,9 +251,9 @@ export function saveSessionItemsCache(publicMode: boolean, items: SecretVaultIte
 }
 
 export function loadSessionItemsCache(publicMode: boolean): SecretVaultItem[] {
-  if (typeof window === 'undefined') return [];
+  if (!publicMode || typeof window === 'undefined') return [];
   try {
-    const raw = window.sessionStorage.getItem(itemsCacheKey(publicMode));
+    const raw = window.sessionStorage.getItem(itemsCacheKey(true));
     if (!raw) return [];
     const parsed = JSON.parse(raw) as { items?: unknown };
     return Array.isArray(parsed?.items) ? (parsed.items as SecretVaultItem[]) : [];
